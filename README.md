@@ -16,6 +16,10 @@ npx prisma migrate dev        # aplica la migración inicial
 npm run start:dev             # http://localhost:3000/api/v1/health
 ```
 
+> Las credenciales de `docker-compose.yml` y `.env.example` (`dentapp` / `dentapp_local`) son **solo para desarrollo local**; el puerto de PostgreSQL está ligado a `127.0.0.1`. En cualquier otro entorno deben provenir de un gestor de secretos.
+>
+> Si el puerto 5432 está ocupado, define `DB_PORT` en `.env` (p. ej. `DB_PORT=5433`) y ajusta el puerto en `DATABASE_URL` (`...@localhost:5433/...`).
+
 ## Scripts
 | Comando | Qué hace |
 |---|---|
