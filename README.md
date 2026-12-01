@@ -53,3 +53,9 @@ src/
 - Regla de modelo: toda tabla lleva `clinicaId`, `version` y `borradoEn` (borrado lógico).
 
 Pendiente para la Fase 0: autenticación (Argon2 + MFA + refresh token rotado) y roles.
+
+## Overrides de dependencias
+
+Definidos en `overrides` de `package.json`:
+- `cross-spawn ^7.1.2`: corrige GHSA-ghv9-86vm-4v8m (transitiva vía prisma → @prisma/dev → foreground-child, y eslint/jest). Retirar cuando `npm ls cross-spawn` muestre que esos paquetes ya piden >=7.1.0 por sí mismos.
+- `effect ^3.22.5`: ya estaba forzado antes (motivo previo, ver historial de git).
