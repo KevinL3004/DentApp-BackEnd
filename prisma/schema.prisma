@@ -1,0 +1,83 @@
+// Esquema base (Fase 0 — Cimientos). Las demás entidades del documento de
+// arquitectura se agregan con su módulo, cada una con migración propia.
+// Campos comunes en todas las tablas: id (UUID), clinicaId, creadoEn,
+// actualizadoEn, version (sincronización con ObjectBox) y borradoEn (borrado lógico).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+// La URL de conexión vive en prisma.config.ts (lee DATABASE_URL del .env).
+datasource db {
+  provider = "postgresql"
+}
+
+enum Rol {
+  DOCTOR
+  ASISTENTE_ENCARGADA
+  ASISTENTE
+  PACIENTE
+  ADMIN_TECNICO
+}
+
+model Clinica {
+  id                String    @id @default(uuid()) @db.Uuid
+  nombre            String
+  logoUrl           String?
+  direccion         String?
+  telefono          String?
+  moneda            String    @default("GTQ")
+  zonaHoraria       String    @default("America/Guatemala")
+  montoAnticipo     Decimal   @default(200) @db.Decimal(10, 2)
+  montoCancelacion  Decimal   @default(100) @db.Decimal(10, 2)
+  creadoEn          DateTime  @default(now())
+  actualizadoEn     DateTime  @updatedAt
+  version           Int       @default(1)
+  borradoEn         DateTime?
+
+  usuarios  Usuario[]
+  auditoria Auditoria[]
+
+  @@map("clinicas")
+}
+
+model Usuario {
+  id            String    @id @default(uuid()) @db.Uuid
+  clinicaId     String    @db.Uuid
+  nombre        String
+  correo        String
+  passwordHash  String // Argon2 (OWASP A07)
+  rol           Rol
+  colegiado     String? // número de colegiado (doctores)
+  firmaUrl      String?
+  mfaActivo     Boolean   @default(false)
+  creadoEn      DateTime  @default(now())
+  actualizadoEn DateTime  @updatedAt
+  version       Int       @default(1)
+  borradoEn     DateTime?
+
+  clinica Clinica @relation(fields: [clinicaId], references: [id])
+
+  @@unique([clinicaId, correo])
+  @@map("usuarios")
+}
+
+/// Bitácora inmutable (OWASP A09): solo se inserta, nunca se edita ni borra.
+model Auditoria {
+  id        String   @id @default(uuid()) @db.Uuid
+  clinicaId String   @db.Uuid
+  usuarioId String?  @db.Uuid
+  accion    String
+  entidad   String
+  entidadId String?
+  cambio    Json?
+  ip        String?
+  creadoEn  DateTime @default(now())
+
+  clinica Clinica @relation(fields: [clinicaId], references: [id])
+
+  @@index([clinicaId, entidad, entidadId])
+  @@map("auditoria")
+}

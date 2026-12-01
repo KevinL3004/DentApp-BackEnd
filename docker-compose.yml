@@ -1,0 +1,15 @@
+# Base de datos local para desarrollo. Uso: docker compose up -d
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dentapp
+      POSTGRES_PASSWORD: dentapp_local
+      POSTGRES_DB: dentapp
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - dentapp_db:/var/lib/postgresql/data
+
+volumes:
+  dentapp_db:
