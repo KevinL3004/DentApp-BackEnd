@@ -25,9 +25,27 @@ npm run start:dev             # http://localhost:3000/api/v1/health
 |---|---|
 | `npm run start:dev` | API con recarga automática |
 | `npm test` | Pruebas unitarias |
+| `npm run test:e2e` | Pruebas e2e (base `dentapp_test`, ver abajo) |
+| `npm run init:doctor -- --clinica ... --nombre ... --correo ... --colegiado ...` | Crea una clínica y su primer DOCTOR; imprime la contraseña temporal una sola vez |
 | `npm run lint` | ESLint + Prettier |
 | `npm run build` | Compila a `dist/` |
 | `npm run prisma:migrate` | Crea/aplica migraciones |
+
+## Variables de entorno de autenticación
+Ver `.env.example` (solo marcadores). Genera las claves con `openssl rand -base64 32`:
+- `JWT_SECRET` y `MFA_ENCRYPTION_KEY` son obligatorias (la app no arranca sin ellas). Perder `MFA_ENCRYPTION_KEY` invalida todos los MFA: guárdala en el gestor de secretos con copia.
+- `COOKIE_SECURE` debe ser `true` en producción (la web y la API deben ser *same-site*); `TRUST_PROXY` = saltos de proxy para `req.ip`.
+- Límites: `LOGIN_MAX_INTENTOS`, `LOGIN_BLOQUEO_MIN`, `WEB_INACTIVIDAD_MIN`, `WEB_SESION_MAX_H`, `MOVIL_REFRESH_DIAS`, `JWT_ACCESS_TTL_S`, `MFA_TOKEN_TTL_S`, `TOTP_ISSUER`.
+
+Primer usuario de una clínica nueva (no hay pantalla ni endpoint público):
+```bash
+npm run init:doctor -- --clinica "Clínica X" --nombre "Dra. Y" --correo y@clinica.gt --colegiado 1234
+# producción: node dist/cli/crear-doctor-inicial.js --clinica ... (tras npm run build)
+```
+En su primer ingreso debe configurar el MFA (TOTP) y cambiar la contraseña temporal.
+
+## Pruebas e2e
+Usan una base aparte de la misma instancia: créala una vez con `CREATE DATABASE dentapp_test;` (p. ej. `docker compose exec db psql -U dentapp -d postgres -c 'CREATE DATABASE dentapp_test'`). El `globalSetup` aplica las migraciones (`migrate deploy`) y las pruebas usan correos con sufijo aleatorio. No forman parte de CI todavía (necesitan PostgreSQL).
 
 ## Estructura
 ```
@@ -52,11 +70,11 @@ src/
 - A03: `ValidationPipe` con `whitelist` y `forbidNonWhitelisted`; Prisma usa consultas parametrizadas.
 - A05: cabeceras seguras con `helmet`; CORS solo para los orígenes de `CORS_ORIGINS`; la app no arranca si falta una variable de entorno.
 - A06: Dependabot semanal y `npm audit` en CI. `overrides.effect` en package.json corrige una vulnerabilidad de una dependencia interna de Prisma; se puede quitar cuando Prisma la actualice.
-- A07: límite de peticiones por IP (`@nestjs/throttler`).
+- A07: límite de peticiones por IP (`@nestjs/throttler`, 10/min en login y MFA), bloqueo tras 5 fallos, MFA obligatorio.
 - A09: tabla `auditoria` lista para la bitácora.
 - Regla de modelo: toda tabla lleva `clinicaId`, `version` y `borradoEn` (borrado lógico).
 
-Pendiente para la Fase 0: autenticación (Argon2 + MFA + refresh token rotado) y roles.
+Autenticación (Argon2id + MFA TOTP + refresh token rotado con detección de reutilización), roles con denegar por defecto y bitácora inmutable: ver `docs/criterios/auth-usuarios.md`.
 
 ## Overrides de dependencias
 
