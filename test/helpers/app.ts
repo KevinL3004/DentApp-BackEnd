@@ -37,7 +37,7 @@ export async function crearApp(): Promise<Contexto> {
     app,
     prisma: app.get(PrismaService),
     passwords: app.get(PasswordService),
-    http: () => request(app.getHttpServer() as never),
+    http: () => request(app.getHttpServer()),
   };
 }
 
