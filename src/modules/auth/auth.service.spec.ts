@@ -1,3 +1,5 @@
+import { HttpException } from '@nestjs/common';
+import { argLlamada, cualquierNumero } from '../../testing/llamadas';
 import { randomBytes } from 'node:crypto';
 import { Secret, TOTP } from 'otpauth';
 import { AuthService } from './auth.service';
@@ -83,7 +85,7 @@ describe('AuthService.login (AU-02, AU-03, AU-04, AU-15)', () => {
       status: 401,
     });
     expect(passwords.verificar).toHaveBeenCalledWith(undefined, dto.password);
-    const evento = auditoria.registrar.mock.calls[0][0];
+    const evento = argLlamada<Record<string, unknown>>(auditoria.registrar);
     expect(evento).toMatchObject({
       clinicaId: null,
       usuarioId: null,
@@ -100,8 +102,12 @@ describe('AuthService.login (AU-02, AU-03, AU-04, AU-15)', () => {
     const b = montar();
     b.prisma.usuario.findUnique.mockResolvedValue(usuarioBase());
     b.passwords.verificar.mockResolvedValue(false);
-    const e1 = await a.servicio.login(dto, ctx).catch((e) => e);
-    const e2 = await b.servicio.login(dto, ctx).catch((e) => e);
+    const e1 = (await a.servicio
+      .login(dto, ctx)
+      .catch((e: unknown) => e)) as HttpException;
+    const e2 = (await b.servicio
+      .login(dto, ctx)
+      .catch((e: unknown) => e)) as HttpException;
     expect(e1.getStatus()).toBe(e2.getStatus());
     expect(e1.getResponse()).toEqual(e2.getResponse());
   });
@@ -150,7 +156,9 @@ describe('AuthService.login (AU-02, AU-03, AU-04, AU-15)', () => {
     await expect(servicio.login(dto, ctx)).rejects.toMatchObject({
       status: 401,
     });
-    const bloqueo = prisma.usuario.update.mock.calls[1][0].data;
+    const bloqueo = argLlamada<{
+      data: { intentosFallidos: number; bloqueadoHasta: Date };
+    }>(prisma.usuario.update, 1).data;
     expect(bloqueo.intentosFallidos).toBe(0);
     expect(bloqueo.bloqueadoHasta.getTime()).toBeGreaterThan(
       Date.now() + 14 * 60_000,
@@ -239,10 +247,12 @@ describe('AuthService.verificarMfa (AU-08, AU-09)', () => {
     await expect(
       servicio.verificarMfa({ mfaToken: 't', codigo }, ctx),
     ).rejects.toMatchObject({ status: 401 });
-    const filtro = prisma.usuario.updateMany.mock.calls[0][0].where;
+    const filtro = argLlamada<{ where: { OR: unknown } }>(
+      prisma.usuario.updateMany,
+    ).where;
     expect(filtro.OR).toEqual([
       { mfaUltimoPaso: null },
-      { mfaUltimoPaso: { lt: expect.any(Number) } },
+      { mfaUltimoPaso: { lt: cualquierNumero() } },
     ]);
   });
 

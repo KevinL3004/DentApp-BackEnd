@@ -1,3 +1,4 @@
+import { argLlamada, contiene } from '../../testing/llamadas';
 import { SesionesService } from './sesiones.service';
 import { sha256Hex } from './cripto';
 
@@ -91,15 +92,18 @@ describe('SesionesService.crear', () => {
     });
     expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
       where: { usuarioId: 'usu-1', dispositivoId: 'dev-1', revocadaEn: null },
-      data: expect.objectContaining({
+      data: contiene({
         motivoRevocacion: 'NUEVO_LOGIN_DISPOSITIVO',
       }),
     });
-    const datos = prisma.sesion.create.mock.calls[0][0].data;
+    const datos = argLlamada<{
+      data: { expiraEn: Date; dispositivoNombre: string };
+    }>(prisma.sesion.create).data;
     expect(datos.expiraEn).toEqual(en(hora(12))); // WEB: 12 h fijas
     expect(datos.dispositivoNombre).toHaveLength(200);
-    const hashGuardado =
-      prisma.refreshToken.create.mock.calls[0][0].data.tokenHash;
+    const hashGuardado = argLlamada<{ data: { tokenHash: string } }>(
+      prisma.refreshToken.create,
+    ).data.tokenHash;
     expect(hashGuardado).toBe(sha256Hex(r.refreshToken));
     expect(r.refreshToken).not.toBe(hashGuardado);
   });
@@ -113,9 +117,10 @@ describe('SesionesService.crear', () => {
       cliente: 'MOVIL',
       dispositivoId: 'd',
     });
-    expect(prisma.sesion.create.mock.calls[0][0].data.expiraEn).toEqual(
-      en(dia(30)),
-    );
+    expect(
+      argLlamada<{ data: { expiraEn: Date } }>(prisma.sesion.create).data
+        .expiraEn,
+    ).toEqual(en(dia(30)));
   });
 });
 
@@ -150,9 +155,10 @@ describe('SesionesService.rotar (AU-11, AU-12, AU-13)', () => {
       data: { usadoEn: AHORA },
     });
     expect(r.refreshToken).not.toBe(token);
-    expect(prisma.refreshToken.create.mock.calls[0][0].data.tokenHash).toBe(
-      sha256Hex(r.refreshToken),
-    );
+    expect(
+      argLlamada<{ data: { tokenHash: string } }>(prisma.refreshToken.create)
+        .data.tokenHash,
+    ).toBe(sha256Hex(r.refreshToken));
     expect(r.sesion.id).toBe('ses-1');
   });
 
@@ -174,7 +180,7 @@ describe('SesionesService.rotar (AU-11, AU-12, AU-13)', () => {
     });
     expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
       where: { id: 'ses-1', revocadaEn: null },
-      data: expect.objectContaining({ motivoRevocacion: 'REUTILIZACION' }),
+      data: contiene({ motivoRevocacion: 'REUTILIZACION' }),
     });
     expect(auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -232,7 +238,7 @@ describe('SesionesService.rotar (AU-11, AU-12, AU-13)', () => {
     });
     expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
       where: { id: 'ses-1', revocadaEn: null },
-      data: expect.objectContaining({ motivoRevocacion: 'INACTIVIDAD' }),
+      data: contiene({ motivoRevocacion: 'INACTIVIDAD' }),
     });
   });
 
@@ -241,7 +247,9 @@ describe('SesionesService.rotar (AU-11, AU-12, AU-13)', () => {
     prisma.refreshToken.findUnique.mockResolvedValue(registro());
     prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
     await servicio.rotar(token, 'WEB', ctx);
-    const datos = prisma.sesion.update.mock.calls[0][0].data;
+    const datos = argLlamada<{
+      data: { expiraEn?: Date; ultimaActividadEn: Date };
+    }>(prisma.sesion.update).data;
     expect(datos.expiraEn).toBeUndefined();
     expect(datos.ultimaActividadEn).toEqual(AHORA);
   });
@@ -260,9 +268,10 @@ describe('SesionesService.rotar (AU-11, AU-12, AU-13)', () => {
     );
     prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
     await servicio.rotar(token, 'MOVIL', ctx);
-    expect(prisma.sesion.update.mock.calls[0][0].data.expiraEn).toEqual(
-      en(dia(30)),
-    );
+    expect(
+      argLlamada<{ data: { expiraEn: Date } }>(prisma.sesion.update).data
+        .expiraEn,
+    ).toEqual(en(dia(30)));
   });
 
   it('canal distinto al de la sesión (cookie para una sesión móvil) → 401', async () => {

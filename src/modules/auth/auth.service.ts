@@ -373,7 +373,7 @@ export class AuthService {
       where: { id: sesionId },
       select: { cliente: true },
     });
-    return (s?.cliente as Cliente | undefined) ?? null;
+    return s?.cliente ?? null;
   }
 
   private estaBloqueado(u: Pick<Usuario, 'bloqueadoHasta'>): boolean {
@@ -424,7 +424,8 @@ export class AuthService {
     }
     return {
       usuario,
-      cliente: payload.cliente as Cliente,
+      cliente:
+        payload.cliente === 'WEB' ? ('WEB' as const) : ('MOVIL' as const),
       dispositivoId: payload.dispositivoId,
     };
   }

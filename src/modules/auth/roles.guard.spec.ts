@@ -7,6 +7,7 @@ import {
   CLAVE_ROLES,
 } from './decoradores';
 import { RolesGuard } from './roles.guard';
+import { estadoDeError } from '../../testing/llamadas';
 
 function contexto(
   meta: Record<string, unknown>,
@@ -42,23 +43,23 @@ describe('RolesGuard', () => {
 
   it('ruta sin @Roles responde 403 (denegar por defecto)', () => {
     const guard = guardPara({});
-    expect(() => guard.canActivate(contexto({}, doctor))).toThrow(
-      expect.objectContaining({ status: 403 }),
+    expect(estadoDeError(() => guard.canActivate(contexto({}, doctor)))).toBe(
+      403,
     );
   });
 
   it('lista de roles vacía también responde 403', () => {
     const meta = { [CLAVE_ROLES]: [] };
-    expect(() => guardPara(meta).canActivate(contexto(meta, doctor))).toThrow(
-      expect.objectContaining({ status: 403 }),
-    );
+    expect(
+      estadoDeError(() => guardPara(meta).canActivate(contexto(meta, doctor))),
+    ).toBe(403);
   });
 
   it('rol fuera de la lista responde 403', () => {
     const meta = { [CLAVE_ROLES]: [Rol.ASISTENTE] };
-    expect(() => guardPara(meta).canActivate(contexto(meta, doctor))).toThrow(
-      expect.objectContaining({ status: 403 }),
-    );
+    expect(
+      estadoDeError(() => guardPara(meta).canActivate(contexto(meta, doctor))),
+    ).toBe(403);
   });
 
   it('rol dentro de la lista pasa', () => {
@@ -90,8 +91,8 @@ describe('RolesGuard', () => {
 
   it('sin usuario en una ruta protegida deniega (fail secure)', () => {
     const meta = { [CLAVE_ROLES]: [Rol.DOCTOR] };
-    expect(() => guardPara(meta).canActivate(contexto(meta))).toThrow(
-      expect.objectContaining({ status: 401 }),
-    );
+    expect(
+      estadoDeError(() => guardPara(meta).canActivate(contexto(meta))),
+    ).toBe(401);
   });
 });

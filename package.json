@@ -20,6 +20,7 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "prisma:migrate": "prisma migrate dev",
     "prisma:generate": "prisma generate",
+    "init:doctor": "nest build && node dist/cli/crear-doctor-inicial.js",
     "postinstall": "prisma generate"
   },
   "dependencies": {

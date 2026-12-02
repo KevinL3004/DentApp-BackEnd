@@ -1,3 +1,4 @@
+import { argLlamada } from '../../testing/llamadas';
 import { AuditoriaService, limpiarCambio } from './auditoria.service';
 
 describe('limpiarCambio (AU-31)', () => {
@@ -45,7 +46,9 @@ describe('AuditoriaService.registrar', () => {
       cliente: 'WEB',
       userAgent: 'a'.repeat(500),
     });
-    const { data } = create.mock.calls[0][0];
+    const { data } = argLlamada<{
+      data: Record<string, unknown>;
+    }>(create);
     expect(data.cambio).toEqual({ ok: true });
     expect(data.userAgent).toHaveLength(200);
     expect(data.accion).toBe('LOGIN_EXITOSO');
