@@ -1,12 +1,18 @@
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const config = app.get(ConfigService);
+
+  // IP real detrás de un proxy (límite de peticiones y auditoría)
+  app.set('trust proxy', config.get<number>('TRUST_PROXY', 0));
+  app.use(cookieParser());
 
   // OWASP A05: cabeceras seguras (CSP, HSTS, etc.)
   app.use(helmet());

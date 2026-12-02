@@ -1,0 +1,388 @@
+import { SesionesService } from './sesiones.service';
+import { sha256Hex } from './cripto';
+
+const AHORA = new Date('2026-12-02T12:00:00.000Z');
+const min = (n: number) => n * 60_000;
+const hora = (n: number) => n * 3_600_000;
+const dia = (n: number) => n * 86_400_000;
+const hace = (ms: number) => new Date(AHORA.getTime() - ms);
+const en = (ms: number) => new Date(AHORA.getTime() + ms);
+
+const CONFIG: Record<string, number> = {
+  JWT_ACCESS_TTL_S: 900,
+  WEB_INACTIVIDAD_MIN: 30,
+  WEB_SESION_MAX_H: 12,
+  MOVIL_REFRESH_DIAS: 30,
+};
+
+function montar() {
+  const prisma = {
+    refreshToken: {
+      findUnique: jest.fn(),
+      updateMany: jest.fn(),
+      create: jest.fn().mockResolvedValue({}),
+    },
+    sesion: {
+      findUnique: jest.fn(),
+      findFirst: jest.fn(),
+      findMany: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    $transaction: jest.fn(),
+  };
+  prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
+    fn(prisma),
+  );
+  const auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
+  const jwt = { signAsync: jest.fn().mockResolvedValue('jwt-firmado') };
+  const config = { getOrThrow: (k: string) => CONFIG[k] };
+  const servicio = new SesionesService(
+    prisma as never,
+    config as never,
+    jwt as never,
+    auditoria as never,
+  );
+  return { prisma, auditoria, jwt, servicio };
+}
+
+function sesionBase(extra: Record<string, unknown> = {}) {
+  return {
+    id: 'ses-1',
+    clinicaId: 'cli-1',
+    usuarioId: 'usu-1',
+    cliente: 'WEB',
+    revocadaEn: null,
+    borradoEn: null,
+    expiraEn: en(hora(6)),
+    ultimaActividadEn: hace(min(1)),
+    ip: null,
+    usuario: {
+      id: 'usu-1',
+      clinicaId: 'cli-1',
+      rol: 'DOCTOR',
+      borradoEn: null,
+      debeCambiarPassword: false,
+    },
+    ...extra,
+  };
+}
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: AHORA });
+});
+afterEach(() => jest.useRealTimers());
+
+describe('SesionesService.crear', () => {
+  it('revoca las sesiones previas del mismo dispositivo y crea sesión + refresh', async () => {
+    const { prisma, servicio } = montar();
+    prisma.sesion.create.mockResolvedValue({
+      id: 'ses-9',
+      expiraEn: en(hora(12)),
+    });
+    const r = await servicio.crear({
+      usuarioId: 'usu-1',
+      clinicaId: 'cli-1',
+      cliente: 'WEB',
+      dispositivoId: 'dev-1',
+      ip: '1.1.1.1',
+      userAgent: 'x'.repeat(500),
+    });
+    expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
+      where: { usuarioId: 'usu-1', dispositivoId: 'dev-1', revocadaEn: null },
+      data: expect.objectContaining({
+        motivoRevocacion: 'NUEVO_LOGIN_DISPOSITIVO',
+      }),
+    });
+    const datos = prisma.sesion.create.mock.calls[0][0].data;
+    expect(datos.expiraEn).toEqual(en(hora(12))); // WEB: 12 h fijas
+    expect(datos.dispositivoNombre).toHaveLength(200);
+    const hashGuardado =
+      prisma.refreshToken.create.mock.calls[0][0].data.tokenHash;
+    expect(hashGuardado).toBe(sha256Hex(r.refreshToken));
+    expect(r.refreshToken).not.toBe(hashGuardado);
+  });
+
+  it('MOVIL expira a los 30 días', async () => {
+    const { prisma, servicio } = montar();
+    prisma.sesion.create.mockResolvedValue({ id: 's', expiraEn: en(dia(30)) });
+    await servicio.crear({
+      usuarioId: 'u',
+      clinicaId: 'c',
+      cliente: 'MOVIL',
+      dispositivoId: 'd',
+    });
+    expect(prisma.sesion.create.mock.calls[0][0].data.expiraEn).toEqual(
+      en(dia(30)),
+    );
+  });
+});
+
+describe('SesionesService.rotar (AU-11, AU-12, AU-13)', () => {
+  const token = 'token-original';
+  const hash = sha256Hex(token);
+  const registro = (
+    extra: Record<string, unknown> = {},
+    sesion = sesionBase(),
+  ) => ({
+    id: 'rt-1',
+    sesionId: 'ses-1',
+    clinicaId: 'cli-1',
+    tokenHash: hash,
+    usadoEn: null,
+    borradoEn: null,
+    sesion,
+    ...extra,
+  });
+  const ctx = { ip: '9.9.9.9', userAgent: 'ua' };
+
+  it('rota: marca el anterior como usado y emite uno nuevo distinto', async () => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(registro());
+    prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+    const r = await servicio.rotar(token, 'WEB', ctx);
+    expect(prisma.refreshToken.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { tokenHash: hash } }),
+    );
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { id: 'rt-1', usadoEn: null },
+      data: { usadoEn: AHORA },
+    });
+    expect(r.refreshToken).not.toBe(token);
+    expect(prisma.refreshToken.create.mock.calls[0][0].data.tokenHash).toBe(
+      sha256Hex(r.refreshToken),
+    );
+    expect(r.sesion.id).toBe('ses-1');
+  });
+
+  it('token desconocido → 401 SESION_INVALIDA', async () => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(null);
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+
+  it('reutilización: revoca la sesión (REUTILIZACION), audita y responde 401', async () => {
+    const { prisma, auditoria, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(
+      registro({ usadoEn: hace(min(5)) }),
+    );
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
+      where: { id: 'ses-1', revocadaEn: null },
+      data: expect.objectContaining({ motivoRevocacion: 'REUTILIZACION' }),
+    });
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accion: 'REFRESH_REUTILIZADO',
+        clinicaId: 'cli-1',
+        usuarioId: 'usu-1',
+        ip: '9.9.9.9',
+        cambio: { sesionId: 'ses-1' },
+      }),
+    );
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('uso concurrente (updateMany devuelve 0) también cuenta como reutilización', async () => {
+    const { prisma, auditoria, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(registro());
+    prisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ accion: 'REFRESH_REUTILIZADO' }),
+    );
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('sesión revocada → 401 sin consumir el token', async () => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(
+      registro({}, sesionBase({ revocadaEn: hace(min(1)) })),
+    );
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('WEB: expiración absoluta de 12 h → 401', async () => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(
+      registro({}, sesionBase({ expiraEn: hace(1000) })),
+    );
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+
+  it('WEB: más de 30 min de inactividad revoca con INACTIVIDAD y responde 401', async () => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(
+      registro({}, sesionBase({ ultimaActividadEn: hace(min(31)) })),
+    );
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
+      where: { id: 'ses-1', revocadaEn: null },
+      data: expect.objectContaining({ motivoRevocacion: 'INACTIVIDAD' }),
+    });
+  });
+
+  it('WEB: la expiración no se desliza al rotar', async () => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(registro());
+    prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+    await servicio.rotar(token, 'WEB', ctx);
+    const datos = prisma.sesion.update.mock.calls[0][0].data;
+    expect(datos.expiraEn).toBeUndefined();
+    expect(datos.ultimaActividadEn).toEqual(AHORA);
+  });
+
+  it('MOVIL: sigue válido tras 20 días sin actividad y desliza la expiración 30 días', async () => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(
+      registro(
+        {},
+        sesionBase({
+          cliente: 'MOVIL',
+          ultimaActividadEn: hace(dia(20)),
+          expiraEn: en(dia(10)),
+        }),
+      ),
+    );
+    prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+    await servicio.rotar(token, 'MOVIL', ctx);
+    expect(prisma.sesion.update.mock.calls[0][0].data.expiraEn).toEqual(
+      en(dia(30)),
+    );
+  });
+
+  it('canal distinto al de la sesión (cookie para una sesión móvil) → 401', async () => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(
+      registro({}, sesionBase({ cliente: 'MOVIL' })),
+    );
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+
+  it('usuario desactivado → 401', async () => {
+    const { prisma, servicio } = montar();
+    const sesion = sesionBase();
+    sesion.usuario.borradoEn = hace(1000) as never;
+    prisma.refreshToken.findUnique.mockResolvedValue(registro({}, sesion));
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+});
+
+describe('SesionesService.autenticar (guard)', () => {
+  it('sesión válida devuelve el rol y la clínica de la BD', async () => {
+    const { prisma, servicio } = montar();
+    prisma.sesion.findUnique.mockResolvedValue(sesionBase());
+    await expect(servicio.autenticar('ses-1', 'usu-1')).resolves.toEqual({
+      id: 'usu-1',
+      clinicaId: 'cli-1',
+      rol: 'DOCTOR',
+      sesionId: 'ses-1',
+      debeCambiarPassword: false,
+    });
+  });
+
+  it.each([
+    ['inexistente', null],
+    ['revocada', sesionBase({ revocadaEn: hace(1000) })],
+    ['expirada', sesionBase({ expiraEn: hace(1000) })],
+    ['de otro usuario', sesionBase({ usuarioId: 'otro' })],
+  ])('sesión %s → 401', async (_, sesion) => {
+    const { prisma, servicio } = montar();
+    prisma.sesion.findUnique.mockResolvedValue(sesion);
+    await expect(servicio.autenticar('ses-1', 'usu-1')).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+
+  it('usuario desactivado → 401 inmediato (AU-14b)', async () => {
+    const { prisma, servicio } = montar();
+    const sesion = sesionBase();
+    sesion.usuario.borradoEn = hace(1000) as never;
+    prisma.sesion.findUnique.mockResolvedValue(sesion);
+    await expect(servicio.autenticar('ses-1', 'usu-1')).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+
+  it('WEB con más de 30 min de inactividad → revoca y 401', async () => {
+    const { prisma, servicio } = montar();
+    prisma.sesion.findUnique.mockResolvedValue(
+      sesionBase({ ultimaActividadEn: hace(min(45)) }),
+    );
+    await expect(servicio.autenticar('ses-1', 'usu-1')).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.sesion.updateMany).toHaveBeenCalled();
+  });
+
+  it('actualiza la última actividad solo si pasó más de 60 s', async () => {
+    const { prisma, servicio } = montar();
+    prisma.sesion.findUnique.mockResolvedValue(
+      sesionBase({ ultimaActividadEn: hace(30_000) }),
+    );
+    await servicio.autenticar('ses-1', 'usu-1');
+    expect(prisma.sesion.update).not.toHaveBeenCalled();
+
+    prisma.sesion.findUnique.mockResolvedValue(
+      sesionBase({ ultimaActividadEn: hace(min(5)) }),
+    );
+    await servicio.autenticar('ses-1', 'usu-1');
+    expect(prisma.sesion.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SesionesService: revocaciones y gestión', () => {
+  it('revocarDeUsuario revoca todas menos la exceptuada', async () => {
+    const { prisma, servicio } = montar();
+    await servicio.revocarDeUsuario('usu-1', 'PASSWORD', 'ses-actual');
+    expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
+      where: {
+        usuarioId: 'usu-1',
+        revocadaEn: null,
+        id: { not: 'ses-actual' },
+      },
+      data: { revocadaEn: AHORA, motivoRevocacion: 'PASSWORD' },
+    });
+  });
+
+  it('cerrarPropia responde 404 si la sesión no es del usuario', async () => {
+    const { prisma, servicio } = montar();
+    prisma.sesion.updateMany.mockResolvedValue({ count: 0 });
+    await expect(servicio.cerrarPropia('usu-1', 'ajena')).rejects.toMatchObject(
+      { status: 404 },
+    );
+  });
+
+  it('emite el JWT de acceso solo con sub y sid', async () => {
+    const { jwt, servicio } = montar();
+    const r = await servicio.emitirAccessToken('ses-1', 'usu-1');
+    expect(jwt.signAsync).toHaveBeenCalledWith(
+      { sub: 'usu-1', sid: 'ses-1' },
+      expect.objectContaining({
+        audience: 'dentapp-api',
+        issuer: 'dentapp-api',
+        expiresIn: 900,
+        algorithm: 'HS256',
+      }),
+    );
+    expect(r.accessExpiraEn).toEqual(en(900_000));
+  });
+});
