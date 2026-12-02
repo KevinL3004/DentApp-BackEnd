@@ -61,3 +61,9 @@ CI (`.github/workflows/ci.yml`): `npm ci`, `prisma generate`, lint sin warnings,
 
 ## Mantener el contexto
 Cuando se tome una decisión de producto o arquitectura (nuevo módulo, cambio de stack, regla de negocio, versión fijada), actualiza este `CLAUDE.md` en el mismo commit que la implementa. Si la decisión afecta a la web o al móvil, actualiza también el `CLAUDE.md` de ese repo. Mantenlo corto: lo que se deduce del código no va aquí.
+
+## Flujo de trabajo
+Decidido por Kevin el 2026-12-02:
+- Al terminar cada tarea: commit en una rama nueva (nunca directo a `main`), push y PR. Commits y PR en español.
+- Cuando cambie una decisión de producto o arquitectura, un comando o una dependencia, actualiza este `CLAUDE.md` en el mismo commit.
+- Kevin autoriza mergear cada PR cuando su CI está en verde y la revisión independiente lo aprobó. Force-push, despliegues y push directo a `main` siguen necesitando su aprobación explícita.
