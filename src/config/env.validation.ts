@@ -118,6 +118,11 @@ class EnvironmentVariables {
   @Min(1)
   LOGIN_BLOQUEO_MIN: number = 15;
 
+  /** Horas de vigencia de una contraseña temporal (alta, asistida o CLI). */
+  @IsInt()
+  @Min(1)
+  PASSWORD_TEMPORAL_HORAS: number = 72;
+
   /** En producción debe ser true (la cookie del refresh solo viaja por HTTPS). */
   @Transform(aBooleano)
   @IsBoolean()

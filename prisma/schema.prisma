@@ -64,11 +64,12 @@ model Usuario {
   version       Int       @default(1) // solo sube con cambios de negocio, no con contadores internos
   borradoEn     DateTime? // desactivado = borrado lógico
 
-  debeCambiarPassword Boolean   @default(false)
-  intentosFallidos    Int       @default(0)
-  bloqueadoHasta      DateTime?
-  mfaSecretoCifrado   String? // AES-256-GCM, ver src/modules/auth/cripto.ts
-  mfaUltimoPaso       Int? // último paso TOTP aceptado (no se reutiliza)
+  debeCambiarPassword      Boolean   @default(false)
+  passwordTemporalExpiraEn DateTime? // la contraseña temporal caduca; se limpia al cambiarla
+  intentosFallidos         Int       @default(0)
+  bloqueadoHasta           DateTime?
+  mfaSecretoCifrado        String? // AES-256-GCM, ver src/modules/auth/cripto.ts
+  mfaUltimoPaso            Int? // último paso TOTP aceptado (no se reutiliza)
 
   clinica             Clinica              @relation(fields: [clinicaId], references: [id])
   sesiones            Sesion[]

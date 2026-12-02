@@ -22,6 +22,7 @@ describe('validateEnv', () => {
     expect(env.JWT_ACCESS_TTL_S).toBe(900);
     expect(env.COOKIE_SECURE).toBe(true);
     expect(env.TRUST_PROXY).toBe(0);
+    expect(env.PASSWORD_TEMPORAL_HORAS).toBe(72);
   });
 
   it('exige JWT_SECRET y MFA_ENCRYPTION_KEY', () => {
