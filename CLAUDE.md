@@ -12,7 +12,7 @@ Contexto compartido entre Claude en VS Code y el proyecto DentApp en claude.ai. 
 ## Repositorios
 - `DentApp-BackEnd` (este): API REST única para web, móvil y portal de pacientes.
 - `DentApp-FrontEnd`: web en Angular 22 + Angular Material (labs, archivos, administración).
-- `DentApp-Mobile` (aparte): Flutter 3.22.3 / Dart 3.4.4 + ObjectBox, prioriza la agenda. Versión fija: no usar APIs ni paquetes que exijan Dart 3.5+.
+- `DentApp-Mobil` (aparte): Flutter 3.22.3 / Dart 3.4.4 + ObjectBox, prioriza la agenda. Versión fija: no usar APIs ni paquetes que exijan Dart 3.5+.
 - Portal de pacientes (web + móvil): fase posterior.
 
 ## Stack
