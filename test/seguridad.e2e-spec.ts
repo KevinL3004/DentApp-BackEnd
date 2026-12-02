@@ -645,6 +645,30 @@ describe('Seguridad, concurrencia y auditoría (e2e)', () => {
       expect(json<{ codigo: string }>(malo).codigo).toBe('CODIGO_INVALIDO');
     });
 
+    it('CORS expone Retry-After y el filtro de acción rechaza acciones desconocidas', async () => {
+      const r = await ctx
+        .http()
+        .get('/api/v1/health')
+        .set('Origin', ORIGEN)
+        .expect(200);
+      expect(r.headers['access-control-expose-headers']).toContain(
+        'Retry-After',
+      );
+      expect(r.headers['access-control-allow-origin']).toBe(ORIGEN);
+
+      const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
+      await ctx
+        .http()
+        .get('/api/v1/auditoria?accion=ACCION_QUE_NO_EXISTE')
+        .set('Authorization', bearer(doctor))
+        .expect(400);
+      await ctx
+        .http()
+        .get('/api/v1/auditoria?accion=LOGIN_EXITOSO')
+        .set('Authorization', bearer(doctor))
+        .expect(200);
+    });
+
     it('GET /auditoria/acciones: lista cerrada solo para el DOCTOR y coherente con lo registrado', async () => {
       const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
       const r = await ctx
