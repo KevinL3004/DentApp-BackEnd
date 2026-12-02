@@ -1,16 +1,81 @@
 import 'reflect-metadata';
+import { randomBytes } from 'node:crypto';
 import { validateEnv } from './env.validation';
+
+const b64 = (n: number) => randomBytes(n).toString('base64');
+const base = () => ({
+  DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+  JWT_SECRET: b64(32),
+  MFA_ENCRYPTION_KEY: b64(32),
+});
 
 describe('validateEnv', () => {
   it('rechaza configuración sin DATABASE_URL', () => {
     expect(() => validateEnv({})).toThrow('DATABASE_URL');
   });
 
-  it('acepta configuración mínima y convierte números', () => {
-    const env = validateEnv({
-      DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
-      PORT: '4000',
-    });
+  it('acepta configuración mínima, convierte números y aplica valores por defecto', () => {
+    const env = validateEnv({ ...base(), PORT: '4000' });
     expect(env.PORT).toBe(4000);
+    expect(env.LOGIN_MAX_INTENTOS).toBe(5);
+    expect(env.LOGIN_BLOQUEO_MIN).toBe(15);
+    expect(env.JWT_ACCESS_TTL_S).toBe(900);
+    expect(env.COOKIE_SECURE).toBe(true);
+    expect(env.TRUST_PROXY).toBe(0);
+    expect(env.PASSWORD_TEMPORAL_HORAS).toBe(72);
+  });
+
+  it('exige JWT_SECRET y MFA_ENCRYPTION_KEY', () => {
+    expect(() =>
+      validateEnv({ DATABASE_URL: 'postgresql://u:p@h/db' }),
+    ).toThrow(/JWT_SECRET/);
+    expect(() =>
+      validateEnv({ DATABASE_URL: 'postgresql://u:p@h/db' }),
+    ).toThrow(/MFA_ENCRYPTION_KEY/);
+  });
+
+  it('rechaza un JWT_SECRET de menos de 32 bytes', () => {
+    expect(() => validateEnv({ ...base(), JWT_SECRET: b64(16) })).toThrow(
+      /JWT_SECRET/,
+    );
+  });
+
+  it('exige que MFA_ENCRYPTION_KEY sean exactamente 32 bytes', () => {
+    expect(() =>
+      validateEnv({ ...base(), MFA_ENCRYPTION_KEY: b64(31) }),
+    ).toThrow(/MFA_ENCRYPTION_KEY/);
+    expect(() =>
+      validateEnv({ ...base(), MFA_ENCRYPTION_KEY: b64(33) }),
+    ).toThrow(/MFA_ENCRYPTION_KEY/);
+  });
+
+  it('no filtra los valores secretos en el mensaje de error', () => {
+    const malo = 'no-es-base64!!';
+    try {
+      validateEnv({ ...base(), JWT_SECRET: malo });
+      throw new Error('debía fallar');
+    } catch (e) {
+      expect((e as Error).message).not.toContain(malo);
+    }
+  });
+
+  it('interpreta COOKIE_SECURE="false" como false fuera de producción', () => {
+    const env = validateEnv({ ...base(), COOKIE_SECURE: 'false' });
+    expect(env.COOKIE_SECURE).toBe(false);
+  });
+
+  it('rechaza COOKIE_SECURE=false en producción', () => {
+    expect(() =>
+      validateEnv({
+        ...base(),
+        NODE_ENV: 'production',
+        COOKIE_SECURE: 'false',
+      }),
+    ).toThrow(/COOKIE_SECURE/);
+  });
+
+  it('acepta COOKIE_SECURE=true en producción', () => {
+    const env = validateEnv({ ...base(), NODE_ENV: 'production' });
+    expect(env.COOKIE_SECURE).toBe(true);
   });
 });

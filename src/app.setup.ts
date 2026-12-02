@@ -1,0 +1,62 @@
+import { Logger, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import cookieParser from 'cookie-parser';
+import type { NextFunction, Request, Response } from 'express';
+import helmet from 'helmet';
+
+/** Configuración HTTP común a la API real y a las pruebas e2e. */
+export function configurarApp(app: NestExpressApplication) {
+  const config = app.get(ConfigService);
+
+  // IP real detrás de un proxy (límite de peticiones y auditoría)
+  app.set('trust proxy', config.get<number>('TRUST_PROXY', 0));
+  app.use(cookieParser());
+
+  // Aviso (no bloquea): detrás de un proxy, con TRUST_PROXY=0 `req.ip` sería la IP del proxy
+  // y el límite de peticiones y la auditoría perderían su sentido.
+  if (
+    config.get<string>('NODE_ENV') === 'production' &&
+    config.get<number>('TRUST_PROXY', 0) === 0
+  ) {
+    new Logger('Bootstrap').warn(
+      'TRUST_PROXY=0 en producción: si hay un proxy o balanceador delante, req.ip será el del proxy. ' +
+        'Define TRUST_PROXY con el número de saltos de proxy de confianza.',
+    );
+  }
+
+  // Respuestas con credenciales o tokens: nunca se guardan en cachés (auth/*, contraseñas temporales).
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const ruta = req.path;
+    if (
+      ruta.startsWith('/api/v1/auth') ||
+      ruta.endsWith('/password-temporal') ||
+      (req.method === 'POST' && /^\/api\/v1\/usuarios\/?$/.test(ruta))
+    ) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    next();
+  });
+
+  // OWASP A05: cabeceras seguras (CSP, HSTS, etc.)
+  app.use(helmet());
+
+  // Solo los orígenes declarados en CORS_ORIGINS pueden llamar a la API
+  const origins = config
+    .get<string>('CORS_ORIGINS', '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  app.enableCors({ origin: origins, credentials: true });
+
+  // OWASP A03: validación estricta de toda entrada
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
+
+  app.setGlobalPrefix('api/v1');
+}

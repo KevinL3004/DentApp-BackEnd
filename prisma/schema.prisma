@@ -22,23 +22,29 @@ enum Rol {
   ADMIN_TECNICO
 }
 
+enum Cliente {
+  WEB
+  MOVIL
+}
+
 model Clinica {
-  id                String    @id @default(uuid()) @db.Uuid
-  nombre            String
-  logoUrl           String?
-  direccion         String?
-  telefono          String?
-  moneda            String    @default("GTQ")
-  zonaHoraria       String    @default("America/Guatemala")
-  montoAnticipo     Decimal   @default(200) @db.Decimal(10, 2)
-  montoCancelacion  Decimal   @default(100) @db.Decimal(10, 2)
-  creadoEn          DateTime  @default(now())
-  actualizadoEn     DateTime  @updatedAt
-  version           Int       @default(1)
-  borradoEn         DateTime?
+  id               String    @id @default(uuid()) @db.Uuid
+  nombre           String
+  logoUrl          String?
+  direccion        String?
+  telefono         String?
+  moneda           String    @default("GTQ")
+  zonaHoraria      String    @default("America/Guatemala")
+  montoAnticipo    Decimal   @default(200) @db.Decimal(10, 2)
+  montoCancelacion Decimal   @default(100) @db.Decimal(10, 2)
+  creadoEn         DateTime  @default(now())
+  actualizadoEn    DateTime  @updatedAt
+  version          Int       @default(1)
+  borradoEn        DateTime?
 
   usuarios  Usuario[]
   auditoria Auditoria[]
+  sesiones  Sesion[]
 
   @@map("clinicas")
 }
@@ -47,7 +53,7 @@ model Usuario {
   id            String    @id @default(uuid()) @db.Uuid
   clinicaId     String    @db.Uuid
   nombre        String
-  correo        String
+  correo        String // ÚNICO GLOBAL (un correo = una clínica); siempre trim + minúsculas
   passwordHash  String // Argon2 (OWASP A07)
   rol           Rol
   colegiado     String? // número de colegiado (doctores)
@@ -55,29 +61,105 @@ model Usuario {
   mfaActivo     Boolean   @default(false)
   creadoEn      DateTime  @default(now())
   actualizadoEn DateTime  @updatedAt
+  version       Int       @default(1) // solo sube con cambios de negocio, no con contadores internos
+  borradoEn     DateTime? // desactivado = borrado lógico
+
+  debeCambiarPassword      Boolean   @default(false)
+  passwordTemporalExpiraEn DateTime? // la contraseña temporal caduca; se limpia al cambiarla
+  intentosFallidos         Int       @default(0)
+  bloqueadoHasta           DateTime?
+  mfaSecretoCifrado        String? // AES-256-GCM, ver src/modules/auth/cripto.ts
+  mfaUltimoPaso            Int? // último paso TOTP aceptado (no se reutiliza)
+
+  clinica             Clinica              @relation(fields: [clinicaId], references: [id])
+  sesiones            Sesion[]
+  codigosRecuperacion CodigoRecuperacion[]
+
+  @@unique([correo])
+  @@index([clinicaId, rol])
+  @@map("usuarios")
+}
+
+/// Una sesión por dispositivo = familia de refresh tokens.
+model Sesion {
+  id                String    @id @default(uuid()) @db.Uuid
+  clinicaId         String    @db.Uuid
+  usuarioId         String    @db.Uuid
+  cliente           Cliente
+  dispositivoId     String    @db.Uuid
+  dispositivoNombre String? // User-Agent truncado a 200
+  ip                String?
+  ultimaActividadEn DateTime  @default(now())
+  expiraEn          DateTime // WEB: creación + 12 h (fijo); MOVIL: ahora + 30 d (deslizante)
+  revocadaEn        DateTime?
+  motivoRevocacion  String? // LOGOUT, LOGOUT_TODAS, REUTILIZACION, INACTIVIDAD, PASSWORD, ROL, DESACTIVACION, MFA_RESET, NUEVO_LOGIN_DISPOSITIVO, PASSWORD_TEMPORAL
+  creadoEn          DateTime  @default(now())
+  actualizadoEn     DateTime  @updatedAt
+  version           Int       @default(1)
+  borradoEn         DateTime?
+
+  usuario Usuario        @relation(fields: [usuarioId], references: [id])
+  clinica Clinica        @relation(fields: [clinicaId], references: [id])
+  tokens  RefreshToken[]
+
+  @@index([usuarioId, revocadaEn])
+  @@index([usuarioId, dispositivoId])
+  @@map("sesiones")
+}
+
+model RefreshToken {
+  id            String    @id @default(uuid()) @db.Uuid
+  clinicaId     String    @db.Uuid
+  sesionId      String    @db.Uuid
+  tokenHash     String    @unique @db.Char(64) // SHA-256 hex
+  usadoEn       DateTime? // ya rotado; si vuelve a llegar = reutilización
+  creadoEn      DateTime  @default(now())
+  actualizadoEn DateTime  @updatedAt
   version       Int       @default(1)
   borradoEn     DateTime?
 
-  clinica Clinica @relation(fields: [clinicaId], references: [id])
+  sesion Sesion @relation(fields: [sesionId], references: [id])
 
-  @@unique([clinicaId, correo])
-  @@map("usuarios")
+  @@index([sesionId])
+  @@map("refresh_tokens")
+}
+
+model CodigoRecuperacion {
+  id            String    @id @default(uuid()) @db.Uuid
+  clinicaId     String    @db.Uuid
+  usuarioId     String    @db.Uuid
+  codigoHash    String    @db.Char(64) // SHA-256 hex del código normalizado
+  usadoEn       DateTime?
+  creadoEn      DateTime  @default(now())
+  actualizadoEn DateTime  @updatedAt
+  version       Int       @default(1)
+  borradoEn     DateTime? // restablecer el MFA = borradoEn
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id])
+
+  @@index([usuarioId])
+  @@map("codigos_recuperacion")
 }
 
 /// Bitácora inmutable (OWASP A09): solo se inserta, nunca se edita ni borra.
 model Auditoria {
   id        String   @id @default(uuid()) @db.Uuid
-  clinicaId String   @db.Uuid
+  /// NULL solo en eventos sin clínica (login con correo inexistente). Única excepción a clinicaId obligatorio.
+  clinicaId String?  @db.Uuid
   usuarioId String?  @db.Uuid
   accion    String
   entidad   String
   entidadId String?
   cambio    Json?
   ip        String?
+  cliente   String? // WEB | MOVIL
+  userAgent String? // truncado a 200
   creadoEn  DateTime @default(now())
 
-  clinica Clinica @relation(fields: [clinicaId], references: [id])
+  clinica Clinica? @relation(fields: [clinicaId], references: [id])
 
   @@index([clinicaId, entidad, entidadId])
+  @@index([clinicaId, creadoEn])
+  @@index([clinicaId, usuarioId, creadoEn])
   @@map("auditoria")
 }

@@ -1,0 +1,541 @@
+import { randomUUID } from 'node:crypto';
+import { Rol } from '../src/generated/prisma/enums';
+import { generarCodigosRecuperacion } from '../src/modules/auth/cripto';
+import {
+  bearer,
+  codigoTotp,
+  Contexto,
+  crearApp,
+  ipNueva,
+  iniciarSesion,
+  json,
+  ORIGEN,
+  PASSWORD,
+  prefijoUnico,
+  Sembrado,
+  sembrarClinica,
+} from './helpers/app';
+
+const b64url = (o: object) =>
+  Buffer.from(JSON.stringify(o)).toString('base64url');
+
+describe('Seguridad, concurrencia y auditoría (e2e)', () => {
+  let ctx: Contexto;
+  let a: Sembrado;
+  const prefijo = prefijoUnico('sg');
+
+  beforeAll(async () => {
+    ctx = await crearApp();
+    a = await sembrarClinica(ctx, prefijo, {
+      doctor: Rol.DOCTOR,
+      asistente: Rol.ASISTENTE,
+      vencida: Rol.ASISTENTE,
+      concurrente: Rol.ASISTENTE,
+      concurrente2: Rol.ASISTENTE,
+      fallos: Rol.ASISTENTE,
+    });
+  });
+  afterAll(() => ctx.app.close());
+
+  const login = (correo: string, password = PASSWORD, ip = ipNueva()) =>
+    ctx.http().post('/api/v1/auth/login').set('X-Forwarded-For', ip).send({
+      correo,
+      password,
+      cliente: 'WEB',
+      dispositivoId: randomUUID(),
+    });
+
+  describe('confusión de tokens y algoritmos', () => {
+    it('un mfaToken usado como token de acceso → 401', async () => {
+      const l = await login(a.usuarios.asistente.correo);
+      const { mfaToken } = json<{ mfaToken: string }>(l);
+      await ctx
+        .http()
+        .get('/api/v1/usuarios/me')
+        .set('Authorization', `Bearer ${mfaToken}`)
+        .expect(401);
+    });
+
+    it('un token de acceso usado como mfaToken → 401', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.asistente);
+      await ctx
+        .http()
+        .post('/api/v1/auth/mfa/verificacion')
+        .set('X-Forwarded-For', ipNueva())
+        .send({ mfaToken: s.accessToken, codigo: '123456' })
+        .expect(401);
+      await ctx
+        .http()
+        .post('/api/v1/auth/mfa/configuracion')
+        .set('X-Forwarded-For', ipNueva())
+        .send({ mfaToken: s.accessToken })
+        .expect(401);
+    });
+
+    it('un JWT con alg:none (sin firma) → 401', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.asistente);
+      const sesion = await ctx.prisma.sesion.findFirstOrThrow({
+        where: { usuarioId: a.usuarios.asistente.id, revocadaEn: null },
+      });
+      const ahora = Math.floor(Date.now() / 1000);
+      const sinFirma = `${b64url({ alg: 'none', typ: 'JWT' })}.${b64url({
+        sub: a.usuarios.asistente.id,
+        sid: sesion.id,
+        aud: 'dentapp-api',
+        iss: 'dentapp-api',
+        iat: ahora,
+        exp: ahora + 900,
+      })}.`;
+      await ctx
+        .http()
+        .get('/api/v1/usuarios/me')
+        .set('Authorization', `Bearer ${sinFirma}`)
+        .expect(401);
+      // El token legítimo de la misma sesión sí funciona
+      await ctx
+        .http()
+        .get('/api/v1/usuarios/me')
+        .set('Authorization', bearer(s))
+        .expect(200);
+    });
+
+    it('un JWT firmado con otra clave → 401', async () => {
+      const { sign } = await import('node:crypto').then((c) => ({
+        sign: (data: string) =>
+          c
+            .createHmac('sha256', 'clave-equivocada')
+            .update(data)
+            .digest('base64url'),
+      }));
+      const cuerpo = `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({
+        sub: a.usuarios.asistente.id,
+        sid: randomUUID(),
+        aud: 'dentapp-api',
+        iss: 'dentapp-api',
+        exp: Math.floor(Date.now() / 1000) + 900,
+      })}`;
+      await ctx
+        .http()
+        .get('/api/v1/usuarios/me')
+        .set('Authorization', `Bearer ${cuerpo}.${sign(cuerpo)}`)
+        .expect(401);
+    });
+  });
+
+  describe('cookie, Origin y caché', () => {
+    it('logout WEB con cookie y Origin ausente o ajeno → 403 (la sesión sigue activa)', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.asistente);
+      const cookie = s.cookie!.split(';')[0];
+      await ctx
+        .http()
+        .post('/api/v1/auth/logout')
+        .set('Authorization', bearer(s))
+        .set('Cookie', cookie)
+        .send({})
+        .expect(403);
+      await ctx
+        .http()
+        .post('/api/v1/auth/logout')
+        .set('Authorization', bearer(s))
+        .set('Cookie', cookie)
+        .set('Origin', 'https://malo.example')
+        .send({})
+        .expect(403);
+      await ctx
+        .http()
+        .get('/api/v1/usuarios/me')
+        .set('Authorization', bearer(s))
+        .expect(200);
+    });
+
+    it('refresh: ante un 403 (Origin ajeno) no se borra la cookie; ante un 401 sí', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.asistente);
+      const cookie = s.cookie!.split(';')[0];
+      const r403 = await ctx
+        .http()
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'https://malo.example')
+        .set('Cookie', cookie)
+        .send({})
+        .expect(403);
+      expect(r403.headers['set-cookie']).toBeUndefined();
+      const r401 = await ctx
+        .http()
+        .post('/api/v1/auth/refresh')
+        .set('Origin', ORIGEN)
+        .set('Cookie', 'dentapp_rt=token-inexistente')
+        .send({})
+        .expect(401);
+      const borrada = (r401.headers['set-cookie'] as unknown as string[])[0];
+      expect(borrada).toMatch(/^dentapp_rt=;/);
+    });
+
+    it('las respuestas de /auth/* y las que devuelven contraseñas temporales llevan Cache-Control: no-store', async () => {
+      const l = await login(a.usuarios.asistente.correo);
+      expect(l.headers['cache-control']).toBe('no-store');
+      const malo = await login('x@prueba.gt', 'incorrecta-123456');
+      expect(malo.headers['cache-control']).toBe('no-store');
+
+      const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
+      const alta = await ctx
+        .http()
+        .post('/api/v1/usuarios')
+        .set('Authorization', bearer(doctor))
+        .send({
+          nombre: 'Caché Prueba',
+          correo: `${prefijo}.cache@prueba.gt`,
+          rol: 'ASISTENTE',
+        })
+        .expect(201);
+      expect(alta.headers['cache-control']).toBe('no-store');
+      const id = json<{ usuario: { id: string } }>(alta).usuario.id;
+      const temp = await ctx
+        .http()
+        .post(`/api/v1/usuarios/${id}/password-temporal`)
+        .set('Authorization', bearer(doctor))
+        .expect(200);
+      expect(temp.headers['cache-control']).toBe('no-store');
+    });
+  });
+
+  describe('paginación y rango de fechas de la bitácora (S-B6, M7)', () => {
+    it('pagina máxima 10000', async () => {
+      const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
+      await ctx
+        .http()
+        .get('/api/v1/auditoria?pagina=10001')
+        .set('Authorization', bearer(doctor))
+        .expect(400);
+      await ctx
+        .http()
+        .get('/api/v1/usuarios?pagina=10001')
+        .set('Authorization', bearer(doctor))
+        .expect(400);
+      await ctx
+        .http()
+        .get('/api/v1/auditoria?pagina=10000')
+        .set('Authorization', bearer(doctor))
+        .expect(200);
+    });
+
+    it('hasta con solo el día incluye el día completo (zona America/Guatemala)', async () => {
+      const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
+      const hoy = new Date(Date.now() - 6 * 3_600_000)
+        .toISOString()
+        .slice(0, 10);
+      const r = json<{ items: unknown[] }>(
+        await ctx
+          .http()
+          .get(`/api/v1/auditoria?desde=${hoy}&hasta=${hoy}&tamano=100`)
+          .set('Authorization', bearer(doctor))
+          .expect(200),
+      );
+      expect(r.items.length).toBeGreaterThan(0);
+      const ayer = new Date(Date.now() - 30 * 3_600_000)
+        .toISOString()
+        .slice(0, 10);
+      const previo = json<{ items: unknown[] }>(
+        await ctx
+          .http()
+          .get(`/api/v1/auditoria?hasta=${ayer}&tamano=100`)
+          .set('Authorization', bearer(doctor))
+          .expect(200),
+      );
+      expect(previo.items).toHaveLength(0);
+    });
+  });
+
+  describe('contraseña temporal con caducidad (S-M1)', () => {
+    it('el alta y la asignación asistida fijan un vencimiento de ~72 h', async () => {
+      const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
+      const alta = await ctx
+        .http()
+        .post('/api/v1/usuarios')
+        .set('Authorization', bearer(doctor))
+        .send({
+          nombre: 'Vence Pronto',
+          correo: `${prefijo}.vence@prueba.gt`,
+          rol: 'ASISTENTE',
+        })
+        .expect(201);
+      const id = json<{ usuario: { id: string } }>(alta).usuario.id;
+      const u = await ctx.prisma.usuario.findUniqueOrThrow({ where: { id } });
+      const horas =
+        (u.passwordTemporalExpiraEn!.getTime() - Date.now()) / 3_600_000;
+      expect(horas).toBeGreaterThan(71.9);
+      expect(horas).toBeLessThanOrEqual(72);
+
+      await ctx.prisma.usuario.update({
+        where: { id },
+        data: { passwordTemporalExpiraEn: null },
+      });
+      await ctx
+        .http()
+        .post(`/api/v1/usuarios/${id}/password-temporal`)
+        .set('Authorization', bearer(doctor))
+        .expect(200);
+      const u2 = await ctx.prisma.usuario.findUniqueOrThrow({ where: { id } });
+      expect(u2.passwordTemporalExpiraEn).not.toBeNull();
+    });
+
+    it('pasado el plazo el login responde 401 genérico y audita PASSWORD_TEMPORAL_VENCIDA', async () => {
+      const u = a.usuarios.vencida;
+      await ctx.prisma.usuario.update({
+        where: { id: u.id },
+        data: {
+          debeCambiarPassword: true,
+          passwordTemporalExpiraEn: new Date(Date.now() - 1000),
+        },
+      });
+      const r = await login(u.correo);
+      expect(r.status).toBe(401);
+      expect(json<{ codigo: string }>(r).codigo).toBe('CREDENCIALES_INVALIDAS');
+      const filas = await ctx.prisma.auditoria.findMany({
+        where: { usuarioId: u.id, accion: 'LOGIN_FALLIDO' },
+      });
+      expect(
+        filas.some(
+          (f) =>
+            (f.cambio as { motivo?: string } | null)?.motivo ===
+            'PASSWORD_TEMPORAL_VENCIDA',
+        ),
+      ).toBe(true);
+
+      // N2: la contraseña vencida no suma al contador de bloqueo
+      const tras = await ctx.prisma.usuario.findUniqueOrThrow({
+        where: { id: u.id },
+      });
+      expect(tras.intentosFallidos).toBe(0);
+
+      // El gestor asigna otra (con vencimiento nuevo) y entonces puede entrar
+      await ctx.prisma.usuario.update({
+        where: { id: u.id },
+        data: { intentosFallidos: 0, bloqueadoHasta: null },
+      });
+      const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
+      const { passwordTemporal } = json<{ passwordTemporal: string }>(
+        await ctx
+          .http()
+          .post(`/api/v1/usuarios/${u.id}/password-temporal`)
+          .set('Authorization', bearer(doctor))
+          .expect(200),
+      );
+      await login(u.correo, passwordTemporal).then((x) =>
+        expect(x.status).toBe(200),
+      );
+    });
+
+    it('al cambiar la contraseña se limpia el vencimiento', async () => {
+      const u = a.usuarios.asistente;
+      await ctx.prisma.usuario.update({
+        where: { id: u.id },
+        data: {
+          debeCambiarPassword: true,
+          passwordTemporalExpiraEn: new Date(Date.now() + 3_600_000),
+        },
+      });
+      const s = await iniciarSesion(ctx, u);
+      await ctx
+        .http()
+        .post('/api/v1/auth/password')
+        .set('Authorization', bearer(s))
+        .send({ actual: PASSWORD, nueva: 'una-frase-nueva-muy-larga-2026' })
+        .expect(204);
+      const tras = await ctx.prisma.usuario.findUniqueOrThrow({
+        where: { id: u.id },
+      });
+      expect(tras.debeCambiarPassword).toBe(false);
+      expect(tras.passwordTemporalExpiraEn).toBeNull();
+      await ctx.prisma.usuario.update({
+        where: { id: u.id },
+        data: { passwordHash: await ctx.passwords.hash(PASSWORD) },
+      });
+    });
+  });
+
+  describe('concurrencia real (Promise.all)', () => {
+    it('dos refresh con el mismo token: gana exactamente uno y la sesión queda revocada', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.concurrente);
+      const cookie = s.cookie!.split(';')[0];
+      const enviar = () =>
+        ctx
+          .http()
+          .post('/api/v1/auth/refresh')
+          .set('Origin', ORIGEN)
+          .set('Cookie', cookie)
+          .send({});
+      const [r1, r2] = await Promise.all([enviar(), enviar()]);
+      const estados = [r1.status, r2.status].sort();
+      expect(estados).toEqual([200, 401]);
+      const sesion = await ctx.prisma.sesion.findFirstOrThrow({
+        where: { usuarioId: a.usuarios.concurrente.id },
+        orderBy: { creadoEn: 'desc' },
+      });
+      expect(sesion.revocadaEn).not.toBeNull();
+      expect(sesion.motivoRevocacion).toBe('REUTILIZACION');
+      const ganador = r1.status === 200 ? r1 : r2;
+      await ctx
+        .http()
+        .get('/api/v1/usuarios/me')
+        .set(
+          'Authorization',
+          `Bearer ${json<{ accessToken: string }>(ganador).accessToken}`,
+        )
+        .expect(401);
+    });
+
+    it('dos verificaciones con el mismo TOTP: gana exactamente una', async () => {
+      const u = a.usuarios.concurrente2;
+      await ctx.prisma.usuario.update({
+        where: { id: u.id },
+        data: {
+          mfaUltimoPaso: null,
+          intentosFallidos: 0,
+          bloqueadoHasta: null,
+        },
+      });
+      const ip = ipNueva();
+      const t1 = json<{ mfaToken: string }>(
+        await login(u.correo, PASSWORD, ip),
+      );
+      const t2 = json<{ mfaToken: string }>(
+        await login(u.correo, PASSWORD, ip),
+      );
+      const codigo = codigoTotp(u.secreto);
+      const verificar = (mfaToken: string) =>
+        ctx
+          .http()
+          .post('/api/v1/auth/mfa/verificacion')
+          .set('X-Forwarded-For', ip)
+          .send({ mfaToken, codigo });
+      const [r1, r2] = await Promise.all([
+        verificar(t1.mfaToken),
+        verificar(t2.mfaToken),
+      ]);
+      expect([r1.status, r2.status].sort()).toEqual([200, 401]);
+    });
+
+    it('dos usos simultáneos del mismo código de recuperación: gana exactamente uno', async () => {
+      const u = a.usuarios.concurrente2;
+      const { visibles, hashes } = generarCodigosRecuperacion(1);
+      await ctx.prisma.codigoRecuperacion.createMany({
+        data: hashes.map((codigoHash) => ({
+          clinicaId: a.clinicaId,
+          usuarioId: u.id,
+          codigoHash,
+        })),
+      });
+      await ctx.prisma.usuario.update({
+        where: { id: u.id },
+        data: { intentosFallidos: 0, bloqueadoHasta: null },
+      });
+      const ip = ipNueva();
+      const t1 = json<{ mfaToken: string }>(
+        await login(u.correo, PASSWORD, ip),
+      );
+      const t2 = json<{ mfaToken: string }>(
+        await login(u.correo, PASSWORD, ip),
+      );
+      const usar = (mfaToken: string) =>
+        ctx
+          .http()
+          .post('/api/v1/auth/mfa/verificacion')
+          .set('X-Forwarded-For', ip)
+          .send({ mfaToken, codigoRecuperacion: visibles[0] });
+      const [r1, r2] = await Promise.all([
+        usar(t1.mfaToken),
+        usar(t2.mfaToken),
+      ]);
+      expect([r1.status, r2.status].sort()).toEqual([200, 401]);
+    });
+  });
+
+  describe('auditoría de fallos y cierres (AU-30)', () => {
+    it('cada fallo de segundo factor, de contraseña actual y cada cierre de sesión quedan en la bitácora con cliente', async () => {
+      const u = a.usuarios.fallos;
+      await ctx.prisma.usuario.update({
+        where: { id: u.id },
+        data: {
+          intentosFallidos: 0,
+          bloqueadoHasta: null,
+          mfaUltimoPaso: null,
+        },
+      });
+      const ip = ipNueva();
+      const t = json<{ mfaToken: string }>(await login(u.correo, PASSWORD, ip));
+      await ctx
+        .http()
+        .post('/api/v1/auth/mfa/verificacion')
+        .set('X-Forwarded-For', ip)
+        .send({ mfaToken: t.mfaToken, codigo: '000000' })
+        .expect(401);
+      await ctx
+        .http()
+        .post('/api/v1/auth/mfa/verificacion')
+        .set('X-Forwarded-For', ip)
+        .send({
+          mfaToken: t.mfaToken,
+          codigoRecuperacion: 'AAAA-BBBB-CCCC-DDDD',
+        })
+        .expect(401);
+      const motivos = (
+        await ctx.prisma.auditoria.findMany({
+          where: { usuarioId: u.id, accion: 'LOGIN_FALLIDO' },
+        })
+      ).map((f) => (f.cambio as { motivo: string }).motivo);
+      expect(motivos).toEqual(
+        expect.arrayContaining([
+          'MFA_INVALIDO',
+          'CODIGO_RECUPERACION_INVALIDO',
+        ]),
+      );
+
+      await ctx.prisma.usuario.update({
+        where: { id: u.id },
+        data: { intentosFallidos: 0, bloqueadoHasta: null },
+      });
+      const s1 = await iniciarSesion(ctx, u);
+      const s2 = await iniciarSesion(ctx, u);
+      await ctx
+        .http()
+        .post('/api/v1/auth/password')
+        .set('Authorization', bearer(s1))
+        .send({ actual: 'equivocada-12345', nueva: 'otra-frase-larga-2026-x' })
+        .expect(401);
+      const lista = json<{ id: string; actual: boolean }[]>(
+        await ctx
+          .http()
+          .get('/api/v1/auth/sesiones')
+          .set('Authorization', bearer(s1))
+          .expect(200),
+      );
+      const otra = lista.find((f) => !f.actual)!;
+      await ctx
+        .http()
+        .delete(`/api/v1/auth/sesiones/${otra.id}`)
+        .set('Authorization', bearer(s1))
+        .expect(204);
+      await ctx
+        .http()
+        .post('/api/v1/auth/logout')
+        .set('Authorization', bearer(s1))
+        .set('Origin', ORIGEN)
+        .set('Cookie', s1.cookie!.split(';')[0])
+        .send({})
+        .expect(204);
+      const filas = await ctx.prisma.auditoria.findMany({
+        where: { usuarioId: u.id },
+      });
+      for (const accion of [
+        'PASSWORD_CAMBIO_FALLIDO',
+        'SESION_CERRADA',
+        'LOGOUT',
+      ]) {
+        const f = filas.filter((x) => x.accion === accion);
+        expect(f.length).toBeGreaterThan(0);
+        expect(f.every((x) => x.cliente === 'WEB')).toBe(true);
+      }
+      expect(s2.accessToken).toBeDefined();
+    });
+  });
+});

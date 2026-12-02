@@ -1,4 +1,25 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtModule } from '@nestjs/jwt';
+import { AuthController } from './auth.controller';
+import { AuthService } from './auth.service';
+import { PasswordService } from './password.service';
+import { SesionesService } from './sesiones.service';
 
-@Module({})
+@Module({
+  imports: [
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        // JWT_SECRET va en base64: se usan sus bytes como clave HMAC.
+        secret: Buffer.from(config.getOrThrow<string>('JWT_SECRET'), 'base64'),
+        signOptions: { algorithm: 'HS256' },
+        verifyOptions: { algorithms: ['HS256'] },
+      }),
+    }),
+  ],
+  controllers: [AuthController],
+  providers: [AuthService, SesionesService, PasswordService],
+  exports: [JwtModule, SesionesService, PasswordService],
+})
 export class AuthModule {}

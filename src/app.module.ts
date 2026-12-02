@@ -6,6 +6,9 @@ import { validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { AuditoriaModule } from './modules/auditoria/auditoria.module';
+import { JwtAuthGuard } from './modules/auth/jwt-auth.guard';
+import { RolesGuard } from './modules/auth/roles.guard';
 import { AgendaModule } from './modules/agenda/agenda.module';
 import { PacientesModule } from './modules/pacientes/pacientes.module';
 import { HistoriaClinicaModule } from './modules/historia-clinica/historia-clinica.module';
@@ -33,6 +36,7 @@ import { AdministracionModule } from './modules/administracion/administracion.mo
       ],
     }),
     PrismaModule,
+    AuditoriaModule,
     HealthModule,
     AuthModule,
     AgendaModule,
@@ -48,6 +52,11 @@ import { AdministracionModule } from './modules/administracion/administracion.mo
     ReportesModule,
     AdministracionModule,
   ],
-  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+  // El orden importa: primero límite de peticiones, luego sesión y por último rol.
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+  ],
 })
 export class AppModule {}

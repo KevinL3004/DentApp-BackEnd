@@ -25,38 +25,76 @@ npm run start:dev             # http://localhost:3000/api/v1/health
 |---|---|
 | `npm run start:dev` | API con recarga automática |
 | `npm test` | Pruebas unitarias |
+| `npm run test:e2e` | Pruebas e2e (base `dentapp_test`, ver abajo) |
+| `npm run init:doctor -- --clinica ... --nombre ... --correo ... --colegiado ...` | Crea una clínica y su primer DOCTOR; imprime la contraseña temporal una sola vez |
+| `npm run desbloquear:usuario -- --correo x@y [--reasignar-password]` | Emergencia: desbloquea a un usuario y, opcionalmente, le emite una contraseña temporal nueva (auditado, origen CLI) |
 | `npm run lint` | ESLint + Prettier |
 | `npm run build` | Compila a `dist/` |
 | `npm run prisma:migrate` | Crea/aplica migraciones |
+
+## Variables de entorno de autenticación
+Ver `.env.example` (solo marcadores). Genera las claves con `openssl rand -base64 32`:
+- `JWT_SECRET` y `MFA_ENCRYPTION_KEY` son obligatorias (la app no arranca sin ellas). Perder `MFA_ENCRYPTION_KEY` invalida todos los MFA: guárdala en el gestor de secretos con copia.
+- `COOKIE_SECURE` debe ser `true` en producción (la web y la API deben ser *same-site*).
+- `TRUST_PROXY` = saltos de proxy de confianza para `req.ip` (límite de peticiones y auditoría). Local sin proxy: `0`. Detrás de un balanceador o proxy inverso (producción): `1` por cada salto (p. ej. `1` con un solo proxy). En producción con `0` la API arranca pero registra un aviso, porque `req.ip` sería el del proxy.
+- `PASSWORD_TEMPORAL_HORAS` (72): vigencia de una contraseña temporal; vencida, hay que asignar otra.
+- Límites: `LOGIN_MAX_INTENTOS`, `LOGIN_BLOQUEO_MIN`, `WEB_INACTIVIDAD_MIN`, `WEB_SESION_MAX_H`, `MOVIL_REFRESH_DIAS`, `JWT_ACCESS_TTL_S`, `MFA_TOKEN_TTL_S`, `TOTP_ISSUER`.
+
+Primer usuario de una clínica nueva (no hay pantalla ni endpoint público):
+```bash
+npm run init:doctor -- --clinica "Clínica X" --nombre "Dra. Y" --correo y@clinica.gt --colegiado 1234
+# producción: node dist/cli/crear-doctor-inicial.js --clinica ... (tras npm run build)
+```
+En su primer ingreso debe configurar el MFA (TOTP) y cambiar la contraseña temporal.
+
+**Emergencia: único doctor bloqueado o con la contraseña temporal vencida.** Tras 5 fallos la cuenta se bloquea 15 min (se levanta sola) y otro gestor puede desbloquearla antes; si era el único y no se puede esperar, un operador con acceso al despliegue ejecuta (queda auditado con origen CLI):
+```bash
+npm run desbloquear:usuario -- --correo doctor@clinica.gt
+# producción: node dist/cli/desbloquear-usuario.js --correo doctor@clinica.gt
+```
+Si el único doctor dejó vencer su contraseña temporal (`PASSWORD_TEMPORAL_HORAS`), la clínica queda sin acceso: añade `--reasignar-password`. Además de desbloquear, emite otra contraseña temporal (obligatoria de cambiar, con vencimiento nuevo), cierra sus sesiones, la imprime **una sola vez** por stdout y audita `PASSWORD_TEMPORAL_ASIGNADA{origen:'CLI'}` sin la contraseña:
+```bash
+npm run desbloquear:usuario -- --correo doctor@clinica.gt --reasignar-password
+```
+
+## Pruebas e2e
+Usan una base aparte de la misma instancia: créala una vez con `CREATE DATABASE dentapp_test;` (p. ej. `docker compose exec db psql -U dentapp -d postgres -c 'CREATE DATABASE dentapp_test'`). El `globalSetup` aplica las migraciones (`migrate deploy`) y las pruebas usan correos con sufijo aleatorio. En CI se ejecutan con un servicio PostgreSQL 16 y claves de prueba generadas en el job.
 
 ## Estructura
 ```
 prisma.config.ts         Configuración de Prisma (lee DATABASE_URL del .env)
 prisma/
-  schema.prisma          Esquema base (Clinica, Usuario, Auditoria)
+  schema.prisma          Esquema (Clinica, Usuario, Sesion, RefreshToken, CodigoRecuperacion, Auditoria)
   migrations/            Migraciones versionadas
 src/
   main.ts                Arranque: helmet, CORS, validación, prefijo /api/v1
-  app.module.ts          Configuración, límite de peticiones, módulos
+  app.setup.ts           Configuración HTTP común (proxy, cookies, helmet, CORS, validación, no-store)
+  app.module.ts          Configuración, guards globales (límite, sesión, rol), módulos
+  common/                Errores con forma {statusCode, codigo, mensaje} y contexto de petición
   config/                Validación de variables de entorno
+  cli/                   Comandos de despliegue (init:doctor, desbloquear:usuario)
   prisma/                Conexión a la base de datos (adaptador pg)
   generated/             Cliente de Prisma generado (no se sube a git)
   health/                GET /api/v1/health
-  modules/               Un módulo por área (vacíos, listos para trabajar)
-    auth  agenda  pacientes  historia-clinica  plan-tratamiento
-    presupuestos  consentimientos  archivos  laboratorio  pagos
-    mensajeria  reportes  administracion
+  modules/               Un módulo por área
+    auth            Login, MFA, sesiones, guards (implementado)
+    administracion  Usuarios y consulta de la bitácora (implementado)
+    auditoria       Servicio global de bitácora (implementado)
+    agenda  pacientes  historia-clinica  plan-tratamiento  presupuestos
+    consentimientos  archivos  laboratorio  pagos  mensajeria  reportes   (vacíos)
+test/                    Pruebas e2e (base dentapp_test) y utilidades
+docs/criterios/          Criterios de aceptación aprobados por módulo
 ```
 
 ## Seguridad ya configurada (OWASP Top 10)
 - A03: `ValidationPipe` con `whitelist` y `forbidNonWhitelisted`; Prisma usa consultas parametrizadas.
 - A05: cabeceras seguras con `helmet`; CORS solo para los orígenes de `CORS_ORIGINS`; la app no arranca si falta una variable de entorno.
 - A06: Dependabot semanal y `npm audit` en CI. `overrides.effect` en package.json corrige una vulnerabilidad de una dependencia interna de Prisma; se puede quitar cuando Prisma la actualice.
-- A07: límite de peticiones por IP (`@nestjs/throttler`).
-- A09: tabla `auditoria` lista para la bitácora.
-- Regla de modelo: toda tabla lleva `clinicaId`, `version` y `borradoEn` (borrado lógico).
+- A07: límite de peticiones por IP (`@nestjs/throttler`, 10/min en login y MFA), bloqueo tras 5 fallos, MFA obligatorio.
+- A09: bitácora `auditoria` inmutable también en la base (triggers que rechazan UPDATE, DELETE y TRUNCATE); registra accesos, MFA, bloqueos, cierres de sesión y gestión de usuarios, sin datos sensibles.
+- Regla de modelo: toda tabla lleva `clinicaId`, `version` y `borradoEn` (borrado lógico). Única excepción: `auditoria.clinicaId` admite NULL para el login con correo inexistente.
 
-Pendiente para la Fase 0: autenticación (Argon2 + MFA + refresh token rotado) y roles.
+Autenticación (Argon2id + MFA TOTP + refresh token rotado con detección de reutilización), roles con denegar por defecto y bitácora inmutable: ver `docs/criterios/auth-usuarios.md`.
 
 ## Overrides de dependencias
 

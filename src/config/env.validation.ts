@@ -1,5 +1,6 @@
-import { plainToInstance } from 'class-transformer';
+import { plainToInstance, Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -7,7 +8,49 @@ import {
   Max,
   Min,
   validateSync,
+  registerDecorator,
+  ValidationOptions,
 } from 'class-validator';
+
+/** Valida que el texto sea base64 y decodifique a, al menos (o exactamente), `bytes` bytes. */
+function EsBase64DeBytes(
+  bytes: number,
+  exacto: boolean,
+  opciones?: ValidationOptions,
+) {
+  return (objeto: object, propiedad: string) => {
+    registerDecorator({
+      name: 'esBase64DeBytes',
+      target: objeto.constructor,
+      propertyName: propiedad,
+      options: opciones,
+      validator: {
+        validate(valor: unknown) {
+          if (typeof valor !== 'string' || valor.length === 0) return false;
+          if (!/^[A-Za-z0-9+/]+={0,2}$/.test(valor)) return false;
+          const largo = Buffer.from(valor, 'base64').length;
+          return exacto ? largo === bytes : largo >= bytes;
+        },
+        defaultMessage: () =>
+          `${propiedad} debe ser base64 de ${exacto ? '' : 'al menos '}${bytes} bytes`,
+      },
+    });
+  };
+}
+
+/** `enableImplicitConversion` convertiría "false" en true: se interpreta el texto a mano. */
+const aBooleano = ({
+  obj,
+  key,
+}: {
+  obj: Record<string, unknown>;
+  key: string;
+}) => {
+  const original = obj[key];
+  return typeof original === 'string'
+    ? original.trim().toLowerCase() === 'true'
+    : original;
+};
 
 /** Variables de entorno obligatorias. La app no arranca si falta alguna. */
 class EnvironmentVariables {
@@ -33,6 +76,62 @@ class EnvironmentVariables {
   @IsInt()
   @Min(1)
   THROTTLE_LIMIT: number = 100;
+
+  // --- Auth ---
+  /** Clave HMAC del JWT: base64 de al menos 32 bytes (`openssl rand -base64 32`). */
+  @EsBase64DeBytes(32, false)
+  JWT_SECRET!: string;
+
+  @IsInt()
+  @Min(60)
+  JWT_ACCESS_TTL_S: number = 900;
+
+  @IsInt()
+  @Min(30)
+  MFA_TOKEN_TTL_S: number = 300;
+
+  /** Clave AES-256-GCM del secreto TOTP: base64 de exactamente 32 bytes. */
+  @EsBase64DeBytes(32, true)
+  MFA_ENCRYPTION_KEY!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  TOTP_ISSUER: string = 'DentApp';
+
+  @IsInt()
+  @Min(1)
+  WEB_INACTIVIDAD_MIN: number = 30;
+
+  @IsInt()
+  @Min(1)
+  WEB_SESION_MAX_H: number = 12;
+
+  @IsInt()
+  @Min(1)
+  MOVIL_REFRESH_DIAS: number = 30;
+
+  @IsInt()
+  @Min(1)
+  LOGIN_MAX_INTENTOS: number = 5;
+
+  @IsInt()
+  @Min(1)
+  LOGIN_BLOQUEO_MIN: number = 15;
+
+  /** Horas de vigencia de una contraseña temporal (alta, asistida o CLI). */
+  @IsInt()
+  @Min(1)
+  PASSWORD_TEMPORAL_HORAS: number = 72;
+
+  /** En producción debe ser true (la cookie del refresh solo viaja por HTTPS). */
+  @Transform(aBooleano)
+  @IsBoolean()
+  COOKIE_SECURE: boolean = true;
+
+  /** Número de saltos de proxy de confianza (para `req.ip`). */
+  @IsInt()
+  @Min(0)
+  TRUST_PROXY: number = 0;
 }
 
 export function validateEnv(config: Record<string, unknown>) {
@@ -40,10 +139,13 @@ export function validateEnv(config: Record<string, unknown>) {
     enableImplicitConversion: true,
   });
   const errors = validateSync(validated, { skipMissingProperties: false });
-  if (errors.length > 0) {
-    throw new Error(
-      `Configuración inválida: ${errors.map((e) => e.property).join(', ')}`,
-    );
+  const propiedades = errors.map((e) => e.property);
+  if (validated.NODE_ENV === 'production' && validated.COOKIE_SECURE !== true) {
+    propiedades.push('COOKIE_SECURE (debe ser true en producción)');
+  }
+  if (propiedades.length > 0) {
+    // Solo nombres de variables: nunca se imprimen los valores (pueden ser secretos).
+    throw new Error(`Configuración inválida: ${propiedades.join(', ')}`);
   }
   return validated;
 }
