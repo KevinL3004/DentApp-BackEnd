@@ -28,6 +28,6 @@ import { SesionesService } from './sesiones.service';
     JwtAuthGuard,
     RolesGuard,
   ],
-  exports: [SesionesService, PasswordService, JwtAuthGuard, RolesGuard],
+  exports: [JwtModule, SesionesService, PasswordService],
 })
 export class AuthModule {}
