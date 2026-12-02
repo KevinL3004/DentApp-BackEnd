@@ -26,7 +26,7 @@ npx prisma migrate dev                         # aplicar/crear migraciones
 npm run start:dev                              # http://localhost:3000/api/v1/health
 npm test                                       # unitarias (Jest, src/**/*.spec.ts)
 npm run test:e2e                               # base dentapp_test (ver abajo); necesita PostgreSQL en marcha
-npm run desbloquear:usuario -- --correo y@z.gt   # emergencia: desbloquea a un usuario (auditado, origen CLI)
+npm run desbloquear:usuario -- --correo y@z.gt   # emergencia: desbloquea a un usuario; --reasignar-password emite otra temporal (auditado, origen CLI)
 npm run init:doctor -- --clinica "X" --nombre "Dr. Y" --correo y@z.gt --colegiado 123   # primer DOCTOR de una clínica (imprime la contraseña temporal una vez)
 npm run lint -- --max-warnings=0               # igual que CI
 npm run build
@@ -51,7 +51,7 @@ CI (`.github/workflows/ci.yml`): `npm ci`, `prisma generate`, lint sin warnings,
 - **Auth y usuarios** (criterios: `docs/criterios/auth-usuarios.md`): contraseñas Argon2id; MFA TOTP obligatorio; el JWT de acceso (HS256, 15 min) solo apunta a una `Sesion`: en cada petición `JwtAuthGuard` carga sesión y usuario de la BD, así que rol y clínica nunca salen del token y revocar es inmediato. Refresh token opaco, rotado en cada uso, guardado como SHA-256; reutilizar uno ya usado revoca la sesión. Web: refresh en cookie `dentapp_rt` (HttpOnly, SameSite=Strict, `Origin` ∈ `CORS_ORIGINS`) y acceso en memoria; móvil: todo en el cuerpo.
 - **Guards globales** (orden: throttler, `JwtAuthGuard`, `RolesGuard`): toda ruta exige sesión salvo `@Public()`; una ruta sin `@Roles(...)` responde 403 (denegar por defecto). Con contraseña temporal solo pasan las rutas con `@PermitidoConPasswordTemporal()`. El correo es único global (un usuario = una clínica). Recurso de otra clínica → 404.
 - **Contraseña temporal**: caduca a las `PASSWORD_TEMPORAL_HORAS` (72); vencida, el login responde 401 genérico (`PASSWORD_TEMPORAL_VENCIDA` en la bitácora). Las respuestas de `/auth/*` y las que devuelven contraseñas temporales llevan `Cache-Control: no-store`.
-- **Emergencia (único doctor bloqueado)**: `npm run desbloquear:usuario -- --correo x@y` (CLI, auditado con origen CLI); no hay otro camino si nadie más puede gestionarlo. La política de bloqueo no cambia.
+- **Emergencia (único doctor bloqueado o con la contraseña temporal vencida)**: `npm run desbloquear:usuario -- --correo x@y [--reasignar-password]` (CLI, auditado con origen CLI; con `--reasignar-password` emite otra contraseña temporal, la imprime una vez y cierra sus sesiones). La contraseña temporal vencida no suma al contador de bloqueo. La política de bloqueo no cambia.
 - **Excepción**: `auditoria.clinicaId` es nullable solo para el login con correo inexistente (no se guarda el correo tecleado). La bitácora es inmutable también en la base (triggers); `AuditoriaService.registrar` elimina claves password/hash/token/codigo/secreto.
 - Toda variable de entorno nueva va en `.env.example` y en `env.validation.ts`.
 - Dependencias: mantener `@nestjs/config` en 4.x y `@nestjs/jwt` en **11.0.2** exacta (las 12.x son solo ESM y el proyecto es CJS). `argon2` es nativo: sin prebuild para macOS Intel en 0.45.2, se compila al instalar (necesita Xcode CLT). Los `overrides` de `package.json` están explicados en el README; no los quites sin cumplir su condición de retiro.

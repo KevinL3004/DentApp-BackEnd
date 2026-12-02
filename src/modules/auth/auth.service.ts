@@ -103,7 +103,12 @@ export class AuthService {
         cliente: ctx.cliente,
         userAgent: ctx.userAgent,
       });
-      if (usuario && motivo !== 'CUENTA_BLOQUEADA') {
+      // Bloqueada o con contraseña temporal vencida: no suma al contador de bloqueo.
+      if (
+        usuario &&
+        motivo !== 'CUENTA_BLOQUEADA' &&
+        motivo !== 'PASSWORD_TEMPORAL_VENCIDA'
+      ) {
         await this.registrarFallo(usuario, ctx);
       }
       throw credencialesInvalidas();
@@ -137,7 +142,7 @@ export class AuthService {
     if (usuario.mfaActivo) throw credencialesInvalidas();
     const secreto = new Secret({ size: 20 });
     await this.prisma.usuario.update({
-      where: { id: usuario.id },
+      where: { id: usuario.id, clinicaId: usuario.clinicaId },
       data: {
         mfaSecretoCifrado: cifrarSecreto(
           this.config.getOrThrow<string>('MFA_ENCRYPTION_KEY'),
@@ -174,7 +179,7 @@ export class AuthService {
       async (tx) => {
         const ahora = new Date();
         await tx.usuario.update({
-          where: { id: usuario.id },
+          where: { id: usuario.id, clinicaId: usuario.clinicaId },
           data: { mfaActivo: true, intentosFallidos: 0, bloqueadoHasta: null },
         });
         await tx.codigoRecuperacion.updateMany({
@@ -264,7 +269,7 @@ export class AuthService {
     const { sesion, refreshToken } = await this.prisma.$transaction(
       async (tx) => {
         await tx.usuario.update({
-          where: { id: usuario.id },
+          where: { id: usuario.id, clinicaId: usuario.clinicaId },
           data: { intentosFallidos: 0, bloqueadoHasta: null },
         });
         const creada = await this.sesiones.crear(
@@ -378,8 +383,8 @@ export class AuthService {
     }
     const nuevoHash = await this.passwords.hash(dto.nueva);
     await this.prisma.$transaction(async (tx) => {
-      await tx.usuario.update({
-        where: { id: usuario.id },
+      const r = await tx.usuario.updateMany({
+        where: { id: usuario.id, clinicaId: usuario.clinicaId },
         data: {
           passwordHash: nuevoHash,
           debeCambiarPassword: false,
@@ -387,6 +392,7 @@ export class AuthService {
           intentosFallidos: 0,
         },
       });
+      if (r.count !== 1) throw credencialesInvalidas();
       await this.sesiones.revocarDeUsuario(
         usuario.clinicaId,
         usuario.id,
@@ -526,6 +532,7 @@ export class AuthService {
     const r = await this.prisma.usuario.updateMany({
       where: {
         id: usuario.id,
+        clinicaId: usuario.clinicaId,
         OR: [{ mfaUltimoPaso: null }, { mfaUltimoPaso: { lt: paso } }],
       },
       data: { mfaUltimoPaso: paso },
@@ -557,14 +564,14 @@ export class AuthService {
   ) {
     const max = this.config.getOrThrow<number>('LOGIN_MAX_INTENTOS');
     const actualizado = await this.prisma.usuario.update({
-      where: { id: usuario.id },
+      where: { id: usuario.id, clinicaId: usuario.clinicaId },
       data: { intentosFallidos: { increment: 1 } },
       select: { intentosFallidos: true },
     });
     if (actualizado.intentosFallidos < max) return;
     const minutos = this.config.getOrThrow<number>('LOGIN_BLOQUEO_MIN');
     await this.prisma.usuario.update({
-      where: { id: usuario.id },
+      where: { id: usuario.id, clinicaId: usuario.clinicaId },
       data: {
         intentosFallidos: 0,
         bloqueadoHasta: new Date(Date.now() + minutos * 60_000),

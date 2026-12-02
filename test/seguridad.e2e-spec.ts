@@ -301,6 +301,12 @@ describe('Seguridad, concurrencia y auditoría (e2e)', () => {
         ),
       ).toBe(true);
 
+      // N2: la contraseña vencida no suma al contador de bloqueo
+      const tras = await ctx.prisma.usuario.findUniqueOrThrow({
+        where: { id: u.id },
+      });
+      expect(tras.intentosFallidos).toBe(0);
+
       // El gestor asigna otra (con vencimiento nuevo) y entonces puede entrar
       await ctx.prisma.usuario.update({
         where: { id: u.id },

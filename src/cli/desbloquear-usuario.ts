@@ -2,17 +2,26 @@ import { NestFactory } from '@nestjs/core';
 import { parseArgs } from 'node:util';
 import { AppModule } from '../app.module';
 import { AuditoriaService } from '../modules/auditoria/auditoria.service';
+import { PasswordService } from '../modules/auth/password.service';
+import { SesionesService } from '../modules/auth/sesiones.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { desbloquearUsuario } from './desbloquear-usuario.core';
 
-const USO = 'Uso: npm run desbloquear:usuario -- --correo usuario@clinica.gt';
+const USO =
+  'Uso: npm run desbloquear:usuario -- --correo usuario@clinica.gt [--reasignar-password]';
 
 /**
- * Procedimiento de emergencia: desbloquea a un usuario bloqueado por intentos fallidos
- * cuando nadie más puede hacerlo (p. ej. el único doctor de la clínica). Queda auditado
- * con origen CLI. No cambia la política de bloqueo ni imprime datos del usuario.
+ * Procedimiento de emergencia: desbloquea a un usuario (bloqueo por intentos) y, con
+ * --reasignar-password, le emite una contraseña temporal nueva (p. ej. el único doctor
+ * dejó vencer la suya). Auditado con origen CLI; no cambia la política de bloqueo.
  */
 async function main() {
-  const { values } = parseArgs({ options: { correo: { type: 'string' } } });
+  const { values } = parseArgs({
+    options: {
+      correo: { type: 'string' },
+      'reasignar-password': { type: 'boolean', default: false },
+    },
+  });
   const correo = values.correo?.trim().toLowerCase();
   if (!correo) throw new Error(`Falta --correo. ${USO}`);
 
@@ -20,28 +29,23 @@ async function main() {
     logger: ['error'],
   });
   try {
-    const prisma = app.get(PrismaService);
-    const usuario = await prisma.usuario.findUnique({ where: { correo } });
-    if (!usuario) throw new Error('No existe un usuario con ese correo');
-
-    await prisma.$transaction(async (tx) => {
-      await tx.usuario.updateMany({
-        where: { id: usuario.id, clinicaId: usuario.clinicaId },
-        data: { intentosFallidos: 0, bloqueadoHasta: null },
-      });
-      await app.get(AuditoriaService).registrar(
-        {
-          clinicaId: usuario.clinicaId,
-          usuarioId: null,
-          accion: 'USUARIO_DESBLOQUEADO',
-          entidad: 'Usuario',
-          entidadId: usuario.id,
-          cambio: { origen: 'CLI' },
-        },
-        tx,
-      );
-    });
+    const r = await desbloquearUsuario(
+      {
+        prisma: app.get(PrismaService),
+        passwords: app.get(PasswordService),
+        sesiones: app.get(SesionesService),
+        auditoria: app.get(AuditoriaService),
+      },
+      { correo, reasignarPassword: values['reasignar-password'] === true },
+    );
     process.stdout.write('Usuario desbloqueado.\n');
+    if (r.passwordTemporal && r.venceEn) {
+      process.stdout.write(
+        `  Contraseña temporal (se muestra una sola vez): ${r.passwordTemporal}\n` +
+          `  Vence: ${r.venceEn.toISOString()}\n` +
+          `  Sus sesiones fueron cerradas; deberá cambiarla en el siguiente ingreso.\n`,
+      );
+    }
   } finally {
     await app.close();
   }

@@ -291,7 +291,7 @@ describe('AuthService.verificarMfa (AU-08, AU-09)', () => {
     expect(r.accessToken).toBe('a');
     expect(sesiones.crear).toHaveBeenCalled();
     expect(prisma.usuario.update).toHaveBeenCalledWith({
-      where: { id: 'usu-1' },
+      where: { id: 'usu-1', clinicaId: 'cli-1' },
       data: { intentosFallidos: 0, bloqueadoHasta: null },
     });
   });

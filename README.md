@@ -27,7 +27,7 @@ npm run start:dev             # http://localhost:3000/api/v1/health
 | `npm test` | Pruebas unitarias |
 | `npm run test:e2e` | Pruebas e2e (base `dentapp_test`, ver abajo) |
 | `npm run init:doctor -- --clinica ... --nombre ... --correo ... --colegiado ...` | Crea una clínica y su primer DOCTOR; imprime la contraseña temporal una sola vez |
-| `npm run desbloquear:usuario -- --correo x@y` | Emergencia: desbloquea a un usuario (auditado, origen CLI) |
+| `npm run desbloquear:usuario -- --correo x@y [--reasignar-password]` | Emergencia: desbloquea a un usuario y, opcionalmente, le emite una contraseña temporal nueva (auditado, origen CLI) |
 | `npm run lint` | ESLint + Prettier |
 | `npm run build` | Compila a `dist/` |
 | `npm run prisma:migrate` | Crea/aplica migraciones |
@@ -47,10 +47,14 @@ npm run init:doctor -- --clinica "Clínica X" --nombre "Dra. Y" --correo y@clini
 ```
 En su primer ingreso debe configurar el MFA (TOTP) y cambiar la contraseña temporal.
 
-**Emergencia: único doctor bloqueado.** Tras 5 fallos la cuenta se bloquea 15 min (se levanta sola) y otro gestor puede desbloquearla antes; si era el único y no se puede esperar, un operador con acceso al despliegue ejecuta (queda auditado con origen CLI):
+**Emergencia: único doctor bloqueado o con la contraseña temporal vencida.** Tras 5 fallos la cuenta se bloquea 15 min (se levanta sola) y otro gestor puede desbloquearla antes; si era el único y no se puede esperar, un operador con acceso al despliegue ejecuta (queda auditado con origen CLI):
 ```bash
 npm run desbloquear:usuario -- --correo doctor@clinica.gt
 # producción: node dist/cli/desbloquear-usuario.js --correo doctor@clinica.gt
+```
+Si el único doctor dejó vencer su contraseña temporal (`PASSWORD_TEMPORAL_HORAS`), la clínica queda sin acceso: añade `--reasignar-password`. Además de desbloquear, emite otra contraseña temporal (obligatoria de cambiar, con vencimiento nuevo), cierra sus sesiones, la imprime **una sola vez** por stdout y audita `PASSWORD_TEMPORAL_ASIGNADA{origen:'CLI'}` sin la contraseña:
+```bash
+npm run desbloquear:usuario -- --correo doctor@clinica.gt --reasignar-password
 ```
 
 ## Pruebas e2e
