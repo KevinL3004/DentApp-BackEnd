@@ -2,6 +2,7 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { Rol } from '../../generated/prisma/enums';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ACCIONES_AUDITORIA } from '../auditoria/acciones';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
 import { Roles, UsuarioActual } from '../auth/decoradores';
 import { ConsultaAuditoriaDto } from './usuarios.dto';
@@ -10,6 +11,13 @@ import { ConsultaAuditoriaDto } from './usuarios.dto';
 @Controller('auditoria')
 export class AuditoriaController {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Lista cerrada de acciones (para el filtro de la bitácora). */
+  @Roles(Rol.DOCTOR)
+  @Get('acciones')
+  acciones(): readonly string[] {
+    return ACCIONES_AUDITORIA;
+  }
 
   @Roles(Rol.DOCTOR)
   @Get()

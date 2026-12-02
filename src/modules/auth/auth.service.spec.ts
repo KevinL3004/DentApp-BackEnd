@@ -458,3 +458,35 @@ describe('AuthService: auditoría del segundo factor y del cambio de contraseña
     );
   });
 });
+
+describe('AuthService: mfaToken vencido o inválido', () => {
+  it.each([
+    ['firma o caducidad inválidas', () => Promise.reject(new Error('expired'))],
+    [
+      'etapa equivocada',
+      () =>
+        Promise.resolve({
+          sub: 'usu-1',
+          etapa: 'CONFIGURAR',
+          cliente: 'WEB',
+          dispositivoId: 'd',
+        }),
+    ],
+  ])(
+    '%s → 401 MFA_TOKEN_INVALIDO (distinto de CODIGO_INVALIDO)',
+    async (_, verificar) => {
+      const m = montar();
+      m.jwt.verifyAsync.mockImplementation(verificar);
+      const e = (await m.servicio
+        .verificarMfa({ mfaToken: 't', codigo: '123456' }, ctx)
+        .catch((x: unknown) => x)) as HttpException;
+      expect(e.getStatus()).toBe(401);
+      expect((e.getResponse() as { codigo: string }).codigo).toBe(
+        'MFA_TOKEN_INVALIDO',
+      );
+      await expect(m.servicio.configurarMfa('t')).rejects.toMatchObject({
+        status: 401,
+      });
+    },
+  );
+});

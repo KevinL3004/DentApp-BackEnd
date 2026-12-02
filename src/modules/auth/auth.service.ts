@@ -53,6 +53,13 @@ interface PayloadMfa {
 const PASO_TOTP_S = 30;
 const credencialesInvalidas = () =>
   errorApi(401, 'CREDENCIALES_INVALIDAS', 'Credenciales inválidas');
+/** mfaToken vencido o inválido: el cliente debe volver al login (≠ CODIGO_INVALIDO, que es un TOTP erróneo). */
+const mfaTokenInvalido = () =>
+  errorApi(
+    401,
+    'MFA_TOKEN_INVALIDO',
+    'La verificación expiró; inicia sesión de nuevo',
+  );
 const codigoInvalido = () =>
   errorApi(401, 'CODIGO_INVALIDO', 'Código inválido');
 
@@ -473,7 +480,7 @@ export class AuthService {
         issuer: EMISOR,
       });
     } catch {
-      throw credencialesInvalidas();
+      throw mfaTokenInvalido();
     }
     if (
       typeof payload.sub !== 'string' ||
@@ -481,7 +488,7 @@ export class AuthService {
       (payload.cliente !== 'WEB' && payload.cliente !== 'MOVIL') ||
       typeof payload.dispositivoId !== 'string'
     ) {
-      throw credencialesInvalidas();
+      throw mfaTokenInvalido();
     }
     const usuario = await this.prisma.usuario.findUnique({
       where: { id: payload.sub },

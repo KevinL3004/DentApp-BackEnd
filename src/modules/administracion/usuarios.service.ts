@@ -3,6 +3,7 @@ import { Prisma, Usuario } from '../../generated/prisma/client';
 import { Rol } from '../../generated/prisma/enums';
 import { errorApi } from '../../common/error-api';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { AccionAuditoria } from '../auditoria/acciones';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ROLES_PERSONAL } from '../auth/auth.constants';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
@@ -26,7 +27,15 @@ export const aUsuarioDto = (u: Usuario) => ({
   mfaActivo: u.mfaActivo,
   activo: u.borradoEn === null,
   bloqueado: u.bloqueadoHasta !== null && u.bloqueadoHasta > new Date(),
+  bloqueadoHasta:
+    u.bloqueadoHasta !== null && u.bloqueadoHasta > new Date()
+      ? u.bloqueadoHasta
+      : null,
   debeCambiarPassword: u.debeCambiarPassword,
+  // Solo mientras la contraseña temporal siga pendiente de cambiarse.
+  passwordTemporalExpiraEn: u.debeCambiarPassword
+    ? u.passwordTemporalExpiraEn
+    : null,
   creadoEn: u.creadoEn,
   version: u.version,
 });
@@ -184,7 +193,11 @@ export class UsuariosService {
         );
         return u;
       });
-      return { usuario: aUsuarioDto(usuario), passwordTemporal };
+      return {
+        usuario: aUsuarioDto(usuario),
+        passwordTemporal,
+        passwordTemporalExpiraEn: usuario.passwordTemporalExpiraEn,
+      };
     } catch (e) {
       if (this.esDuplicado(e)) throw correoRegistrado();
       throw e;
@@ -357,11 +370,12 @@ export class UsuariosService {
     await this.cargarGestionable(actor, id, ctx);
     const passwordTemporal = generarPasswordTemporal();
     const passwordHash = await this.passwords.hash(passwordTemporal);
+    const passwordTemporalExpiraEn = this.passwords.vencimientoTemporal();
     await this.prisma.$transaction(async (tx) => {
       await this.actualizarEnClinica(tx, actor, id, {
         passwordHash,
         debeCambiarPassword: true,
-        passwordTemporalExpiraEn: this.passwords.vencimientoTemporal(),
+        passwordTemporalExpiraEn,
         intentosFallidos: 0,
         bloqueadoHasta: null,
       });
@@ -381,7 +395,7 @@ export class UsuariosService {
         tx,
       );
     });
-    return { passwordTemporal };
+    return { passwordTemporal, passwordTemporalExpiraEn };
   }
 
   async desbloquear(
@@ -510,7 +524,7 @@ export class UsuariosService {
   private registrar(
     actor: UsuarioAutenticado,
     ctx: ContextoPeticion,
-    accion: string,
+    accion: AccionAuditoria,
     entidadId: string | null,
     cambio: Record<string, unknown> | null,
     tx?: Prisma.TransactionClient,

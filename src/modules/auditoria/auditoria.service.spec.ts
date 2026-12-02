@@ -56,7 +56,10 @@ describe('AuditoriaService.registrar', () => {
 
   it('usa el cliente transaccional si se le pasa', async () => {
     const tx = { auditoria: { create: jest.fn().mockResolvedValue({}) } };
-    await servicio.registrar({ accion: 'X', entidad: 'Usuario' }, tx as never);
+    await servicio.registrar(
+      { accion: 'LOGIN_EXITOSO', entidad: 'Usuario' },
+      tx as never,
+    );
     expect(tx.auditoria.create).toHaveBeenCalledTimes(1);
     expect(create).not.toHaveBeenCalled();
   });
