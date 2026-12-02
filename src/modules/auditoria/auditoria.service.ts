@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaClient } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { AccionAuditoria } from './acciones';
 
 /** Fragmentos de clave que nunca se guardan en la bitácora (AU-31). */
 const CLAVES_PROHIBIDAS = ['password', 'hash', 'token', 'codigo', 'secreto'];
@@ -33,7 +34,7 @@ export interface EventoAuditoria {
   /** Solo es null en eventos sin clínica (login con correo inexistente). */
   clinicaId?: string | null;
   usuarioId?: string | null;
-  accion: string;
+  accion: AccionAuditoria;
   entidad: string;
   entidadId?: string | null;
   cambio?: Record<string, unknown>;

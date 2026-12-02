@@ -47,7 +47,12 @@ export function configurarApp(app: NestExpressApplication) {
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
-  app.enableCors({ origin: origins, credentials: true });
+  // Retry-After (429) debe poder leerlo la web cross-origin.
+  app.enableCors({
+    origin: origins,
+    credentials: true,
+    exposedHeaders: ['Retry-After'],
+  });
 
   // OWASP A03: validación estricta de toda entrada
   app.useGlobalPipes(

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Rol } from '../src/generated/prisma/enums';
+import { ACCIONES_AUDITORIA } from '../src/modules/auditoria/acciones';
 import { generarCodigosRecuperacion } from '../src/modules/auth/cripto';
 import {
   bearer,
@@ -33,6 +34,8 @@ describe('Seguridad, concurrencia y auditoría (e2e)', () => {
       concurrente: Rol.ASISTENTE,
       concurrente2: Rol.ASISTENTE,
       fallos: Rol.ASISTENTE,
+      encargada: Rol.ASISTENTE_ENCARGADA,
+      bloqueado: Rol.ASISTENTE,
     });
   });
   afterAll(() => ctx.app.close());
@@ -536,6 +539,162 @@ describe('Seguridad, concurrencia y auditoría (e2e)', () => {
         expect(f.every((x) => x.cliente === 'WEB')).toBe(true);
       }
       expect(s2.accessToken).toBeDefined();
+    });
+  });
+
+  describe('contratos para la interfaz', () => {
+    it('UsuarioDto expone bloqueadoHasta y passwordTemporalExpiraEn; el alta y la asignación devuelven el vencimiento', async () => {
+      const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
+      const alta = json<{
+        usuario: { id: string; passwordTemporalExpiraEn: string | null };
+        passwordTemporal: string;
+        passwordTemporalExpiraEn: string;
+      }>(
+        await ctx
+          .http()
+          .post('/api/v1/usuarios')
+          .set('Authorization', bearer(doctor))
+          .send({
+            nombre: 'Contrato Ui',
+            correo: `${prefijo}.ui@prueba.gt`,
+            rol: 'ASISTENTE',
+          })
+          .expect(201),
+      );
+      expect(alta.passwordTemporal).toHaveLength(16);
+      expect(new Date(alta.passwordTemporalExpiraEn).getTime()).toBeGreaterThan(
+        Date.now(),
+      );
+      expect(alta.usuario.passwordTemporalExpiraEn).toBe(
+        alta.passwordTemporalExpiraEn,
+      );
+
+      const temp = json<{ passwordTemporalExpiraEn: string }>(
+        await ctx
+          .http()
+          .post(`/api/v1/usuarios/${alta.usuario.id}/password-temporal`)
+          .set('Authorization', bearer(doctor))
+          .expect(200),
+      );
+      expect(temp.passwordTemporalExpiraEn).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+      const hasta = new Date(Date.now() + 600_000);
+      await ctx.prisma.usuario.update({
+        where: { id: a.usuarios.bloqueado.id },
+        data: { bloqueadoHasta: hasta },
+      });
+      const dto = json<{
+        bloqueado: boolean;
+        bloqueadoHasta: string | null;
+        passwordTemporalExpiraEn: string | null;
+      }>(
+        await ctx
+          .http()
+          .get(`/api/v1/usuarios/${a.usuarios.bloqueado.id}`)
+          .set('Authorization', bearer(doctor))
+          .expect(200),
+      );
+      expect(dto.bloqueado).toBe(true);
+      expect(dto.bloqueadoHasta).toBe(hasta.toISOString());
+      expect(dto.passwordTemporalExpiraEn).toBeNull();
+      await ctx.prisma.usuario.update({
+        where: { id: a.usuarios.bloqueado.id },
+        data: { bloqueadoHasta: null },
+      });
+    });
+
+    it('mfaToken inválido en /auth/mfa/* → MFA_TOKEN_INVALIDO; un TOTP erróneo sigue siendo CODIGO_INVALIDO', async () => {
+      const ip = ipNueva();
+      const rutas = [
+        ['/api/v1/auth/mfa/configuracion', {}],
+        ['/api/v1/auth/mfa/activacion', { codigo: '123456' }],
+        ['/api/v1/auth/mfa/verificacion', { codigo: '123456' }],
+      ] as const;
+      for (const [ruta, extra] of rutas) {
+        const r = await ctx
+          .http()
+          .post(ruta)
+          .set('X-Forwarded-For', ip)
+          .send({ mfaToken: 'no.es.un.jwt', ...extra })
+          .expect(401);
+        expect(json<{ codigo: string }>(r).codigo).toBe('MFA_TOKEN_INVALIDO');
+      }
+      const s = await iniciarSesion(ctx, a.usuarios.asistente);
+      const conAcceso = await ctx
+        .http()
+        .post('/api/v1/auth/mfa/verificacion')
+        .set('X-Forwarded-For', ip)
+        .send({ mfaToken: s.accessToken, codigo: '123456' })
+        .expect(401);
+      expect(json<{ codigo: string }>(conAcceso).codigo).toBe(
+        'MFA_TOKEN_INVALIDO',
+      );
+
+      const u = a.usuarios.concurrente;
+      await ctx.prisma.usuario.update({
+        where: { id: u.id },
+        data: { intentosFallidos: 0, bloqueadoHasta: null },
+      });
+      const t = json<{ mfaToken: string }>(await login(u.correo, PASSWORD, ip));
+      const malo = await ctx
+        .http()
+        .post('/api/v1/auth/mfa/verificacion')
+        .set('X-Forwarded-For', ip)
+        .send({ mfaToken: t.mfaToken, codigo: '000000' })
+        .expect(401);
+      expect(json<{ codigo: string }>(malo).codigo).toBe('CODIGO_INVALIDO');
+    });
+
+    it('CORS expone Retry-After y el filtro de acción rechaza acciones desconocidas', async () => {
+      const r = await ctx
+        .http()
+        .get('/api/v1/health')
+        .set('Origin', ORIGEN)
+        .expect(200);
+      expect(r.headers['access-control-expose-headers']).toContain(
+        'Retry-After',
+      );
+      expect(r.headers['access-control-allow-origin']).toBe(ORIGEN);
+
+      const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
+      await ctx
+        .http()
+        .get('/api/v1/auditoria?accion=ACCION_QUE_NO_EXISTE')
+        .set('Authorization', bearer(doctor))
+        .expect(400);
+      await ctx
+        .http()
+        .get('/api/v1/auditoria?accion=LOGIN_EXITOSO')
+        .set('Authorization', bearer(doctor))
+        .expect(200);
+    });
+
+    it('GET /auditoria/acciones: lista cerrada solo para el DOCTOR y coherente con lo registrado', async () => {
+      const doctor = await iniciarSesion(ctx, a.usuarios.doctor);
+      const r = await ctx
+        .http()
+        .get('/api/v1/auditoria/acciones')
+        .set('Authorization', bearer(doctor))
+        .expect(200);
+      expect(r.body).toEqual([...ACCIONES_AUDITORIA]);
+      for (const apodo of ['encargada', 'asistente'] as const) {
+        const otro = await iniciarSesion(ctx, a.usuarios[apodo]);
+        await ctx
+          .http()
+          .get('/api/v1/auditoria/acciones')
+          .set('Authorization', bearer(otro))
+          .expect(403);
+      }
+      await ctx.http().get('/api/v1/auditoria/acciones').expect(401);
+      // Todo lo que realmente se ha registrado pertenece a la lista
+      const distintas = await ctx.prisma.auditoria.findMany({
+        distinct: ['accion'],
+        select: { accion: true },
+      });
+      const lista: readonly string[] = ACCIONES_AUDITORIA;
+      expect(
+        distintas.map((d) => d.accion).filter((x) => !lista.includes(x)),
+      ).toEqual([]);
     });
   });
 });

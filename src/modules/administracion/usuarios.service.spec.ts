@@ -1,5 +1,5 @@
 import { argLlamada, contiene } from '../../../test/helpers/llamadas';
-import { UsuariosService } from './usuarios.service';
+import { aUsuarioDto, UsuariosService } from './usuarios.service';
 
 const actor = {
   id: 'doc-1',
@@ -188,5 +188,65 @@ describe('UsuariosService.actualizarMe (I2) y campos auditados (M9)', () => {
       .map((c) => c[0] as { accion: string; cambio?: { campos: string[] } })
       .find((e) => e.accion === 'USUARIO_EDITADO');
     expect(editado?.cambio?.campos).toEqual(['rol']);
+  });
+});
+
+describe('UsuarioDto y contraseña temporal (contratos para la UI)', () => {
+  const base = objetivo() as never;
+
+  it('expone bloqueadoHasta solo mientras dura el bloqueo y el vencimiento solo si hay temporal pendiente', () => {
+    const futuro = new Date(Date.now() + 600_000);
+    const dto = aUsuarioDto({
+      ...objetivo(),
+      bloqueadoHasta: futuro,
+      debeCambiarPassword: true,
+      passwordTemporalExpiraEn: new Date(1000),
+    } as never);
+    expect(dto.bloqueado).toBe(true);
+    expect(dto.bloqueadoHasta).toEqual(futuro);
+    expect(dto.passwordTemporalExpiraEn).toEqual(new Date(1000));
+
+    const limpio = aUsuarioDto({
+      ...objetivo(),
+      bloqueadoHasta: new Date(Date.now() - 1000),
+      debeCambiarPassword: false,
+      passwordTemporalExpiraEn: new Date(1000),
+    } as never);
+    expect(limpio.bloqueado).toBe(false);
+    expect(limpio.bloqueadoHasta).toBeNull();
+    expect(limpio.passwordTemporalExpiraEn).toBeNull();
+    expect(aUsuarioDto(base)).toHaveProperty('passwordTemporalExpiraEn', null);
+  });
+
+  it('asignarPasswordTemporal devuelve el vencimiento que guardó', async () => {
+    const m = montar();
+    m.prisma.usuario.findFirst.mockResolvedValue(
+      objetivo({ rol: 'ASISTENTE' }),
+    );
+    const r = await m.servicio.asignarPasswordTemporal(actor, 'doc-2', {});
+    expect(r.passwordTemporal).toHaveLength(16);
+    expect(r.passwordTemporalExpiraEn).toEqual(new Date(0));
+  });
+
+  it('crear devuelve passwordTemporalExpiraEn junto a passwordTemporal', async () => {
+    const m = montar();
+    m.prisma.usuario.findUnique.mockResolvedValue(null);
+    const vence = new Date('2026-12-05T10:00:00.000Z');
+    (m.prisma.usuario as unknown as Record<string, jest.Mock>).create = jest
+      .fn()
+      .mockResolvedValue(
+        objetivo({
+          rol: 'ASISTENTE',
+          debeCambiarPassword: true,
+          passwordTemporalExpiraEn: vence,
+        }),
+      );
+    const r = await m.servicio.crear(
+      actor,
+      { nombre: 'N', correo: 'n@x.gt', rol: 'ASISTENTE' },
+      {},
+    );
+    expect(r.passwordTemporalExpiraEn).toEqual(vence);
+    expect(r.usuario.passwordTemporalExpiraEn).toEqual(vence);
   });
 });

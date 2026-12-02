@@ -13,6 +13,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { ACCIONES_AUDITORIA } from '../auditoria/acciones';
 import { normalizarCorreo } from '../auth/auth.dto';
 
 const ROLES_PERSONAL = ['DOCTOR', 'ASISTENTE_ENCARGADA', 'ASISTENTE'] as const;
@@ -142,7 +143,6 @@ export class ConsultaAuditoriaDto extends PaginacionDto {
   usuarioId?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(60)
+  @IsIn(ACCIONES_AUDITORIA)
   accion?: string;
 }

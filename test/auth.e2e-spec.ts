@@ -330,6 +330,14 @@ describe('Auth (e2e)', () => {
       }
       expect(estados.slice(0, 10).every((s) => s === 401)).toBe(true);
       expect(estados[10]).toBe(429);
+      const bloqueada = await login('x@prueba.gt', 'incorrecta-123456', ip);
+      expect(bloqueada.status).toBe(429);
+      expect(bloqueada.body).toEqual({
+        statusCode: 429,
+        codigo: 'DEMASIADOS_INTENTOS',
+        mensaje: expect.any(String) as string,
+      });
+      expect(bloqueada.headers['retry-after']).toBeDefined();
     });
   });
 
