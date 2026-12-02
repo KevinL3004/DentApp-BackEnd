@@ -8,6 +8,7 @@ Contexto compartido entre Claude en VS Code y el proyecto DentApp en claude.ai. 
 - Roles: `DOCTOR`, `ASISTENTE_ENCARGADA`, `ASISTENTE`, `PACIENTE`, `ADMIN_TECNICO`.
 - Proyecto desde cero, independiente de SIPAE y Ventas Intelecto (no copiar código ni convenciones de ellos).
 - Prototipo visual aprobado por el cliente el 2026-11-26. **Solo se programa lo que tiene requisitos aprobados**; si algo no está definido, pregunta antes de inventarlo.
+- Requisitos aprobados en [`docs/requisitos.md`](docs/requisitos.md) (idéntico en los tres repos). **Antes de programar cada módulo, propón sus criterios de aceptación y espera la aprobación de Kevin.**
 
 ## Repositorios
 - `DentApp-BackEnd` (este): API REST única para web, móvil y portal de pacientes.
