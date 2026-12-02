@@ -1,4 +1,4 @@
-import { argLlamada, contiene } from '../../testing/llamadas';
+import { argLlamada, contiene } from '../../../test/helpers/llamadas';
 import { SesionesService } from './sesiones.service';
 import { sha256Hex } from './cripto';
 
@@ -304,6 +304,7 @@ describe('SesionesService.autenticar (guard)', () => {
       clinicaId: 'cli-1',
       rol: 'DOCTOR',
       sesionId: 'ses-1',
+      cliente: 'WEB',
       debeCambiarPassword: false,
     });
   });
@@ -361,9 +362,10 @@ describe('SesionesService.autenticar (guard)', () => {
 describe('SesionesService: revocaciones y gestión', () => {
   it('revocarDeUsuario revoca todas menos la exceptuada', async () => {
     const { prisma, servicio } = montar();
-    await servicio.revocarDeUsuario('usu-1', 'PASSWORD', 'ses-actual');
+    await servicio.revocarDeUsuario('cli-1', 'usu-1', 'PASSWORD', 'ses-actual');
     expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
       where: {
+        clinicaId: 'cli-1',
         usuarioId: 'usu-1',
         revocadaEn: null,
         id: { not: 'ses-actual' },
@@ -375,9 +377,24 @@ describe('SesionesService: revocaciones y gestión', () => {
   it('cerrarPropia responde 404 si la sesión no es del usuario', async () => {
     const { prisma, servicio } = montar();
     prisma.sesion.updateMany.mockResolvedValue({ count: 0 });
-    await expect(servicio.cerrarPropia('usu-1', 'ajena')).rejects.toMatchObject(
-      { status: 404 },
-    );
+    const actor = {
+      id: 'usu-1',
+      clinicaId: 'cli-1',
+      rol: 'DOCTOR',
+      sesionId: 's',
+      cliente: 'WEB',
+      debeCambiarPassword: false,
+    } as never;
+    await expect(
+      servicio.cerrarPropia(actor, 'ajena', {}),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        clinicaId: 'cli-1',
+        usuarioId: 'usu-1',
+      }) as never,
+      data: expect.anything() as never,
+    });
   });
 
   it('emite el JWT de acceso solo con sub y sid', async () => {

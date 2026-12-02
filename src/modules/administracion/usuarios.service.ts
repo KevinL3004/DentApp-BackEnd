@@ -4,7 +4,8 @@ import { Rol } from '../../generated/prisma/enums';
 import { errorApi } from '../../common/error-api';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { UsuarioAutenticado } from '../auth/auth.tipos';
+import { ROLES_PERSONAL } from '../auth/auth.constants';
+import type { UsuarioAutenticado } from '../auth/auth.tipos';
 import { generarPasswordTemporal } from '../auth/cripto';
 import { PasswordService } from '../auth/password.service';
 import { ContextoPeticion, SesionesService } from '../auth/sesiones.service';
@@ -15,12 +16,6 @@ import {
   EditarUsuarioDto,
   ListarUsuariosDto,
 } from './usuarios.dto';
-
-const ROLES_PERSONAL: Rol[] = [
-  Rol.DOCTOR,
-  Rol.ASISTENTE_ENCARGADA,
-  Rol.ASISTENTE,
-];
 
 export const aUsuarioDto = (u: Usuario) => ({
   id: u.id,
@@ -68,24 +63,31 @@ export class UsuariosService {
     dto: ActualizarMeDto,
     ctx: ContextoPeticion,
   ) {
-    const r = await this.prisma.usuario.updateMany({
-      where: {
-        id: actor.id,
-        clinicaId: actor.clinicaId,
-        version: dto.version,
-        borradoEn: null,
-      },
-      data: { nombre: dto.nombre, version: { increment: 1 } },
-    });
-    if (r.count === 0) {
-      throw errorApi(
-        409,
-        'VERSION',
-        'Los datos cambiaron; recarga e intenta de nuevo',
+    await this.prisma.$transaction(async (tx) => {
+      const r = await tx.usuario.updateMany({
+        where: {
+          id: actor.id,
+          clinicaId: actor.clinicaId,
+          version: dto.version,
+          borradoEn: null,
+        },
+        data: { nombre: dto.nombre, version: { increment: 1 } },
+      });
+      if (r.count === 0) {
+        throw errorApi(
+          409,
+          'VERSION',
+          'Los datos cambiaron; recarga e intenta de nuevo',
+        );
+      }
+      await this.registrar(
+        actor,
+        ctx,
+        'USUARIO_EDITADO',
+        actor.id,
+        { campos: ['nombre'] },
+        tx,
       );
-    }
-    await this.registrar(actor, ctx, 'USUARIO_EDITADO', actor.id, {
-      campos: ['nombre'],
     });
     return this.me(actor);
   }
@@ -169,6 +171,7 @@ export class UsuariosService {
             colegiado: dto.rol === Rol.DOCTOR ? dto.colegiado : null,
             passwordHash,
             debeCambiarPassword: true,
+            passwordTemporalExpiraEn: this.passwords.vencimientoTemporal(),
           },
         });
         await this.registrar(
@@ -241,7 +244,11 @@ export class UsuariosService {
       data.rol = dto.rol;
       campos.push('rol');
     }
-    if (rolFinal !== Rol.DOCTOR) data.colegiado = null;
+    if (rolFinal !== Rol.DOCTOR) {
+      data.colegiado = null;
+      const k = campos.indexOf('colegiado');
+      if (k >= 0) campos.splice(k, 1);
+    }
 
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -261,7 +268,13 @@ export class UsuariosService {
           );
         }
         if (cambiaRol) {
-          await this.sesiones.revocarDeUsuario(id, 'ROL', undefined, tx);
+          await this.sesiones.revocarDeUsuario(
+            actor.clinicaId,
+            id,
+            'ROL',
+            undefined,
+            tx,
+          );
           await this.registrar(
             actor,
             ctx,
@@ -301,11 +314,17 @@ export class UsuariosService {
       if (objetivo.rol === Rol.DOCTOR) {
         await this.exigirOtroDoctor(tx, actor.clinicaId, objetivo.id);
       }
-      await tx.usuario.update({
-        where: { id },
-        data: { borradoEn: new Date(), version: { increment: 1 } },
+      await this.actualizarEnClinica(tx, actor, id, {
+        borradoEn: new Date(),
+        version: { increment: 1 },
       });
-      await this.sesiones.revocarDeUsuario(id, 'DESACTIVACION', undefined, tx);
+      await this.sesiones.revocarDeUsuario(
+        actor.clinicaId,
+        id,
+        'DESACTIVACION',
+        undefined,
+        tx,
+      );
       await this.registrar(actor, ctx, 'USUARIO_DESACTIVADO', id, null, tx);
     });
     return this.obtener(actor, id);
@@ -319,9 +338,9 @@ export class UsuariosService {
     const objetivo = await this.cargarGestionable(actor, id, ctx);
     if (!objetivo.borradoEn) return aUsuarioDto(objetivo);
     await this.prisma.$transaction(async (tx) => {
-      await tx.usuario.update({
-        where: { id },
-        data: { borradoEn: null, version: { increment: 1 } },
+      await this.actualizarEnClinica(tx, actor, id, {
+        borradoEn: null,
+        version: { increment: 1 },
       });
       await this.registrar(actor, ctx, 'USUARIO_REACTIVADO', id, null, tx);
     });
@@ -339,16 +358,15 @@ export class UsuariosService {
     const passwordTemporal = generarPasswordTemporal();
     const passwordHash = await this.passwords.hash(passwordTemporal);
     await this.prisma.$transaction(async (tx) => {
-      await tx.usuario.update({
-        where: { id },
-        data: {
-          passwordHash,
-          debeCambiarPassword: true,
-          intentosFallidos: 0,
-          bloqueadoHasta: null,
-        },
+      await this.actualizarEnClinica(tx, actor, id, {
+        passwordHash,
+        debeCambiarPassword: true,
+        passwordTemporalExpiraEn: this.passwords.vencimientoTemporal(),
+        intentosFallidos: 0,
+        bloqueadoHasta: null,
       });
       await this.sesiones.revocarDeUsuario(
+        actor.clinicaId,
         id,
         'PASSWORD_TEMPORAL',
         undefined,
@@ -373,9 +391,9 @@ export class UsuariosService {
   ) {
     await this.cargarGestionable(actor, id, ctx);
     await this.prisma.$transaction(async (tx) => {
-      await tx.usuario.update({
-        where: { id },
-        data: { intentosFallidos: 0, bloqueadoHasta: null },
+      await this.actualizarEnClinica(tx, actor, id, {
+        intentosFallidos: 0,
+        bloqueadoHasta: null,
       });
       await this.registrar(actor, ctx, 'USUARIO_DESBLOQUEADO', id, null, tx);
     });
@@ -390,24 +408,41 @@ export class UsuariosService {
     this.exigirNoSerYoMismo(actor, id);
     await this.cargarGestionable(actor, id, ctx);
     await this.prisma.$transaction(async (tx) => {
-      await tx.usuario.update({
-        where: { id },
-        data: {
-          mfaActivo: false,
-          mfaSecretoCifrado: null,
-          mfaUltimoPaso: null,
-        },
+      await this.actualizarEnClinica(tx, actor, id, {
+        mfaActivo: false,
+        mfaSecretoCifrado: null,
+        mfaUltimoPaso: null,
       });
       await tx.codigoRecuperacion.updateMany({
-        where: { usuarioId: id, borradoEn: null },
+        where: { clinicaId: actor.clinicaId, usuarioId: id, borradoEn: null },
         data: { borradoEn: new Date() },
       });
-      await this.sesiones.revocarDeUsuario(id, 'MFA_RESET', undefined, tx);
+      await this.sesiones.revocarDeUsuario(
+        actor.clinicaId,
+        id,
+        'MFA_RESET',
+        undefined,
+        tx,
+      );
       await this.registrar(actor, ctx, 'MFA_RESTABLECIDO', id, null, tx);
     });
   }
 
   // ---------- Internos ----------
+
+  /** Toda escritura filtra por la clínica del actor; 0 filas = no existe en su clínica (404). */
+  private async actualizarEnClinica(
+    tx: Prisma.TransactionClient,
+    actor: UsuarioAutenticado,
+    id: string,
+    data: Prisma.UsuarioUpdateManyMutationInput,
+  ) {
+    const r = await tx.usuario.updateMany({
+      where: { id, clinicaId: actor.clinicaId },
+      data,
+    });
+    if (r.count !== 1) throw noEncontrado();
+  }
 
   private exigirNoSerYoMismo(actor: UsuarioAutenticado, id: string) {
     if (id === actor.id) {
@@ -489,6 +524,7 @@ export class UsuariosService {
         entidadId,
         cambio: cambio ?? undefined,
         ip: ctx.ip,
+        cliente: actor.cliente,
         userAgent: ctx.userAgent,
       },
       tx,

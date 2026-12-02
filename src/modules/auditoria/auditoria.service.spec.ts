@@ -1,4 +1,4 @@
-import { argLlamada } from '../../testing/llamadas';
+import { argLlamada } from '../../../test/helpers/llamadas';
 import { AuditoriaService, limpiarCambio } from './auditoria.service';
 
 describe('limpiarCambio (AU-31)', () => {

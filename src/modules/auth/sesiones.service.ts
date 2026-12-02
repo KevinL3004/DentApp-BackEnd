@@ -227,12 +227,17 @@ export class SesionesService {
       clinicaId: sesion.usuario.clinicaId,
       rol: sesion.usuario.rol,
       sesionId: sesion.id,
+      cliente: sesion.cliente,
       debeCambiarPassword: sesion.usuario.debeCambiarPassword,
     };
   }
 
-  async revocar(sesionId: string, motivo: MotivoRevocacion): Promise<void> {
-    await this.prisma.sesion.updateMany({
+  async revocar(
+    sesionId: string,
+    motivo: MotivoRevocacion,
+    cliente: Pick<PrismaService, 'sesion'> = this.prisma,
+  ): Promise<void> {
+    await cliente.sesion.updateMany({
       where: { id: sesionId, revocadaEn: null },
       data: { revocadaEn: new Date(), motivoRevocacion: motivo },
     });
@@ -240,6 +245,7 @@ export class SesionesService {
 
   /** Efecto inmediato: el guard consulta la sesión, así que los JWT vigentes dejan de servir. */
   async revocarDeUsuario(
+    clinicaId: string,
     usuarioId: string,
     motivo: MotivoRevocacion,
     exceptoSesionId?: string,
@@ -247,6 +253,7 @@ export class SesionesService {
   ): Promise<void> {
     await cliente.sesion.updateMany({
       where: {
+        clinicaId,
         usuarioId,
         revocadaEn: null,
         ...(exceptoSesionId ? { id: { not: exceptoSesionId } } : {}),
@@ -255,9 +262,14 @@ export class SesionesService {
     });
   }
 
-  async listar(usuarioId: string, sesionActualId: string) {
+  async listar(clinicaId: string, usuarioId: string, sesionActualId: string) {
     const sesiones = await this.prisma.sesion.findMany({
-      where: { usuarioId, revocadaEn: null, expiraEn: { gt: new Date() } },
+      where: {
+        clinicaId,
+        usuarioId,
+        revocadaEn: null,
+        expiraEn: { gt: new Date() },
+      },
       orderBy: { creadoEn: 'desc' },
     });
     return sesiones.map((s) => ({
@@ -271,14 +283,38 @@ export class SesionesService {
     }));
   }
 
-  /** Solo sesiones propias; una ajena responde 404 (no revela que existe). */
-  async cerrarPropia(usuarioId: string, sesionId: string): Promise<void> {
-    const r = await this.prisma.sesion.updateMany({
-      where: { id: sesionId, usuarioId, revocadaEn: null },
-      data: { revocadaEn: new Date(), motivoRevocacion: 'LOGOUT' },
+  /** Solo sesiones propias; una ajena responde 404 (no revela que existe). Se audita. */
+  async cerrarPropia(
+    actor: UsuarioAutenticado,
+    sesionId: string,
+    ctx: ContextoPeticion,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const r = await tx.sesion.updateMany({
+        where: {
+          id: sesionId,
+          clinicaId: actor.clinicaId,
+          usuarioId: actor.id,
+          revocadaEn: null,
+        },
+        data: { revocadaEn: new Date(), motivoRevocacion: 'LOGOUT' },
+      });
+      if (r.count === 0) {
+        throw errorApi(404, 'NO_ENCONTRADO', 'Sesión no encontrada');
+      }
+      await this.auditoria.registrar(
+        {
+          clinicaId: actor.clinicaId,
+          usuarioId: actor.id,
+          accion: 'SESION_CERRADA',
+          entidad: 'Sesion',
+          entidadId: sesionId,
+          ip: ctx.ip,
+          cliente: actor.cliente,
+          userAgent: ctx.userAgent,
+        },
+        tx,
+      );
     });
-    if (r.count === 0) {
-      throw errorApi(404, 'NO_ENCONTRADO', 'Sesión no encontrada');
-    }
   }
 }

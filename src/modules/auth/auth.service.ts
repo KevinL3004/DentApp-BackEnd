@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Secret, TOTP } from 'otpauth';
 import { toDataURL } from 'qrcode';
 import { Cliente } from '../../generated/prisma/enums';
-import { Usuario } from '../../generated/prisma/client';
+import { Prisma, Usuario } from '../../generated/prisma/client';
 import { errorApi } from '../../common/error-api';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -88,6 +88,8 @@ export class AuthService {
     else if (!ROLES_PERSONAL.includes(usuario.rol)) motivo = 'ROL_NO_PERMITIDO';
     else if (this.estaBloqueado(usuario)) motivo = 'CUENTA_BLOQUEADA';
     else if (!passwordOk) motivo = 'PASSWORD_INCORRECTA';
+    else if (this.temporalVencida(usuario))
+      motivo = 'PASSWORD_TEMPORAL_VENCIDA';
 
     if (motivo) {
       await this.auditoria.registrar({
@@ -159,9 +161,12 @@ export class AuthService {
       'CONFIGURAR',
     );
     const contexto = { ...ctx, cliente };
-    if (!usuario.mfaSecretoCifrado) throw credencialesInvalidas();
+    // Si el MFA ya está activo, esta etapa no aplica (no se puede sobrescribir el secreto).
+    if (usuario.mfaActivo || !usuario.mfaSecretoCifrado) {
+      throw credencialesInvalidas();
+    }
     if (!(await this.consumirTotp(usuario, codigo))) {
-      await this.registrarFallo(usuario, contexto);
+      await this.fallarSegundoFactor(usuario, contexto, 'MFA_INVALIDO');
       throw codigoInvalido();
     }
     const { visibles, hashes } = generarCodigosRecuperacion();
@@ -196,7 +201,7 @@ export class AuthService {
           },
           tx,
         );
-        return this.sesiones.crear(
+        const creada = await this.sesiones.crear(
           {
             usuarioId: usuario.id,
             clinicaId: usuario.clinicaId,
@@ -207,9 +212,10 @@ export class AuthService {
           },
           tx,
         );
+        await this.registrarLoginExitoso(usuario, contexto, tx);
+        return creada;
       },
     );
-    await this.registrarLoginExitoso(usuario, contexto);
     const resultado = await this.armarResultado(usuario, sesion, refreshToken);
     return { resultado, codigosRecuperacion: visibles };
   }
@@ -228,9 +234,11 @@ export class AuthService {
     const contexto = { ...ctx, cliente };
 
     let valido = false;
+    let motivoFallo = 'MFA_INVALIDO';
     if (dto.codigo) {
       valido = await this.consumirTotp(usuario, dto.codigo);
     } else if (dto.codigoRecuperacion) {
+      motivoFallo = 'CODIGO_RECUPERACION_INVALIDO';
       valido = await this.consumirCodigoRecuperacion(
         usuario,
         dto.codigoRecuperacion,
@@ -249,23 +257,31 @@ export class AuthService {
       }
     }
     if (!valido) {
-      await this.registrarFallo(usuario, contexto);
+      await this.fallarSegundoFactor(usuario, contexto, motivoFallo);
       throw codigoInvalido();
     }
 
-    await this.prisma.usuario.update({
-      where: { id: usuario.id },
-      data: { intentosFallidos: 0, bloqueadoHasta: null },
-    });
-    const { sesion, refreshToken } = await this.sesiones.crear({
-      usuarioId: usuario.id,
-      clinicaId: usuario.clinicaId,
-      cliente,
-      dispositivoId,
-      ip: ctx.ip,
-      userAgent: ctx.userAgent,
-    });
-    await this.registrarLoginExitoso(usuario, contexto);
+    const { sesion, refreshToken } = await this.prisma.$transaction(
+      async (tx) => {
+        await tx.usuario.update({
+          where: { id: usuario.id },
+          data: { intentosFallidos: 0, bloqueadoHasta: null },
+        });
+        const creada = await this.sesiones.crear(
+          {
+            usuarioId: usuario.id,
+            clinicaId: usuario.clinicaId,
+            cliente,
+            dispositivoId,
+            ip: ctx.ip,
+            userAgent: ctx.userAgent,
+          },
+          tx,
+        );
+        await this.registrarLoginExitoso(usuario, contexto, tx);
+        return creada;
+      },
+    );
     return this.armarResultado(usuario, sesion, refreshToken);
   }
 
@@ -289,16 +305,31 @@ export class AuthService {
     todas: boolean,
     ctx: ContextoPeticion,
   ) {
-    if (todas) await this.sesiones.revocarDeUsuario(actual.id, 'LOGOUT_TODAS');
-    else await this.sesiones.revocar(actual.sesionId, 'LOGOUT');
-    await this.auditoria.registrar({
-      clinicaId: actual.clinicaId,
-      usuarioId: actual.id,
-      accion: todas ? 'LOGOUT_TODAS' : 'LOGOUT',
-      entidad: 'Sesion',
-      entidadId: actual.sesionId,
-      ip: ctx.ip,
-      userAgent: ctx.userAgent,
+    await this.prisma.$transaction(async (tx) => {
+      if (todas) {
+        await this.sesiones.revocarDeUsuario(
+          actual.clinicaId,
+          actual.id,
+          'LOGOUT_TODAS',
+          undefined,
+          tx,
+        );
+      } else {
+        await this.sesiones.revocar(actual.sesionId, 'LOGOUT', tx);
+      }
+      await this.auditoria.registrar(
+        {
+          clinicaId: actual.clinicaId,
+          usuarioId: actual.id,
+          accion: todas ? 'LOGOUT_TODAS' : 'LOGOUT',
+          entidad: 'Sesion',
+          entidadId: actual.sesionId,
+          ip: ctx.ip,
+          cliente: actual.cliente,
+          userAgent: ctx.userAgent,
+        },
+        tx,
+      );
     });
   }
 
@@ -313,9 +344,20 @@ export class AuthService {
       where: { id: actual.id, clinicaId: actual.clinicaId, borradoEn: null },
     });
     if (!usuario) throw credencialesInvalidas();
-    const contexto = { ...ctx, cliente: await this.clienteDe(actual.sesionId) };
+    const contexto = { ...ctx, cliente: actual.cliente };
 
     if (!(await this.passwords.verificar(usuario.passwordHash, dto.actual))) {
+      await this.auditoria.registrar({
+        clinicaId: usuario.clinicaId,
+        usuarioId: usuario.id,
+        accion: 'PASSWORD_CAMBIO_FALLIDO',
+        entidad: 'Usuario',
+        entidadId: usuario.id,
+        cambio: { motivo: 'PASSWORD_ACTUAL_INCORRECTA' },
+        ip: ctx.ip,
+        cliente: contexto.cliente,
+        userAgent: ctx.userAgent,
+      });
       await this.registrarFallo(usuario, contexto);
       throw errorApi(
         401,
@@ -341,10 +383,12 @@ export class AuthService {
         data: {
           passwordHash: nuevoHash,
           debeCambiarPassword: false,
+          passwordTemporalExpiraEn: null,
           intentosFallidos: 0,
         },
       });
       await this.sesiones.revocarDeUsuario(
+        usuario.clinicaId,
         usuario.id,
         'PASSWORD',
         actual.sesionId,
@@ -368,12 +412,34 @@ export class AuthService {
 
   // ---------- Internos ----------
 
-  private async clienteDe(sesionId: string): Promise<Cliente | null> {
-    const s = await this.prisma.sesion.findUnique({
-      where: { id: sesionId },
-      select: { cliente: true },
+  private temporalVencida(
+    u: Pick<Usuario, 'debeCambiarPassword' | 'passwordTemporalExpiraEn'>,
+  ): boolean {
+    return (
+      u.debeCambiarPassword &&
+      u.passwordTemporalExpiraEn !== null &&
+      u.passwordTemporalExpiraEn <= new Date()
+    );
+  }
+
+  /** Falla del segundo factor: se audita (AU-30) y suma al contador de bloqueo. */
+  private async fallarSegundoFactor(
+    usuario: Usuario,
+    ctx: ContextoPeticion & { cliente: Cliente },
+    motivo: string,
+  ) {
+    await this.auditoria.registrar({
+      clinicaId: usuario.clinicaId,
+      usuarioId: usuario.id,
+      accion: 'LOGIN_FALLIDO',
+      entidad: 'Usuario',
+      entidadId: usuario.id,
+      cambio: { motivo },
+      ip: ctx.ip,
+      cliente: ctx.cliente,
+      userAgent: ctx.userAgent,
     });
-    return s?.cliente ?? null;
+    await this.registrarFallo(usuario, ctx);
   }
 
   private estaBloqueado(u: Pick<Usuario, 'bloqueadoHasta'>): boolean {
@@ -517,17 +583,24 @@ export class AuthService {
     });
   }
 
-  private registrarLoginExitoso(usuario: Usuario, ctx: ContextoCliente) {
-    return this.auditoria.registrar({
-      clinicaId: usuario.clinicaId,
-      usuarioId: usuario.id,
-      accion: 'LOGIN_EXITOSO',
-      entidad: 'Usuario',
-      entidadId: usuario.id,
-      ip: ctx.ip,
-      cliente: ctx.cliente,
-      userAgent: ctx.userAgent,
-    });
+  private registrarLoginExitoso(
+    usuario: Usuario,
+    ctx: ContextoCliente,
+    tx?: Prisma.TransactionClient,
+  ) {
+    return this.auditoria.registrar(
+      {
+        clinicaId: usuario.clinicaId,
+        usuarioId: usuario.id,
+        accion: 'LOGIN_EXITOSO',
+        entidad: 'Usuario',
+        entidadId: usuario.id,
+        ip: ctx.ip,
+        cliente: ctx.cliente,
+        userAgent: ctx.userAgent,
+      },
+      tx,
+    );
   }
 
   private async armarResultado(

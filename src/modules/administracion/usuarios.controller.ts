@@ -11,8 +11,9 @@ import {
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { Rol } from '../../generated/prisma/enums';
+import { contextoPeticion as ctx } from '../../common/contexto';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
+import { ROLES_GESTORES, ROLES_PERSONAL } from '../auth/auth.constants';
 import {
   PermitidoConPasswordTemporal,
   Roles,
@@ -26,26 +27,18 @@ import {
 } from './usuarios.dto';
 import { UsuariosService } from './usuarios.service';
 
-const PERSONAL = [Rol.DOCTOR, Rol.ASISTENTE_ENCARGADA, Rol.ASISTENTE];
-const GESTORES = [Rol.DOCTOR, Rol.ASISTENTE_ENCARGADA];
-
-const ctx = (req: Request) => ({
-  ip: req.ip ?? null,
-  userAgent: req.headers['user-agent'] ?? null,
-});
-
 @Controller('usuarios')
 export class UsuariosController {
   constructor(private readonly usuarios: UsuariosService) {}
 
-  @Roles(...PERSONAL)
+  @Roles(...ROLES_PERSONAL)
   @PermitidoConPasswordTemporal()
   @Get('me')
   me(@UsuarioActual() actor: UsuarioAutenticado) {
     return this.usuarios.me(actor);
   }
 
-  @Roles(...PERSONAL)
+  @Roles(...ROLES_PERSONAL)
   @Patch('me')
   actualizarMe(
     @UsuarioActual() actor: UsuarioAutenticado,
@@ -55,7 +48,7 @@ export class UsuariosController {
     return this.usuarios.actualizarMe(actor, dto, ctx(req));
   }
 
-  @Roles(...GESTORES)
+  @Roles(...ROLES_GESTORES)
   @Get()
   listar(
     @UsuarioActual() actor: UsuarioAutenticado,
@@ -64,7 +57,7 @@ export class UsuariosController {
     return this.usuarios.listar(actor, q);
   }
 
-  @Roles(...GESTORES)
+  @Roles(...ROLES_GESTORES)
   @Get(':id')
   obtener(
     @UsuarioActual() actor: UsuarioAutenticado,
@@ -73,7 +66,7 @@ export class UsuariosController {
     return this.usuarios.obtener(actor, id);
   }
 
-  @Roles(...GESTORES)
+  @Roles(...ROLES_GESTORES)
   @Post()
   crear(
     @UsuarioActual() actor: UsuarioAutenticado,
@@ -83,7 +76,7 @@ export class UsuariosController {
     return this.usuarios.crear(actor, dto, ctx(req));
   }
 
-  @Roles(...GESTORES)
+  @Roles(...ROLES_GESTORES)
   @Patch(':id')
   editar(
     @UsuarioActual() actor: UsuarioAutenticado,
@@ -94,7 +87,7 @@ export class UsuariosController {
     return this.usuarios.editar(actor, id, dto, ctx(req));
   }
 
-  @Roles(...GESTORES)
+  @Roles(...ROLES_GESTORES)
   @HttpCode(200)
   @Post(':id/desactivacion')
   desactivar(
@@ -105,7 +98,7 @@ export class UsuariosController {
     return this.usuarios.desactivar(actor, id, ctx(req));
   }
 
-  @Roles(...GESTORES)
+  @Roles(...ROLES_GESTORES)
   @HttpCode(200)
   @Post(':id/reactivacion')
   reactivar(
@@ -116,7 +109,7 @@ export class UsuariosController {
     return this.usuarios.reactivar(actor, id, ctx(req));
   }
 
-  @Roles(...GESTORES)
+  @Roles(...ROLES_GESTORES)
   @HttpCode(200)
   @Post(':id/password-temporal')
   passwordTemporal(
@@ -127,7 +120,7 @@ export class UsuariosController {
     return this.usuarios.asignarPasswordTemporal(actor, id, ctx(req));
   }
 
-  @Roles(...GESTORES)
+  @Roles(...ROLES_GESTORES)
   @HttpCode(204)
   @Post(':id/desbloqueo')
   async desbloquear(
@@ -138,7 +131,7 @@ export class UsuariosController {
     await this.usuarios.desbloquear(actor, id, ctx(req));
   }
 
-  @Roles(...GESTORES)
+  @Roles(...ROLES_GESTORES)
   @HttpCode(204)
   @Post(':id/mfa/restablecimiento')
   async restablecerMfa(

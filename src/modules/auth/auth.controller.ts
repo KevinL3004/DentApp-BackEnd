@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   HttpCode,
+  HttpException,
   Param,
   ParseUUIDPipe,
   Post,
@@ -13,11 +14,12 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import { Rol } from '../../generated/prisma/enums';
+import { contextoPeticion } from '../../common/contexto';
 import { errorApi, noAutorizado } from '../../common/error-api';
 import {
   COOKIE_REFRESH,
   LIMITE_LOGIN,
+  ROLES_PERSONAL,
   RUTA_COOKIE_REFRESH,
 } from './auth.constants';
 import {
@@ -39,8 +41,6 @@ import {
 } from './decoradores';
 import { SesionesService } from './sesiones.service';
 
-const PERSONAL = [Rol.DOCTOR, Rol.ASISTENTE_ENCARGADA, Rol.ASISTENTE];
-
 @Controller('auth')
 export class AuthController {
   private readonly origenesPermitidos: string[];
@@ -55,10 +55,6 @@ export class AuthController {
       .split(',')
       .map((o) => o.trim())
       .filter(Boolean);
-  }
-
-  private ctx(req: Request) {
-    return { ip: req.ip ?? null, userAgent: req.headers['user-agent'] ?? null };
   }
 
   /** Entrega: WEB recibe el refresh en cookie HttpOnly; MOVIL lo recibe en el cuerpo. */
@@ -99,7 +95,10 @@ export class AuthController {
   @HttpCode(200)
   @Post('login')
   login(@Body() dto: LoginDto, @Req() req: Request) {
-    return this.auth.login(dto, { ...this.ctx(req), cliente: dto.cliente });
+    return this.auth.login(dto, {
+      ...contextoPeticion(req),
+      cliente: dto.cliente,
+    });
   }
 
   @Public()
@@ -122,7 +121,7 @@ export class AuthController {
     const { resultado, codigosRecuperacion } = await this.auth.activarMfa(
       dto.mfaToken,
       dto.codigo,
-      this.ctx(req),
+      contextoPeticion(req),
     );
     return { ...this.entregar(res, resultado), codigosRecuperacion };
   }
@@ -136,7 +135,10 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    return this.entregar(res, await this.auth.verificarMfa(dto, this.ctx(req)));
+    return this.entregar(
+      res,
+      await this.auth.verificarMfa(dto, contextoPeticion(req)),
+    );
   }
 
   @Public()
@@ -160,15 +162,22 @@ export class AuthController {
     try {
       return this.entregar(
         res,
-        await this.auth.refrescar(token, canal, this.ctx(req)),
+        await this.auth.refrescar(token, canal, contextoPeticion(req)),
       );
     } catch (e) {
-      if (canal === 'WEB') this.borrarCookie(res);
+      // La cookie solo se borra si la sesión es inválida (401), no ante otros errores.
+      if (
+        canal === 'WEB' &&
+        e instanceof HttpException &&
+        e.getStatus() === 401
+      ) {
+        this.borrarCookie(res);
+      }
       throw e;
     }
   }
 
-  @Roles(...PERSONAL)
+  @Roles(...ROLES_PERSONAL)
   @PermitidoConPasswordTemporal()
   @HttpCode(204)
   @Post('logout')
@@ -180,27 +189,28 @@ export class AuthController {
   ) {
     const cookies = req.cookies as Record<string, string> | undefined;
     if (cookies?.[COOKIE_REFRESH]) this.exigirOrigen(req);
-    await this.auth.logout(actual, dto.todas === true, this.ctx(req));
+    await this.auth.logout(actual, dto.todas === true, contextoPeticion(req));
     this.borrarCookie(res);
   }
 
-  @Roles(...PERSONAL)
+  @Roles(...ROLES_PERSONAL)
   @Get('sesiones')
   listarSesiones(@UsuarioActual() actual: UsuarioAutenticado) {
-    return this.sesiones.listar(actual.id, actual.sesionId);
+    return this.sesiones.listar(actual.clinicaId, actual.id, actual.sesionId);
   }
 
-  @Roles(...PERSONAL)
+  @Roles(...ROLES_PERSONAL)
   @HttpCode(204)
   @Delete('sesiones/:id')
   async cerrarSesion(
     @Param('id', ParseUUIDPipe) id: string,
     @UsuarioActual() actual: UsuarioAutenticado,
+    @Req() req: Request,
   ) {
-    await this.sesiones.cerrarPropia(actual.id, id);
+    await this.sesiones.cerrarPropia(actual, id, contextoPeticion(req));
   }
 
-  @Roles(...PERSONAL)
+  @Roles(...ROLES_PERSONAL)
   @PermitidoConPasswordTemporal()
   @HttpCode(204)
   @Post('password')
@@ -209,6 +219,6 @@ export class AuthController {
     @UsuarioActual() actual: UsuarioAutenticado,
     @Req() req: Request,
   ) {
-    await this.auth.cambiarPassword(actual, dto, this.ctx(req));
+    await this.auth.cambiarPassword(actual, dto, contextoPeticion(req));
   }
 }

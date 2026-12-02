@@ -1,5 +1,9 @@
 import { HttpException } from '@nestjs/common';
-import { argLlamada, cualquierNumero } from '../../testing/llamadas';
+import {
+  argLlamada,
+  cualquierNumero,
+  contiene,
+} from '../../../test/helpers/llamadas';
 import { randomBytes } from 'node:crypto';
 import { Secret, TOTP } from 'otpauth';
 import { AuthService } from './auth.service';
@@ -30,6 +34,7 @@ function usuarioBase(extra: Record<string, unknown> = {}) {
     mfaSecretoCifrado: null as string | null,
     mfaUltimoPaso: null,
     debeCambiarPassword: false,
+    passwordTemporalExpiraEn: null as Date | null,
     ...extra,
   };
 }
@@ -38,11 +43,17 @@ function montar() {
   const prisma = {
     usuario: {
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       update: jest.fn().mockResolvedValue({ intentosFallidos: 1 }),
       updateMany: jest.fn(),
     },
     codigoRecuperacion: { updateMany: jest.fn() },
+    sesion: { findUnique: jest.fn() },
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
+    fn(prisma),
+  );
   const jwt = {
     signAsync: jest.fn().mockResolvedValue('mfa-token'),
     verifyAsync: jest.fn(),
@@ -196,6 +207,54 @@ describe('AuthService.login (AU-02, AU-03, AU-04, AU-15)', () => {
   });
 });
 
+describe('AuthService: contraseña temporal vencida (S-M1)', () => {
+  it('pasado el plazo responde 401 genérico y audita PASSWORD_TEMPORAL_VENCIDA', async () => {
+    const { prisma, passwords, auditoria, servicio } = montar();
+    prisma.usuario.findUnique.mockResolvedValue(
+      usuarioBase({
+        debeCambiarPassword: true,
+        passwordTemporalExpiraEn: new Date(Date.now() - 1000),
+      }),
+    );
+    passwords.verificar.mockResolvedValue(true);
+    await expect(servicio.login(dto, ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      contiene({
+        accion: 'LOGIN_FALLIDO',
+        cambio: { motivo: 'PASSWORD_TEMPORAL_VENCIDA' },
+      }),
+    );
+  });
+
+  it('dentro del plazo permite continuar', async () => {
+    const { prisma, passwords, servicio } = montar();
+    prisma.usuario.findUnique.mockResolvedValue(
+      usuarioBase({
+        debeCambiarPassword: true,
+        passwordTemporalExpiraEn: new Date(Date.now() + 3_600_000),
+      }),
+    );
+    passwords.verificar.mockResolvedValue(true);
+    await expect(servicio.login(dto, ctx)).resolves.toMatchObject({
+      mfaToken: 'mfa-token',
+    });
+  });
+
+  it('una contraseña ya cambiada no caduca aunque quede fecha antigua', async () => {
+    const { prisma, passwords, servicio } = montar();
+    prisma.usuario.findUnique.mockResolvedValue(
+      usuarioBase({
+        debeCambiarPassword: false,
+        passwordTemporalExpiraEn: new Date(Date.now() - 1000),
+      }),
+    );
+    passwords.verificar.mockResolvedValue(true);
+    await expect(servicio.login(dto, ctx)).resolves.toBeDefined();
+  });
+});
+
 describe('AuthService.verificarMfa (AU-08, AU-09)', () => {
   const secreto = new Secret({ size: 20 });
   const usuario = usuarioBase({
@@ -319,5 +378,83 @@ describe('AuthService.verificarMfa (AU-08, AU-09)', () => {
     await expect(
       m.servicio.verificarMfa({ mfaToken: 't', codigo: '123456' }, ctx),
     ).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('AuthService: auditoría del segundo factor y del cambio de contraseña (AU-30)', () => {
+  const secreto = new Secret({ size: 20 });
+  const usuario = usuarioBase({
+    mfaSecretoCifrado: cifrarSecreto(CLAVE, 'usu-1', secreto.base32),
+  });
+
+  function listo(etapa: 'VERIFICAR' | 'CONFIGURAR', u = usuario) {
+    const m = montar();
+    m.jwt.verifyAsync.mockResolvedValue({
+      sub: 'usu-1',
+      etapa,
+      cliente: 'WEB',
+      dispositivoId: 'dev',
+    });
+    m.prisma.usuario.findUnique.mockResolvedValue(u);
+    m.prisma.usuario.update.mockResolvedValue({ intentosFallidos: 1 });
+    return m;
+  }
+
+  it('un TOTP incorrecto audita LOGIN_FALLIDO con MFA_INVALIDO', async () => {
+    const m = listo('VERIFICAR');
+    await expect(
+      m.servicio.verificarMfa({ mfaToken: 't', codigo: '000000' }, ctx),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      contiene({
+        accion: 'LOGIN_FALLIDO',
+        cambio: { motivo: 'MFA_INVALIDO' },
+      }),
+    );
+  });
+
+  it('un código de recuperación inválido audita CODIGO_RECUPERACION_INVALIDO', async () => {
+    const m = listo('VERIFICAR');
+    m.prisma.codigoRecuperacion.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      m.servicio.verificarMfa(
+        { mfaToken: 't', codigoRecuperacion: 'AAAA-BBBB-CCCC-DDDD' },
+        ctx,
+      ),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      contiene({
+        accion: 'LOGIN_FALLIDO',
+        cambio: { motivo: 'CODIGO_RECUPERACION_INVALIDO' },
+      }),
+    );
+  });
+
+  it('activarMfa rechaza si el MFA ya está activo (no se sobrescribe el secreto)', async () => {
+    const m = listo('CONFIGURAR', { ...usuario, mfaActivo: true });
+    await expect(
+      m.servicio.activarMfa('t', '123456', {}),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(m.sesiones.crear).not.toHaveBeenCalled();
+  });
+
+  it('la contraseña actual incorrecta audita PASSWORD_CAMBIO_FALLIDO con el cliente de la sesión', async () => {
+    const m = montar();
+    m.prisma.usuario.findFirst.mockResolvedValue(usuario);
+    m.passwords.verificar.mockResolvedValue(false);
+    const actor = {
+      id: 'usu-1',
+      clinicaId: 'cli-1',
+      rol: 'DOCTOR',
+      sesionId: 's',
+      cliente: 'MOVIL',
+      debeCambiarPassword: false,
+    } as never;
+    await expect(
+      m.servicio.cambiarPassword(actor, { actual: 'x', nueva: 'y' }, {}),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      contiene({ accion: 'PASSWORD_CAMBIO_FALLIDO', cliente: 'MOVIL' }),
+    );
   });
 });

@@ -26,6 +26,7 @@ export class PaginacionDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(10000)
   pagina: number = 1;
 
   @IsOptional()
@@ -108,14 +109,31 @@ export class EditarUsuarioDto {
   version!: number;
 }
 
+/**
+ * Fecha de filtro. Un valor solo de día (YYYY-MM-DD) se interpreta en la zona de la
+ * clínica (America/Guatemala, UTC-6 sin horario de verano): `desde` al inicio del día y
+ * `hasta` al final, de modo que `hasta` incluye el día completo. Con hora, se respeta tal cual.
+ */
+const fechaFiltro =
+  (finDeDia: boolean) =>
+  ({ value }: { value: unknown }): unknown => {
+    if (typeof value !== 'string') return value;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return new Date(
+        `${value}T${finDeDia ? '23:59:59.999' : '00:00:00.000'}-06:00`,
+      );
+    }
+    return new Date(value);
+  };
+
 export class ConsultaAuditoriaDto extends PaginacionDto {
   @IsOptional()
-  @Type(() => Date)
+  @Transform(fechaFiltro(false))
   @IsDate()
   desde?: Date;
 
   @IsOptional()
-  @Type(() => Date)
+  @Transform(fechaFiltro(true))
   @IsDate()
   hasta?: Date;
 

@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { Rol } from '../../generated/prisma/enums';
+import { Cliente, Rol } from '../../generated/prisma/enums';
 
 /** Lo que el guard pone en `req.usuario`: rol y clínica salen de la BD, nunca del token. */
 export interface UsuarioAutenticado {
@@ -7,6 +7,7 @@ export interface UsuarioAutenticado {
   clinicaId: string;
   rol: Rol;
   sesionId: string;
+  cliente: Cliente;
   debeCambiarPassword: boolean;
 }
 

@@ -7,7 +7,7 @@ import {
   CLAVE_ROLES,
 } from './decoradores';
 import { RolesGuard } from './roles.guard';
-import { estadoDeError } from '../../testing/llamadas';
+import { estadoDeError } from '../../../test/helpers/llamadas';
 
 function contexto(
   meta: Record<string, unknown>,

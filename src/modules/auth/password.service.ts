@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { argon2id, hash, verify } from 'argon2';
 
 /** Parámetros mínimos recomendados por OWASP para Argon2id. */
@@ -12,6 +13,14 @@ const OPCIONES = {
 @Injectable()
 export class PasswordService implements OnModuleInit {
   private hashFicticio = '';
+
+  constructor(private readonly config: ConfigService) {}
+
+  /** Fecha en que caduca una contraseña temporal emitida ahora. */
+  vencimientoTemporal(): Date {
+    const horas = this.config.getOrThrow<number>('PASSWORD_TEMPORAL_HORAS');
+    return new Date(Date.now() + horas * 3_600_000);
+  }
 
   /** Hash de relleno para igualar el tiempo de respuesta cuando el correo no existe (AU-02). */
   async onModuleInit() {

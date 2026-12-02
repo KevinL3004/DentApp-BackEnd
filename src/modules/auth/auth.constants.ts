@@ -19,5 +19,11 @@ export const ROLES_PERSONAL: readonly Rol[] = [
   Rol.ASISTENTE,
 ];
 
+/** Quienes pueden gestionar usuarios (RN-06). */
+export const ROLES_GESTORES: readonly Rol[] = [
+  Rol.DOCTOR,
+  Rol.ASISTENTE_ENCARGADA,
+];
+
 /** La última actividad se actualiza como mucho una vez por minuto (limita escrituras). */
 export const REFRESCO_ACTIVIDAD_MS = 60_000;

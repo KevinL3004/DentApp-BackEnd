@@ -337,57 +337,55 @@ describe('Usuarios y auditoría (e2e)', () => {
       ).toBe(1);
     });
 
-    it('no se puede desactivar ni degradar al último DOCTOR (409), ni dos doctores a la vez', async () => {
+    it('dos doctores que se desactivan a la vez nunca dejan la clínica sin doctor activo', async () => {
       const x = await sembrarClinica(ctx, prefijoUnico('uc'), {
         d1: Rol.DOCTOR,
         d2: Rol.DOCTOR,
-        e: Rol.ASISTENTE_ENCARGADA,
       });
       const s1 = await iniciarSesion(ctx, x.usuarios.d1);
       const s2 = await iniciarSesion(ctx, x.usuarios.d2);
-      // Carrera: cada doctor desactiva al otro a la vez
       const [r1, r2] = await Promise.all([
         post(s1, `/usuarios/${x.usuarios.d2.id}/desactivacion`),
         post(s2, `/usuarios/${x.usuarios.d1.id}/desactivacion`),
       ]);
-      expect([r1.status, r2.status].sort()).toEqual([200, 409]);
-      const activos = await ctx.prisma.usuario.count({
+      // Exactamente uno gana; el otro recibe 409 (último gestor) o 401 si su sesión
+      // ya fue revocada por el ganador antes de autenticarse.
+      const estados = [r1.status, r2.status];
+      expect(estados.filter((e) => e === 200)).toHaveLength(1);
+      expect(estados.filter((e) => e === 409 || e === 401)).toHaveLength(1);
+      const activos = await ctx.prisma.usuario.findMany({
         where: { clinicaId: x.clinicaId, rol: 'DOCTOR', borradoEn: null },
       });
-      expect(activos).toBe(1);
-      const sobreviviente = r1.status === 200 ? s1 : s2;
-      const otro = r1.status === 200 ? x.usuarios.d1 : x.usuarios.d2;
-      const yo = json<UsuarioDto>(
-        await get(sobreviviente, `/usuarios/${otro.id}`).expect(200),
-      );
-      // El último doctor no puede perder su rol
-      const propio = r1.status === 200 ? x.usuarios.d1 : x.usuarios.d2;
-      expect(propio.id).toBe(otro.id);
-      expect(yo.rol).toBe('DOCTOR');
+      expect(activos).toHaveLength(1);
+      // El que ganó desactivó al otro: el sobreviviente es quien hizo la petición exitosa.
+      const ganador = r1.status === 200 ? x.usuarios.d1 : x.usuarios.d2;
+      expect(activos[0].id).toBe(ganador.id);
     });
 
-    it('cambiar el rol de un DOCTOR cuando es el último → 409', async () => {
+    it('dos doctores que se degradan a la vez: queda al menos un doctor activo', async () => {
       const x = await sembrarClinica(ctx, prefijoUnico('ud'), {
         d1: Rol.DOCTOR,
         d2: Rol.DOCTOR,
       });
       const s1 = await iniciarSesion(ctx, x.usuarios.d1);
-      const d2 = json<UsuarioDto>(
-        await get(s1, `/usuarios/${x.usuarios.d2.id}`).expect(200),
-      );
-      await patch(s1, `/usuarios/${x.usuarios.d2.id}`, {
-        rol: 'ASISTENTE',
-        version: d2.version,
-      }).expect(200);
-      const d2b = json<UsuarioDto>(
-        await get(s1, `/usuarios/${x.usuarios.d2.id}`).expect(200),
-      );
-      expect(d2b.rol).toBe('ASISTENTE');
-      // d2 ya no es doctor: d1 es el único; nadie puede degradarlo (y él mismo no puede cambiar su rol)
-      await patch(s1, `/usuarios/${x.usuarios.d1.id}`, {
-        rol: 'ASISTENTE',
-        version: 1,
-      }).expect(403);
+      const s2 = await iniciarSesion(ctx, x.usuarios.d2);
+      const [r1, r2] = await Promise.all([
+        patch(s1, `/usuarios/${x.usuarios.d2.id}`, {
+          rol: 'ASISTENTE',
+          version: 1,
+        }),
+        patch(s2, `/usuarios/${x.usuarios.d1.id}`, {
+          rol: 'ASISTENTE',
+          version: 1,
+        }),
+      ]);
+      const estados = [r1.status, r2.status];
+      expect(estados.filter((e) => e === 200)).toHaveLength(1);
+      expect(estados.filter((e) => e === 409 || e === 401)).toHaveLength(1);
+      const doctores = await ctx.prisma.usuario.count({
+        where: { clinicaId: x.clinicaId, rol: 'DOCTOR', borradoEn: null },
+      });
+      expect(doctores).toBe(1);
     });
   });
 

@@ -200,17 +200,38 @@ describe('Auth (e2e)', () => {
   });
 
   describe('credenciales (AU-02, 03, 04)', () => {
-    it('correo inexistente y contraseña mala: mismo estado y cuerpo; tiempos comparables', async () => {
+    it('correo inexistente y contraseña mala: mismo estado y cuerpo; tiempos comparables (mediana)', async () => {
       await login(a.usuarios.asistente.correo); // calienta
-      const t0 = Date.now();
-      const inexistente = await login('no.existe@prueba.gt');
-      const t1 = Date.now();
-      const mala = await login(a.usuarios.asistente.correo, 'otra-clave-12345');
-      const t2 = Date.now();
-      expect(inexistente.status).toBe(401);
-      expect(mala.status).toBe(401);
-      expect(inexistente.body).toEqual(mala.body);
-      expect(Math.abs(t1 - t0 - (t2 - t1))).toBeLessThan(100);
+      const medir = async (correo: string, password: string) => {
+        const t0 = Date.now();
+        const r = await login(correo, password);
+        return { r, ms: Date.now() - t0 };
+      };
+      const mediana = (xs: number[]) =>
+        [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)];
+      const inexistente: number[] = [];
+      const mala: number[] = [];
+      let c1: unknown;
+      let c2: unknown;
+      for (let i = 0; i < 5; i++) {
+        const x = await medir('no.existe@prueba.gt', PASSWORD);
+        const y = await medir(a.usuarios.asistente.correo, 'otra-clave-12345');
+        expect(x.r.status).toBe(401);
+        expect(y.r.status).toBe(401);
+        // Los fallos suman al contador de bloqueo: se reinicia para no bloquear al usuario.
+        await ctx.prisma.usuario.update({
+          where: { id: a.usuarios.asistente.id },
+          data: { intentosFallidos: 0, bloqueadoHasta: null },
+        });
+        inexistente.push(x.ms);
+        mala.push(y.ms);
+        c1 = x.r.body;
+        c2 = y.r.body;
+      }
+      expect(c1).toEqual(c2);
+      // Ambos caminos ejecutan argon2 (decenas de ms): sin ejecutarlo, uno sería casi instantáneo.
+      expect(mediana(inexistente)).toBeGreaterThan(5);
+      expect(Math.abs(mediana(inexistente) - mediana(mala))).toBeLessThan(100);
     });
 
     it('el correo inexistente se audita sin clínica ni correo tecleado', async () => {

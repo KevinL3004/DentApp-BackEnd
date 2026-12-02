@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { isEmail } from 'class-validator';
 import { parseArgs } from 'node:util';
@@ -43,7 +44,8 @@ async function main() {
       throw new Error('Ya existe un usuario con ese correo; no se creó nada');
     }
     const passwordTemporal = generarPasswordTemporal();
-    const passwordHash = await app.get(PasswordService).hash(passwordTemporal);
+    const passwords = app.get(PasswordService);
+    const passwordHash = await passwords.hash(passwordTemporal);
     const auditoria = app.get(AuditoriaService);
 
     const usuario = await prisma.$transaction(async (tx) => {
@@ -57,6 +59,7 @@ async function main() {
           rol: 'DOCTOR',
           passwordHash,
           debeCambiarPassword: true,
+          passwordTemporalExpiraEn: passwords.vencimientoTemporal(),
           mfaActivo: false,
         },
       });
@@ -74,11 +77,14 @@ async function main() {
       return u;
     });
 
+    const horas = app
+      .get(ConfigService)
+      .getOrThrow<number>('PASSWORD_TEMPORAL_HORAS');
     process.stdout.write(
       `Clínica y DOCTOR creados.\n` +
         `  Usuario (correo): ${usuario.correo}\n` +
         `  Contraseña temporal (se muestra una sola vez): ${passwordTemporal}\n` +
-        `  En el primer ingreso deberá configurar MFA y cambiar la contraseña.\n`,
+        `  En el primer ingreso deberá configurar MFA y cambiar la contraseña (vence en ${horas} h).\n`,
     );
   } finally {
     await app.close();
