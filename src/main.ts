@@ -10,7 +10,7 @@ async function bootstrap() {
   configurarApp(app);
   app.enableShutdownHooks();
 
-  const port = app.get(ConfigService).get<number>('PORT', 3000);
+  const port = app.get(ConfigService).get<number>('PORT', 3001);
   await app.listen(port);
   Logger.log(`DentApp API escuchando en el puerto ${port}`, 'Bootstrap');
 }
