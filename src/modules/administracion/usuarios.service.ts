@@ -497,7 +497,7 @@ export class UsuariosService {
     clinicaId: string,
     objetivoId: string,
   ) {
-    await tx.$queryRaw`SELECT id FROM clinicas WHERE id = ${clinicaId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM clinicas WHERE id = ${clinicaId}::uuid FOR NO KEY UPDATE`;
     const otros = await tx.usuario.count({
       where: {
         clinicaId,
