@@ -350,7 +350,11 @@ describe('SesionesService.rotar: período de gracia (REFRESH_GRACIA_S)', () => {
     expect(auditoria.registrar).toHaveBeenCalledTimes(1);
     expect(auditoria.registrar).toHaveBeenCalledWith(
       contiene({ accion: 'REFRESH_REUTILIZADO_EN_GRACIA', usuarioId: 'usu-1' }),
-      expect.anything() as never,
+    );
+    // Se audita fuera de la transacción (sin `tx`): evita el interbloqueo con exigirOtroDoctor
+    expect(auditoria.registrar.mock.calls[0]).toHaveLength(1);
+    expect(auditoria.registrar.mock.invocationCallOrder[0]).toBeGreaterThan(
+      prisma.refreshToken.create.mock.invocationCallOrder[0],
     );
   });
 
@@ -519,7 +523,6 @@ describe('SesionesService.rotar: período de gracia (REFRESH_GRACIA_S)', () => {
           userAgentDistinto: true,
         },
       }),
-      expect.anything() as never,
     );
   });
 
@@ -537,7 +540,6 @@ describe('SesionesService.rotar: período de gracia (REFRESH_GRACIA_S)', () => {
           userAgentDistinto: false,
         },
       }),
-      expect.anything() as never,
     );
   });
 });

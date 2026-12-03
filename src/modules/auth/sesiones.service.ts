@@ -208,21 +208,15 @@ export class SesionesService {
           sesion.dispositivoNombre != null &&
           ctx.userAgent.slice(0, 200) !== sesion.dispositivoNombre;
         const nuevo = await this.emitirSucesor(tx, sesion, ahora, ctx);
-        await this.auditoria.registrar(
-          {
-            clinicaId: sesion.clinicaId,
-            usuarioId: sesion.usuarioId,
-            accion: 'REFRESH_REUTILIZADO_EN_GRACIA',
-            entidad: 'Sesion',
-            entidadId: sesion.id,
-            cambio: { sesionId: sesion.id, ipDistinta, userAgentDistinto },
-            ip: ctx.ip,
-            cliente: sesion.cliente,
-            userAgent: ctx.userAgent,
-          },
-          tx,
-        );
-        return { tipo: 'OK', sesion, refreshToken: nuevo } as const;
+        // La auditoría va DESPUÉS del commit (como los demás eventos de refresh): insertarla aquí
+        // tomaría FOR KEY SHARE sobre `clinicas` (FK) con la sesión ya bloqueada, y
+        // `exigirOtroDoctor` toma esos bloqueos en el orden inverso (clínica y luego sesiones).
+        return {
+          tipo: 'OK',
+          sesion,
+          refreshToken: nuevo,
+          enGracia: { ipDistinta, userAgentDistinto },
+        } as const;
       }
 
       if (!sesionValida) return { tipo: 'INVALIDA' } as const;
@@ -249,6 +243,19 @@ export class SesionesService {
     });
 
     if (resultado.tipo === 'OK') {
+      if ('enGracia' in resultado) {
+        await this.auditoria.registrar({
+          clinicaId: resultado.sesion.clinicaId,
+          usuarioId: resultado.sesion.usuarioId,
+          accion: 'REFRESH_REUTILIZADO_EN_GRACIA',
+          entidad: 'Sesion',
+          entidadId: resultado.sesion.id,
+          cambio: { sesionId: resultado.sesion.id, ...resultado.enGracia },
+          ip: ctx.ip,
+          cliente: resultado.sesion.cliente,
+          userAgent: ctx.userAgent,
+        });
+      }
       return { sesion: resultado.sesion, refreshToken: resultado.refreshToken };
     }
     if (resultado.tipo === 'REUTILIZADO') {
