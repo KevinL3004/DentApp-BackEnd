@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '../../generated/prisma/client';
 import { Cliente } from '../../generated/prisma/enums';
 import { errorApi, noAutorizado } from '../../common/error-api';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -112,6 +113,7 @@ export class SesionesService {
    */
   async rotar(refreshToken: string, canal: Cliente, ctx: ContextoPeticion) {
     const ahora = new Date();
+    const graciaMs = this.num('REFRESH_GRACIA_S') * 1000;
     const resultado = await this.prisma.$transaction(async (tx) => {
       const registro = await tx.refreshToken.findUnique({
         where: { tokenHash: sha256Hex(refreshToken) },
@@ -119,19 +121,57 @@ export class SesionesService {
       });
       if (!registro || registro.borradoEn) return { tipo: 'INVALIDA' } as const;
       const { sesion } = registro;
-
-      if (registro.usadoEn) return { tipo: 'REUTILIZADO', sesion } as const;
-
       const usuario = sesion.usuario;
-      if (
-        sesion.revocadaEn ||
-        sesion.borradoEn ||
-        sesion.expiraEn <= ahora ||
-        usuario.borradoEn ||
-        sesion.cliente !== canal
-      ) {
-        return { tipo: 'INVALIDA' } as const;
+      const sesionValida =
+        !sesion.revocadaEn &&
+        !sesion.borradoEn &&
+        sesion.expiraEn > ahora &&
+        !usuario.borradoEn &&
+        sesion.cliente === canal;
+
+      if (registro.usadoEn) {
+        // Reenvío legítimo (la respuesta de la rotación se perdió): dentro de la gracia,
+        // con la sesión vigente y sin que el cliente haya avanzado, se emite un par nuevo.
+        const dentroDeGracia =
+          graciaMs > 0 &&
+          sesionValida &&
+          ahora.getTime() - registro.usadoEn.getTime() <= graciaMs;
+        if (!dentroDeGracia) return { tipo: 'REUTILIZADO', sesion } as const;
+        // Si algún sucesor ya se usó, el cliente sí recibió la rotación: es un reuso real.
+        const avanzo = await tx.refreshToken.count({
+          where: {
+            sesionId: sesion.id,
+            id: { not: registro.id },
+            usadoEn: { gte: registro.usadoEn },
+          },
+        });
+        if (avanzo > 0) return { tipo: 'REUTILIZADO', sesion } as const;
+        // Invalida los sucesores aún no usados. Con dos reenvíos simultáneos solo uno
+        // los encuentra: el otro obtiene 0 filas y responde 401 sin revocar la sesión.
+        const invalidados = await tx.refreshToken.updateMany({
+          where: { sesionId: sesion.id, usadoEn: null, borradoEn: null },
+          data: { borradoEn: ahora },
+        });
+        if (invalidados.count === 0) return { tipo: 'INVALIDA' } as const;
+        const nuevo = await this.emitirSucesor(tx, sesion, ahora, ctx);
+        await this.auditoria.registrar(
+          {
+            clinicaId: sesion.clinicaId,
+            usuarioId: sesion.usuarioId,
+            accion: 'REFRESH_REUTILIZADO_EN_GRACIA',
+            entidad: 'Sesion',
+            entidadId: sesion.id,
+            cambio: { sesionId: sesion.id },
+            ip: ctx.ip,
+            cliente: sesion.cliente,
+            userAgent: ctx.userAgent,
+          },
+          tx,
+        );
+        return { tipo: 'OK', sesion, refreshToken: nuevo } as const;
       }
+
+      if (!sesionValida) return { tipo: 'INVALIDA' } as const;
       if (
         sesion.cliente === 'WEB' &&
         ahora.getTime() - sesion.ultimaActividadEn.getTime() >
@@ -144,25 +184,14 @@ export class SesionesService {
         where: { id: registro.id, usadoEn: null },
         data: { usadoEn: ahora },
       });
-      if (consumido.count !== 1)
-        return { tipo: 'REUTILIZADO', sesion } as const;
-
-      const nuevo = generarTokenOpaco();
-      await tx.refreshToken.create({
-        data: {
-          clinicaId: sesion.clinicaId,
-          sesionId: sesion.id,
-          tokenHash: sha256Hex(nuevo),
-        },
-      });
-      const expiraEn =
-        sesion.cliente === 'MOVIL'
-          ? new Date(ahora.getTime() + this.num('MOVIL_REFRESH_DIAS') * MS_DIA)
-          : undefined;
-      await tx.sesion.update({
-        where: { id: sesion.id },
-        data: { ultimaActividadEn: ahora, ip: ctx.ip ?? sesion.ip, expiraEn },
-      });
+      if (consumido.count !== 1) {
+        // Otro reenvío idéntico ganó hace milisegundos: con gracia no es un robo, es una
+        // doble petición. Pierde con 401 y la sesión sigue viva; sin gracia se revoca.
+        return graciaMs > 0
+          ? ({ tipo: 'INVALIDA' } as const)
+          : ({ tipo: 'REUTILIZADO', sesion } as const);
+      }
+      const nuevo = await this.emitirSucesor(tx, sesion, ahora, ctx);
       return { tipo: 'OK', sesion, refreshToken: nuevo } as const;
     });
 
@@ -186,6 +215,37 @@ export class SesionesService {
       await this.revocar(resultado.sesion.id, 'INACTIVIDAD');
     }
     throw noAutorizado();
+  }
+
+  /** Crea el refresh sucesor y registra la actividad (MOVIL desliza la expiración). */
+  private async emitirSucesor(
+    tx: Prisma.TransactionClient,
+    sesion: {
+      id: string;
+      clinicaId: string;
+      cliente: string;
+      ip: string | null;
+    },
+    ahora: Date,
+    ctx: ContextoPeticion,
+  ): Promise<string> {
+    const nuevo = generarTokenOpaco();
+    await tx.refreshToken.create({
+      data: {
+        clinicaId: sesion.clinicaId,
+        sesionId: sesion.id,
+        tokenHash: sha256Hex(nuevo),
+      },
+    });
+    const expiraEn =
+      sesion.cliente === 'MOVIL'
+        ? new Date(ahora.getTime() + this.num('MOVIL_REFRESH_DIAS') * MS_DIA)
+        : undefined;
+    await tx.sesion.update({
+      where: { id: sesion.id },
+      data: { ultimaActividadEn: ahora, ip: ctx.ip ?? sesion.ip, expiraEn },
+    });
+    return nuevo;
   }
 
   /** Validación por petición (guard): la sesión y el usuario se leen siempre de la BD. */

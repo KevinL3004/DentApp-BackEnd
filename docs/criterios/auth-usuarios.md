@@ -28,6 +28,7 @@ Marcas: **[APROBADO]** = sale de requisitos.md o de una decisión previa · **(P
 ### HU-3 Sesión
 - **AU-11** Renovar → nuevo token de acceso y nuevo refresh token; el anterior queda inválido [APROBADO].
 - **AU-12** Refresh token reutilizado → se revoca toda la familia de sesiones del dispositivo; evento sospechoso auditado.
+  - *Decisión (Kevin, 2026-12-02): período de gracia.* Si el refresh ya usado llega dentro de `REFRESH_GRACIA_S` (30 s por defecto; 0 lo desactiva) de su uso, con la sesión vigente, el usuario activo, el canal correcto y sin que ningún sucesor se haya usado, no se revoca: se invalidan los sucesores aún no usados, se emite un par nuevo y se audita `REFRESH_REUTILIZADO_EN_GRACIA`. Motivo: una respuesta de rotación perdida por mala red (móvil) o una doble petición no deben cerrar la sesión. Dos reenvíos simultáneos: gana uno y el otro recibe 401 sin revocar. Fuera de la gracia, o incumpliendo cualquier condición, se revoca como antes (`REFRESH_REUTILIZADO`).
 - **AU-13** Token de acceso 15 min; refresh según P4.
 - **AU-14** Cerrar sesión revoca en servidor y borra tokens (Keychain/Keystore en móvil [APROBADO]); opción "cerrar en todos los dispositivos". Datos sin sincronizar: P9.
 - **AU-14b** Desactivar, cambiar contraseña o rol → revoca al instante todas las sesiones.

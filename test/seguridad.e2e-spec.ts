@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Rol } from '../src/generated/prisma/enums';
 import { ACCIONES_AUDITORIA } from '../src/modules/auditoria/acciones';
-import { generarCodigosRecuperacion } from '../src/modules/auth/cripto';
+import {
+  generarCodigosRecuperacion,
+  sha256Hex,
+} from '../src/modules/auth/cripto';
 import {
   bearer,
   codigoTotp,
@@ -357,25 +360,25 @@ describe('Seguridad, concurrencia y auditoría (e2e)', () => {
   });
 
   describe('concurrencia real (Promise.all)', () => {
-    it('dos refresh con el mismo token: gana exactamente uno y la sesión queda revocada', async () => {
+    it('dos refresh simultáneos con el mismo token: gana exactamente uno y la sesión sigue viva (gracia)', async () => {
       const s = await iniciarSesion(ctx, a.usuarios.concurrente);
       const cookie = s.cookie!.split(';')[0];
+      const ip = ipNueva();
       const enviar = () =>
         ctx
           .http()
           .post('/api/v1/auth/refresh')
+          .set('X-Forwarded-For', ip)
           .set('Origin', ORIGEN)
           .set('Cookie', cookie)
           .send({});
       const [r1, r2] = await Promise.all([enviar(), enviar()]);
-      const estados = [r1.status, r2.status].sort();
-      expect(estados).toEqual([200, 401]);
+      expect([r1.status, r2.status].sort()).toEqual([200, 401]);
       const sesion = await ctx.prisma.sesion.findFirstOrThrow({
         where: { usuarioId: a.usuarios.concurrente.id },
         orderBy: { creadoEn: 'desc' },
       });
-      expect(sesion.revocadaEn).not.toBeNull();
-      expect(sesion.motivoRevocacion).toBe('REUTILIZACION');
+      expect(sesion.revocadaEn).toBeNull();
       const ganador = r1.status === 200 ? r1 : r2;
       await ctx
         .http()
@@ -384,7 +387,58 @@ describe('Seguridad, concurrencia y auditoría (e2e)', () => {
           'Authorization',
           `Bearer ${json<{ accessToken: string }>(ganador).accessToken}`,
         )
-        .expect(401);
+        .expect(200);
+    });
+
+    it('dos reenvíos simultáneos dentro de la gracia: gana uno, el otro 401 sin revocar y queda un solo sucesor vigente', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.concurrente);
+      const cookie = s.cookie!.split(';')[0];
+      const ip = ipNueva();
+      const enviar = () =>
+        ctx
+          .http()
+          .post('/api/v1/auth/refresh')
+          .set('X-Forwarded-For', ip)
+          .set('Origin', ORIGEN)
+          .set('Cookie', cookie)
+          .send({});
+      await enviar().expect(200); // primera rotación (su respuesta "se pierde")
+      const [r1, r2] = await Promise.all([enviar(), enviar()]);
+      expect([r1.status, r2.status].sort()).toEqual([200, 401]);
+      const sesion = await ctx.prisma.sesion.findFirstOrThrow({
+        where: { usuarioId: a.usuarios.concurrente.id },
+        orderBy: { creadoEn: 'desc' },
+      });
+      expect(sesion.revocadaEn).toBeNull();
+      const vigentes = await ctx.prisma.refreshToken.count({
+        where: { sesionId: sesion.id, usadoEn: null, borradoEn: null },
+      });
+      expect(vigentes).toBe(1);
+    });
+
+    it('reuso fuera de la gracia: 401 y la sesión queda revocada', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.concurrente);
+      const cookie = s.cookie!.split(';')[0];
+      const ip = ipNueva();
+      const enviar = () =>
+        ctx
+          .http()
+          .post('/api/v1/auth/refresh')
+          .set('X-Forwarded-For', ip)
+          .set('Origin', ORIGEN)
+          .set('Cookie', cookie)
+          .send({});
+      await enviar().expect(200);
+      await ctx.prisma.refreshToken.updateMany({
+        where: { tokenHash: sha256Hex(cookie.split('=')[1]) },
+        data: { usadoEn: new Date(Date.now() - 60_000) },
+      });
+      await enviar().expect(401);
+      const sesion = await ctx.prisma.sesion.findFirstOrThrow({
+        where: { usuarioId: a.usuarios.concurrente.id },
+        orderBy: { creadoEn: 'desc' },
+      });
+      expect(sesion.motivoRevocacion).toBe('REUTILIZACION');
     });
 
     it('dos verificaciones con el mismo TOTP: gana exactamente una', async () => {

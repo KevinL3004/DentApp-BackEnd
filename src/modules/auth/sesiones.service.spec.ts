@@ -14,12 +14,14 @@ const CONFIG: Record<string, number> = {
   WEB_INACTIVIDAD_MIN: 30,
   WEB_SESION_MAX_H: 12,
   MOVIL_REFRESH_DIAS: 30,
+  REFRESH_GRACIA_S: 30,
 };
 
-function montar() {
+function montar(config: Record<string, number> = CONFIG) {
   const prisma = {
     refreshToken: {
       findUnique: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
       updateMany: jest.fn(),
       create: jest.fn().mockResolvedValue({}),
     },
@@ -38,10 +40,10 @@ function montar() {
   );
   const auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
   const jwt = { signAsync: jest.fn().mockResolvedValue('jwt-firmado') };
-  const config = { getOrThrow: (k: string) => CONFIG[k] };
+  const configuracion = { getOrThrow: (k: string) => config[k] };
   const servicio = new SesionesService(
     prisma as never,
-    config as never,
+    configuracion as never,
     jwt as never,
     auditoria as never,
   );
@@ -194,15 +196,30 @@ describe('SesionesService.rotar (AU-11, AU-12, AU-13)', () => {
     expect(prisma.refreshToken.create).not.toHaveBeenCalled();
   });
 
-  it('uso concurrente (updateMany devuelve 0) también cuenta como reutilización', async () => {
+  it('doble petición simultánea con gracia: la perdedora recibe 401 sin revocar la sesión', async () => {
     const { prisma, auditoria, servicio } = montar();
     prisma.refreshToken.findUnique.mockResolvedValue(registro());
     prisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
     await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
       status: 401,
     });
+    expect(prisma.sesion.updateMany).not.toHaveBeenCalled();
+    expect(auditoria.registrar).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('uso concurrente sin gracia (REFRESH_GRACIA_S=0) cuenta como reutilización', async () => {
+    const { prisma, auditoria, servicio } = montar({
+      ...CONFIG,
+      REFRESH_GRACIA_S: 0,
+    });
+    prisma.refreshToken.findUnique.mockResolvedValue(registro());
+    prisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
     expect(auditoria.registrar).toHaveBeenCalledWith(
-      expect.objectContaining({ accion: 'REFRESH_REUTILIZADO' }),
+      contiene({ accion: 'REFRESH_REUTILIZADO' }),
     );
     expect(prisma.refreshToken.create).not.toHaveBeenCalled();
   });
@@ -292,6 +309,125 @@ describe('SesionesService.rotar (AU-11, AU-12, AU-13)', () => {
     await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
       status: 401,
     });
+  });
+});
+
+describe('SesionesService.rotar: período de gracia (REFRESH_GRACIA_S)', () => {
+  const token = 'token-reenviado';
+  const hash = sha256Hex(token);
+  const ctx = { ip: '9.9.9.9', userAgent: 'ua' };
+  const usado = (hace_ms: number, sesion = sesionBase()) => ({
+    id: 'rt-1',
+    sesionId: 'ses-1',
+    clinicaId: 'cli-1',
+    tokenHash: hash,
+    usadoEn: hace(hace_ms),
+    borradoEn: null,
+    sesion,
+  });
+
+  it('reuso dentro de la gracia: invalida los sucesores, emite un par nuevo y audita en gracia sin revocar', async () => {
+    const { prisma, auditoria, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(usado(10_000));
+    prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+    const r = await servicio.rotar(token, 'WEB', ctx);
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { sesionId: 'ses-1', usadoEn: null, borradoEn: null },
+      data: { borradoEn: AHORA },
+    });
+    expect(r.refreshToken).not.toBe(token);
+    expect(prisma.refreshToken.create).toHaveBeenCalledTimes(1);
+    expect(prisma.sesion.updateMany).not.toHaveBeenCalled(); // no se revoca
+    expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      contiene({ accion: 'REFRESH_REUTILIZADO_EN_GRACIA', usuarioId: 'usu-1' }),
+      expect.anything() as never,
+    );
+  });
+
+  it('justo en el límite de la gracia (30 s) todavía vale', async () => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(usado(30_000));
+    prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+    await expect(servicio.rotar(token, 'WEB', ctx)).resolves.toBeDefined();
+  });
+
+  it('fuera de la gracia: revoca la sesión (REUTILIZACION) y audita REFRESH_REUTILIZADO', async () => {
+    const { prisma, auditoria, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(usado(31_000));
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
+      where: { id: 'ses-1', revocadaEn: null },
+      data: contiene({ motivoRevocacion: 'REUTILIZACION' }),
+    });
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      contiene({ accion: 'REFRESH_REUTILIZADO' }),
+    );
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('REFRESH_GRACIA_S=0 desactiva la gracia: el reuso inmediato revoca', async () => {
+    const { prisma, servicio } = montar({ ...CONFIG, REFRESH_GRACIA_S: 0 });
+    prisma.refreshToken.findUnique.mockResolvedValue(usado(1_000));
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.sesion.updateMany).toHaveBeenCalledWith({
+      where: { id: 'ses-1', revocadaEn: null },
+      data: contiene({ motivoRevocacion: 'REUTILIZACION' }),
+    });
+  });
+
+  it.each([
+    ['sesión revocada', sesionBase({ revocadaEn: hace(1000) })],
+    ['sesión expirada', sesionBase({ expiraEn: hace(1000) })],
+    ['canal distinto', sesionBase({ cliente: 'MOVIL' })],
+  ])('%s: no aplica la gracia y se revoca', async (_, sesion) => {
+    const { prisma, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(usado(5_000, sesion));
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    expect(prisma.sesion.updateMany).toHaveBeenCalled();
+  });
+
+  it('usuario desactivado: no aplica la gracia', async () => {
+    const { prisma, servicio } = montar();
+    const sesion = sesionBase();
+    sesion.usuario.borradoEn = hace(1000) as never;
+    prisma.refreshToken.findUnique.mockResolvedValue(usado(5_000, sesion));
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('si un sucesor ya se usó (el cliente sí recibió la rotación) es un reuso real: se revoca', async () => {
+    const { prisma, auditoria, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(usado(5_000));
+    prisma.refreshToken.count.mockResolvedValue(1);
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      contiene({ accion: 'REFRESH_REUTILIZADO' }),
+    );
+  });
+
+  it('dos reenvíos simultáneos en la gracia: el segundo no encuentra sucesores, 401 sin revocar', async () => {
+    const { prisma, auditoria, servicio } = montar();
+    prisma.refreshToken.findUnique.mockResolvedValue(usado(5_000));
+    prisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+    await expect(servicio.rotar(token, 'WEB', ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(prisma.sesion.updateMany).not.toHaveBeenCalled();
+    expect(auditoria.registrar).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
   });
 });
 
