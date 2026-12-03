@@ -80,10 +80,16 @@ describe('validateEnv', () => {
     expect(env.COOKIE_SECURE).toBe(true);
   });
 
-  it('REFRESH_GRACIA_S acepta 0 (desactivada) y rechaza negativos', () => {
+  it('REFRESH_GRACIA_S acepta 0 (desactivada) y hasta 120; rechaza negativos y mayores', () => {
     expect(
       validateEnv({ ...base(), REFRESH_GRACIA_S: '0' }).REFRESH_GRACIA_S,
     ).toBe(0);
+    expect(() => validateEnv({ ...base(), REFRESH_GRACIA_S: '121' })).toThrow(
+      /REFRESH_GRACIA_S/,
+    );
+    expect(
+      validateEnv({ ...base(), REFRESH_GRACIA_S: '120' }).REFRESH_GRACIA_S,
+    ).toBe(120);
     expect(() => validateEnv({ ...base(), REFRESH_GRACIA_S: '-1' })).toThrow(
       /REFRESH_GRACIA_S/,
     );

@@ -488,7 +488,7 @@ describe('Auth (e2e)', () => {
       );
     });
 
-    it('reuso dentro de la gracia: 200, el sucesor anterior queda inválido y la sesión sigue viva', async () => {
+    it('reuso dentro de la gracia: 200 con par nuevo y la sesión sigue viva (el sucesor anterior se prueba en seguridad: H1)', async () => {
       const s = await iniciarSesion(ctx, a.usuarios.refresco);
       const cookie1 = s.cookie!.split(';')[0];
       const ip = ipNueva();
@@ -510,8 +510,7 @@ describe('Auth (e2e)', () => {
         r2.headers['set-cookie'] as unknown as string[]
       )[0].split(';')[0];
       expect(cookie3).not.toBe(cookie2);
-      // El sucesor emitido en la primera rotación ya no sirve, pero no revoca la sesión
-      await enviar(cookie2).expect(401);
+      // La sesión sigue viva con el par nuevo
       const vigente = json<{ accessToken: string }>(r2).accessToken;
       await ctx
         .http()

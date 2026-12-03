@@ -121,6 +121,7 @@ class EnvironmentVariables {
   /** Segundos de gracia para reenviar un refresh ya usado (respuesta perdida); 0 lo desactiva. */
   @IsInt()
   @Min(0)
+  @Max(120)
   REFRESH_GRACIA_S: number = 30;
 
   /** Horas de vigencia de una contraseña temporal (alta, asistida o CLI). */
