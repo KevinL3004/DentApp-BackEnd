@@ -13,7 +13,7 @@ cp .env.example .env          # ajusta valores si hace falta
 docker compose up -d          # PostgreSQL en localhost:5432
 npm install                   # también genera el cliente de Prisma
 npx prisma migrate dev        # aplica la migración inicial
-npm run start:dev             # http://localhost:3000/api/v1/health
+npm run start:dev             # http://localhost:3001/api/v1/health
 ```
 
 > Las credenciales de `docker-compose.yml` y `.env.example` (`dentapp` / `dentapp_local`) son **solo para desarrollo local**; el puerto de PostgreSQL está ligado a `127.0.0.1`. En cualquier otro entorno deben provenir de un gestor de secretos.

@@ -24,7 +24,7 @@ NestJS 11 + TypeScript, Prisma 7.10.1 (adaptador `pg`, config en `prisma.config.
 cp .env.example .env && docker compose up -d   # PostgreSQL local en 127.0.0.1:5432
 npm install                                    # también ejecuta prisma generate
 npx prisma migrate dev                         # aplicar/crear migraciones
-npm run start:dev                              # http://localhost:3000/api/v1/health
+npm run start:dev                              # http://localhost:3001/api/v1/health
 npm test                                       # unitarias (Jest, src/**/*.spec.ts)
 npm run test:e2e                               # base dentapp_test (ver abajo); necesita PostgreSQL en marcha
 npm run desbloquear:usuario -- --correo y@z.gt   # emergencia: desbloquea a un usuario; --reasignar-password emite otra temporal (auditado, origen CLI)
