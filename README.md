@@ -38,6 +38,7 @@ Ver `.env.example` (solo marcadores). Genera las claves con `openssl rand -base6
 - `COOKIE_SECURE` debe ser `true` en producción (la web y la API deben ser *same-site*).
 - `TRUST_PROXY` = saltos de proxy de confianza para `req.ip` (límite de peticiones y auditoría). Local sin proxy: `0`. Detrás de un balanceador o proxy inverso (producción): `1` por cada salto (p. ej. `1` con un solo proxy). En producción con `0` la API arranca pero registra un aviso, porque `req.ip` sería el del proxy.
 - `PASSWORD_TEMPORAL_HORAS` (72): vigencia de una contraseña temporal; vencida, hay que asignar otra.
+- `REFRESH_GRACIA_S` (30; 0 la desactiva; máximo 120): segundos en que se acepta reenviar un refresh ya usado (respuesta perdida) sin revocar la sesión.
 - Límites: `LOGIN_MAX_INTENTOS`, `LOGIN_BLOQUEO_MIN`, `WEB_INACTIVIDAD_MIN`, `WEB_SESION_MAX_H`, `MOVIL_REFRESH_DIAS`, `JWT_ACCESS_TTL_S`, `MFA_TOKEN_TTL_S`, `TOTP_ISSUER`.
 
 Primer usuario de una clínica nueva (no hay pantalla ni endpoint público):

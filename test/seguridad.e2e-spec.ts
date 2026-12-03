@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Rol } from '../src/generated/prisma/enums';
 import { ACCIONES_AUDITORIA } from '../src/modules/auditoria/acciones';
-import { generarCodigosRecuperacion } from '../src/modules/auth/cripto';
+import {
+  generarCodigosRecuperacion,
+  sha256Hex,
+} from '../src/modules/auth/cripto';
 import {
   bearer,
   codigoTotp,
@@ -357,25 +360,35 @@ describe('Seguridad, concurrencia y auditoría (e2e)', () => {
   });
 
   describe('concurrencia real (Promise.all)', () => {
-    it('dos refresh con el mismo token: gana exactamente uno y la sesión queda revocada', async () => {
+    it('dos refresh simultáneos con el mismo token: gana exactamente uno y la sesión sigue viva (gracia)', async () => {
       const s = await iniciarSesion(ctx, a.usuarios.concurrente);
       const cookie = s.cookie!.split(';')[0];
+      const ip = ipNueva();
       const enviar = () =>
         ctx
           .http()
           .post('/api/v1/auth/refresh')
+          .set('X-Forwarded-For', ip)
           .set('Origin', ORIGEN)
           .set('Cookie', cookie)
           .send({});
       const [r1, r2] = await Promise.all([enviar(), enviar()]);
-      const estados = [r1.status, r2.status].sort();
-      expect(estados).toEqual([200, 401]);
+      expect([r1.status, r2.status].sort()).toEqual([200, 401]);
+      const perdedor = r1.status === 401 ? r1 : r2;
+      // H3/H4: la perdedora se identifica como carrera y NO recibe orden de borrar la cookie
+      expect(json<{ codigo: string }>(perdedor).codigo).toBe(
+        'REFRESH_CONCURRENTE',
+      );
+      expect(perdedor.headers['set-cookie']).toBeUndefined();
       const sesion = await ctx.prisma.sesion.findFirstOrThrow({
         where: { usuarioId: a.usuarios.concurrente.id },
         orderBy: { creadoEn: 'desc' },
       });
-      expect(sesion.revocadaEn).not.toBeNull();
-      expect(sesion.motivoRevocacion).toBe('REUTILIZACION');
+      expect(sesion.revocadaEn).toBeNull();
+      const carreras = await ctx.prisma.auditoria.findMany({
+        where: { accion: 'REFRESH_CONCURRENTE', entidadId: sesion.id },
+      });
+      expect(carreras).toHaveLength(1);
       const ganador = r1.status === 200 ? r1 : r2;
       await ctx
         .http()
@@ -384,7 +397,139 @@ describe('Seguridad, concurrencia y auditoría (e2e)', () => {
           'Authorization',
           `Bearer ${json<{ accessToken: string }>(ganador).accessToken}`,
         )
+        .expect(200);
+    });
+
+    it('dos reenvíos simultáneos dentro de la gracia: gana uno, el otro 401 sin revocar y queda un solo sucesor vigente', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.concurrente);
+      const cookie = s.cookie!.split(';')[0];
+      const ip = ipNueva();
+      const enviar = () =>
+        ctx
+          .http()
+          .post('/api/v1/auth/refresh')
+          .set('X-Forwarded-For', ip)
+          .set('Origin', ORIGEN)
+          .set('Cookie', cookie)
+          .send({});
+      await enviar().expect(200); // primera rotación (su respuesta "se pierde")
+      const [r1, r2] = await Promise.all([enviar(), enviar()]);
+      expect([r1.status, r2.status].sort()).toEqual([200, 401]);
+      const sesion = await ctx.prisma.sesion.findFirstOrThrow({
+        where: { usuarioId: a.usuarios.concurrente.id },
+        orderBy: { creadoEn: 'desc' },
+      });
+      expect(sesion.revocadaEn).toBeNull();
+      const vigentes = await ctx.prisma.refreshToken.count({
+        where: { sesionId: sesion.id, usadoEn: null, borradoEn: null },
+      });
+      expect(vigentes).toBe(1);
+    });
+
+    it('H1: presentar sin usar el sucesor que invalidó una gracia es reuso real: 401 y la sesión (y T3) quedan revocadas', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.concurrente);
+      const t1 = s.cookie!.split(';')[0];
+      const ip = ipNueva();
+      const enviar = (cookie: string) =>
+        ctx
+          .http()
+          .post('/api/v1/auth/refresh')
+          .set('X-Forwarded-For', ip)
+          .set('Origin', ORIGEN)
+          .set('Cookie', cookie)
+          .send({});
+      const galleta = (r: { headers: Record<string, unknown> }) =>
+        (r.headers['set-cookie'] as string[])[0].split(';')[0];
+      const t2 = galleta(await enviar(t1).expect(200)); // T1 rota a T2
+      const r3 = await enviar(t1).expect(200); // T1 reenviado en gracia → T3
+      const t3 = galleta(r3);
+      // Quien conserva T2 (sin usar, ya invalidado) lo presenta: reuso real
+      const r = await enviar(t2).expect(401);
+      expect(json<{ codigo: string }>(r).codigo).toBe('SESION_INVALIDA');
+      const sesion = await ctx.prisma.sesion.findFirstOrThrow({
+        where: { usuarioId: a.usuarios.concurrente.id },
+        orderBy: { creadoEn: 'desc' },
+      });
+      expect(sesion.revocadaEn).not.toBeNull();
+      expect(sesion.motivoRevocacion).toBe('REUTILIZACION');
+      await enviar(t3).expect(401); // T3 deja de servir
+      await ctx
+        .http()
+        .get('/api/v1/usuarios/me')
+        .set(
+          'Authorization',
+          `Bearer ${json<{ accessToken: string }>(r3).accessToken}`,
+        )
         .expect(401);
+    });
+
+    it('H2: uso de T2 y reenvío de T1 simultáneos: la sesión nunca queda con un token vivo sin revocar', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.concurrente);
+      const t1 = s.cookie!.split(';')[0];
+      const ip = ipNueva();
+      const enviar = (cookie: string) =>
+        ctx
+          .http()
+          .post('/api/v1/auth/refresh')
+          .set('X-Forwarded-For', ip)
+          .set('Origin', ORIGEN)
+          .set('Cookie', cookie)
+          .send({});
+      const r1 = await enviar(t1).expect(200);
+      const t2 = (r1.headers['set-cookie'] as unknown as string[])[0].split(
+        ';',
+      )[0];
+      const [a1, b1] = await Promise.all([enviar(t2), enviar(t1)]);
+      const sesion = await ctx.prisma.sesion.findFirstOrThrow({
+        where: { usuarioId: a.usuarios.concurrente.id },
+        orderBy: { creadoEn: 'desc' },
+      });
+      // Haya ganado quien haya ganado, no puede quedar ningún par utilizable sin revocación:
+      // la sesión está revocada y ningún token emitido sirve.
+      expect(sesion.revocadaEn).not.toBeNull();
+      for (const r of [a1, b1]) {
+        const cookies = r.headers['set-cookie'] as unknown as
+          string[] | undefined;
+        const nueva = cookies?.find(
+          (c) => c.startsWith('dentapp_rt=') && !c.startsWith('dentapp_rt=;'),
+        );
+        if (nueva) await enviar(nueva.split(';')[0]).expect(401);
+        if (r.status === 200) {
+          await ctx
+            .http()
+            .get('/api/v1/usuarios/me')
+            .set(
+              'Authorization',
+              `Bearer ${json<{ accessToken: string }>(r).accessToken}`,
+            )
+            .expect(401);
+        }
+      }
+    });
+
+    it('reuso fuera de la gracia: 401 y la sesión queda revocada', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.concurrente);
+      const cookie = s.cookie!.split(';')[0];
+      const ip = ipNueva();
+      const enviar = () =>
+        ctx
+          .http()
+          .post('/api/v1/auth/refresh')
+          .set('X-Forwarded-For', ip)
+          .set('Origin', ORIGEN)
+          .set('Cookie', cookie)
+          .send({});
+      await enviar().expect(200);
+      await ctx.prisma.refreshToken.updateMany({
+        where: { tokenHash: sha256Hex(cookie.split('=')[1]) },
+        data: { usadoEn: new Date(Date.now() - 60_000) },
+      });
+      await enviar().expect(401);
+      const sesion = await ctx.prisma.sesion.findFirstOrThrow({
+        where: { usuarioId: a.usuarios.concurrente.id },
+        orderBy: { creadoEn: 'desc' },
+      });
+      expect(sesion.motivoRevocacion).toBe('REUTILIZACION');
     });
 
     it('dos verificaciones con el mismo TOTP: gana exactamente una', async () => {

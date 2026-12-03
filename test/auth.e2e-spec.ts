@@ -14,6 +14,7 @@ import {
   sembrarClinica,
 } from './helpers/app';
 import { Rol } from '../src/generated/prisma/enums';
+import { sha256Hex } from '../src/modules/auth/cripto';
 import { generarCodigosRecuperacion } from '../src/modules/auth/cripto';
 
 describe('Auth (e2e)', () => {
@@ -50,6 +51,13 @@ describe('Auth (e2e)', () => {
       .post('/api/v1/auth/login')
       .set('X-Forwarded-For', ip)
       .send({ correo, password, cliente: 'WEB', dispositivoId: dispositivo });
+
+  /** Simula que el token se usó hace 60 s (fuera de la gracia) sin esperar. */
+  const envejecerToken = (cookie: string) =>
+    ctx.prisma.refreshToken.updateMany({
+      where: { tokenHash: sha256Hex(cookie.split('=')[1]) },
+      data: { usadoEn: new Date(Date.now() - 60_000) },
+    });
 
   const auditoria = (accion: string, usuarioId?: string | null) =>
     ctx.prisma.auditoria.findMany({
@@ -432,7 +440,7 @@ describe('Auth (e2e)', () => {
       expect(s.refreshToken).toBeUndefined(); // WEB: no va en el cuerpo
     });
 
-    it('rota el refresh; reusar el anterior → 401 y la sesión nueva también muere', async () => {
+    it('rota el refresh; reusar el anterior FUERA de la gracia → 401 y la sesión nueva también muere', async () => {
       const s = await iniciarSesion(ctx, a.usuarios.refresco);
       const cookie1 = s.cookie!.split(';')[0];
       const r1 = await ctx
@@ -453,6 +461,8 @@ describe('Auth (e2e)', () => {
         .set('Authorization', `Bearer ${nuevoAcceso}`)
         .expect(200);
 
+      // Fuera del período de gracia (REFRESH_GRACIA_S=30): el token usado hace 60 s
+      await envejecerToken(cookie1);
       await ctx
         .http()
         .post('/api/v1/auth/refresh')
@@ -476,6 +486,45 @@ describe('Auth (e2e)', () => {
       expect((await auditoria('REFRESH_REUTILIZADO')).length).toBeGreaterThan(
         0,
       );
+    });
+
+    it('reuso dentro de la gracia: 200 con par nuevo y la sesión sigue viva (el sucesor anterior se prueba en seguridad: H1)', async () => {
+      const s = await iniciarSesion(ctx, a.usuarios.refresco);
+      const cookie1 = s.cookie!.split(';')[0];
+      const ip = ipNueva();
+      const enviar = (cookie: string) =>
+        ctx
+          .http()
+          .post('/api/v1/auth/refresh')
+          .set('X-Forwarded-For', ip)
+          .set('Origin', ORIGEN)
+          .set('Cookie', cookie)
+          .send({});
+      const r1 = await enviar(cookie1).expect(200);
+      const cookie2 = (
+        r1.headers['set-cookie'] as unknown as string[]
+      )[0].split(';')[0];
+      // La respuesta se "perdió": el cliente reenvía el mismo token
+      const r2 = await enviar(cookie1).expect(200);
+      const cookie3 = (
+        r2.headers['set-cookie'] as unknown as string[]
+      )[0].split(';')[0];
+      expect(cookie3).not.toBe(cookie2);
+      // La sesión sigue viva con el par nuevo
+      const vigente = json<{ accessToken: string }>(r2).accessToken;
+      await ctx
+        .http()
+        .get('/api/v1/usuarios/me')
+        .set('Authorization', `Bearer ${vigente}`)
+        .expect(200);
+      await enviar(cookie3).expect(200);
+      const enGracia = await ctx.prisma.auditoria.findMany({
+        where: {
+          accion: 'REFRESH_REUTILIZADO_EN_GRACIA',
+          usuarioId: a.usuarios.refresco.id,
+        },
+      });
+      expect(enGracia.length).toBeGreaterThan(0);
     });
 
     it('refresh con Origin ajeno o ausente → 403', async () => {
@@ -509,6 +558,16 @@ describe('Auth (e2e)', () => {
         .expect(200);
       const nuevo = json<{ refreshToken: string }>(r).refreshToken;
       expect(nuevo).not.toBe(s.refreshToken);
+      // Dentro de la gracia el reenvío se acepta; fuera de ella revoca la sesión
+      const reenvio = await ctx
+        .http()
+        .post('/api/v1/auth/refresh')
+        .send({ refreshToken: s.refreshToken })
+        .expect(200);
+      expect(json<{ refreshToken: string }>(reenvio).refreshToken).not.toBe(
+        nuevo,
+      );
+      await envejecerToken(`dentapp_rt=${s.refreshToken}`);
       await ctx
         .http()
         .post('/api/v1/auth/refresh')

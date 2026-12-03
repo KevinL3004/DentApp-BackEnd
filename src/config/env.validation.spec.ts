@@ -23,6 +23,7 @@ describe('validateEnv', () => {
     expect(env.COOKIE_SECURE).toBe(true);
     expect(env.TRUST_PROXY).toBe(0);
     expect(env.PASSWORD_TEMPORAL_HORAS).toBe(72);
+    expect(env.REFRESH_GRACIA_S).toBe(30);
   });
 
   it('exige JWT_SECRET y MFA_ENCRYPTION_KEY', () => {
@@ -77,5 +78,20 @@ describe('validateEnv', () => {
   it('acepta COOKIE_SECURE=true en producción', () => {
     const env = validateEnv({ ...base(), NODE_ENV: 'production' });
     expect(env.COOKIE_SECURE).toBe(true);
+  });
+
+  it('REFRESH_GRACIA_S acepta 0 (desactivada) y hasta 120; rechaza negativos y mayores', () => {
+    expect(
+      validateEnv({ ...base(), REFRESH_GRACIA_S: '0' }).REFRESH_GRACIA_S,
+    ).toBe(0);
+    expect(() => validateEnv({ ...base(), REFRESH_GRACIA_S: '121' })).toThrow(
+      /REFRESH_GRACIA_S/,
+    );
+    expect(
+      validateEnv({ ...base(), REFRESH_GRACIA_S: '120' }).REFRESH_GRACIA_S,
+    ).toBe(120);
+    expect(() => validateEnv({ ...base(), REFRESH_GRACIA_S: '-1' })).toThrow(
+      /REFRESH_GRACIA_S/,
+    );
   });
 });
