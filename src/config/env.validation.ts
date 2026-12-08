@@ -134,6 +134,16 @@ class EnvironmentVariables {
   @IsBoolean()
   COOKIE_SECURE: boolean = true;
 
+  /** Tope en quetzales por pago y por monto de cargo (S14). */
+  @IsInt()
+  @Min(1)
+  PAGO_MONTO_MAXIMO: number = 20000;
+
+  /** Citas o bloqueos en conflicto pendientes por usuario (S15). */
+  @IsInt()
+  @Min(1)
+  AGENDA_MAX_CONFLICTOS: number = 20;
+
   /** Número de saltos de proxy de confianza (para `req.ip`). */
   @IsInt()
   @Min(0)
