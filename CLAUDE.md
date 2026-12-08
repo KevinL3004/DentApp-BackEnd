@@ -59,6 +59,9 @@ CI (`.github/workflows/ci.yml`): `npm ci`, `prisma generate`, lint sin warnings,
 - Dependencias: mantener `@nestjs/config` en 4.x y `@nestjs/jwt` en **11.0.2** exacta (las 12.x son solo ESM y el proyecto es CJS). `argon2` es nativo: sin prebuild para macOS Intel en 0.45.2, se compila al instalar (necesita Xcode CLT). Los `overrides` de `package.json` están explicados en el README; no los quites sin cumplir su condición de retiro.
 - Jest necesita el `moduleNameMapper` de `package.json` por los imports `.js` del cliente generado.
 
+## Migraciones con SQL manual (agenda)
+La migración `agenda` lleva SQL que Prisma no modela: exclusion constraints (`btree_gist`), CHECK, índices por expresión, triggers de `cambioSeq` y la siembra de clínicas existentes. **B0 verificado (Prisma 7.10.1)**: `migrate dev`/`migrate diff` NO proponen borrar constraints, CHECK, triggers ni índices por expresión; solo ven (a) el índice GIN `pacientes_busqueda_trgm`, ya modelado con `ops: raw("gin_trgm_ops")`, y (b) los índices parciales cuyo `where` PostgreSQL reescribe (`NOT IN` → por eso `anticipo_unico_por_paciente` usa `<>`). Reglas: `migrate dev` no es interactivo en agentes; crea la migración con `npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script` (con la BD al día) y revisa el SQL antes de guardarlo; tras cambiar el esquema, `migrate diff` contra la BD debe salir vacío. Preview `partialIndexes` activada.
+
 ## Mantener el contexto
 Cuando se tome una decisión de producto o arquitectura (nuevo módulo, cambio de stack, regla de negocio, versión fijada), actualiza este `CLAUDE.md` en el mismo commit que la implementa. Si la decisión afecta a la web o al móvil, actualiza también el `CLAUDE.md` de ese repo. Mantenlo corto: lo que se deduce del código no va aquí.
 

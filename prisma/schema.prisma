@@ -4,9 +4,10 @@
 // actualizadoEn, version (sincronización con ObjectBox) y borradoEn (borrado lógico).
 
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
-  moduleFormat = "cjs"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  moduleFormat    = "cjs"
+  previewFeatures = ["partialIndexes"]
 }
 
 // La URL de conexión vive en prisma.config.ts (lee DATABASE_URL del .env).
@@ -37,14 +38,19 @@ model Clinica {
   zonaHoraria      String    @default("America/Guatemala")
   montoAnticipo    Decimal   @default(200) @db.Decimal(10, 2)
   montoCancelacion Decimal   @default(100) @db.Decimal(10, 2)
+  /// AG-76: true hasta que se guarde por primera vez el horario de la clínica.
+  horarioProvisional Boolean @default(true)
   creadoEn         DateTime  @default(now())
   actualizadoEn    DateTime  @updatedAt
   version          Int       @default(1)
   borradoEn        DateTime?
 
-  usuarios  Usuario[]
-  auditoria Auditoria[]
-  sesiones  Sesion[]
+  usuarios     Usuario[]
+  auditoria    Auditoria[]
+  sesiones     Sesion[]
+  syncContador SyncContador?
+  pacientes    Paciente[]
+  citas        Cita[]
 
   @@map("clinicas")
 }
@@ -70,12 +76,16 @@ model Usuario {
   bloqueadoHasta           DateTime?
   mfaSecretoCifrado        String? // AES-256-GCM, ver src/modules/auth/cripto.ts
   mfaUltimoPaso            Int? // último paso TOTP aceptado (no se reutiliza)
+  /// Cursor de sincronización (lo asigna un trigger solo si cambian nombre, rol o borradoEn).
+  cambioSeq Int @default(0)
 
   clinica             Clinica              @relation(fields: [clinicaId], references: [id])
   sesiones            Sesion[]
   codigosRecuperacion CodigoRecuperacion[]
+  citasDoctor         Cita[]               @relation("CitaDoctor")
 
   @@unique([correo])
+  @@unique([id, clinicaId])
   @@index([clinicaId, rol])
   @@map("usuarios")
 }
@@ -162,4 +172,419 @@ model Auditoria {
   @@index([clinicaId, creadoEn])
   @@index([clinicaId, usuarioId, creadoEn])
   @@map("auditoria")
+}
+
+// =====================================================================================
+// Agenda (Fase 1a). Ver docs/api/agenda.md y docs/criterios/agenda.md.
+// Objetos que Prisma no modela (exclusion constraints, CHECK, índices por expresión,
+// pg_trgm, triggers de cambioSeq) viven solo en SQL dentro de la migración `agenda`.
+// =====================================================================================
+
+enum EstadoCita {
+  SOLICITADA // reservado: portal
+  AGENDADA
+  CONFIRMADA
+  ATENDIDA
+  NO_ASISTIO
+  CANCELADA
+}
+
+enum CanalCita {
+  MOVIL
+  WEB // reservado
+  PORTAL // reservado
+}
+
+enum ConflictoCita {
+  SOLAPE_DOCTOR
+  SOLAPE_SILLON
+  FUERA_DE_HORARIO
+}
+
+enum RespuestaConfirmacion {
+  SIN_RESPUESTA
+  ASISTIRA
+  NO_ASISTIRA
+}
+
+enum MedioContacto {
+  LLAMADA
+  WHATSAPP
+  EN_PERSONA
+}
+
+enum CanceladaPor {
+  PACIENTE
+  CLINICA
+}
+
+enum EstadoAviso {
+  NO_REQUIERE
+  PENDIENTE
+  NOTIFICADO
+}
+
+enum MotivoAviso {
+  CANCELACION
+  REPROGRAMACION
+}
+
+enum TipoBloqueo {
+  FERIADO
+  VACACIONES
+  CURSO
+  PERSONAL
+  OTRO
+  GOOGLE // 1b
+}
+
+enum OrigenRegistro {
+  WEB
+  MOVIL
+  GOOGLE
+}
+
+enum TipoCatalogo {
+  ORIGEN_PACIENTE
+  MOTIVO_CANCELACION
+}
+
+enum TipoCargo {
+  ANTICIPO
+  CANCELACION
+}
+
+enum OrigenCargo {
+  PACIENTE_NUEVO
+  CANCELACION_PACIENTE
+  NO_ASISTIO
+  REPROGRAMACION_COMO_CANCELACION
+}
+
+enum EstadoCargo {
+  PENDIENTE
+  PAGADO
+  EXONERADO
+  ANULADO
+  RETENIDO // anticipo pagado de una cita cancelada o no asistida (H-05)
+}
+
+enum MedioPago {
+  EFECTIVO
+  TRANSFERENCIA
+  DEPOSITO
+  TARJETA
+  OTRO
+}
+
+enum ResultadoOperacion {
+  APLICADA
+  CONFLICTO_VERSION
+  CONFLICTO_HORARIO
+  RECHAZADA
+}
+
+/// Contador de sincronización (uno por clínica). Su fila es el candado de agenda (orden: clinicas -> sync_contador -> resto).
+model SyncContador {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clinicaId     String    @unique @db.Uuid
+  valor         Int       @default(0)
+  /// Cambia si la base se restaura o el contador se reinicia (cursor anti-reinicio, H-08).
+  epoca         String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  creadoEn      DateTime  @default(now())
+  actualizadoEn DateTime  @updatedAt
+  version       Int       @default(1)
+  borradoEn     DateTime?
+
+  clinica Clinica @relation(fields: [clinicaId], references: [id])
+
+  @@map("sync_contador")
+}
+
+model Paciente {
+  id                  String    @id @db.Uuid // lo genera el cliente (UUID v4)
+  clinicaId           String    @db.Uuid
+  nombres             String    @db.VarChar(80)
+  apellidos           String    @db.VarChar(80)
+  telefono            String    @db.VarChar(12) // E.164 "+502XXXXXXXX"
+  /// minúsculas, sin tildes: "nombres apellidos 5555xxxx". Lo calcula el servidor; nunca viaja al móvil (H-09).
+  busqueda            String    @db.VarChar(200)
+  fechaNacimiento     DateTime? @db.Date
+  origenId            String    @db.Uuid
+  origenTexto         String?   @db.VarChar(80)
+  campanaOrigen       String?   @db.VarChar(80)
+  aceptaWhatsapp      Boolean?
+  aceptaWhatsappPorId String?   @db.Uuid
+  aceptaWhatsappEn    DateTime?
+  nota                String?   @db.VarChar(200)
+  primeraAtencionEn   DateTime? // 1.ª cita ATENDIDA; null = paciente nuevo (RN-AG-17)
+  usuarioId           String?   @unique @db.Uuid // portal (RN-AG-39)
+  creadoPorId         String    @db.Uuid
+  creadoEn            DateTime  @default(now())
+  actualizadoEn       DateTime  @updatedAt
+  version             Int       @default(1)
+  borradoEn           DateTime?
+  cambioSeq           Int       @default(0)
+
+  clinica Clinica         @relation(fields: [clinicaId], references: [id])
+  origen  CatalogoEntrada @relation("PacienteOrigen", fields: [origenId, clinicaId], references: [id, clinicaId])
+  citas   Cita[]
+  cargos  Cargo[]
+  pagos   Pago[]
+
+  @@unique([id, clinicaId])
+  @@index([clinicaId, telefono])
+  @@index([clinicaId, cambioSeq])
+  // H-12: búsqueda por trigramas (la extensión pg_trgm se crea en la migración).
+  @@index([busqueda(ops: raw("gin_trgm_ops"))], type: Gin, map: "pacientes_busqueda_trgm")
+  @@map("pacientes")
+}
+
+model Cita {
+  id                        String                @id @db.Uuid // lo genera el cliente
+  clinicaId                 String                @db.Uuid
+  pacienteId                String                @db.Uuid
+  doctorId                  String                @db.Uuid
+  sillonId                  String?               @db.Uuid
+  inicio                    DateTime // UTC, segundos = 0
+  fin                       DateTime // = inicio + duracionMin (CHECK)
+  duracionMin               Int // 15..240, múltiplo de 15 (CHECK)
+  motivo                    String?               @db.VarChar(120) // no clínico (P19)
+  estado                    EstadoCita            @default(AGENDADA)
+  estadoCambiadoEn          DateTime              @default(now())
+  estadoCambiadoPorId       String                @db.Uuid
+  canal                     CanalCita             @default(MOVIL)
+  creadoPorId               String                @db.Uuid
+  esPrimeraCita             Boolean // paciente nuevo al crearla (BI)
+  registroTardio            Boolean               @default(false)
+  fueraDeHorario            Boolean               @default(false)
+  sobrecupo                 Boolean               @default(false)
+  sobrecupoMotivo           String?               @db.VarChar(200)
+  conflicto                 ConflictoCita?
+  reprogramaciones          Int                   @default(0)
+  reprogramadaDesdeId       String?               @db.Uuid
+  confirmacionRespuesta     RespuestaConfirmacion @default(SIN_RESPUESTA)
+  confirmacionMedio         MedioContacto?
+  confirmacionEn            DateTime?
+  confirmacionPorId         String?               @db.Uuid
+  confirmacionJustificacion String?               @db.VarChar(300)
+  canceladaPor              CanceladaPor?
+  motivoCancelacionId       String?               @db.Uuid
+  motivoCancelacionTexto    String?               @db.VarChar(200)
+  anticipacionHoras         Int?
+  canceladaEn               DateTime?
+  noAsistioJustificacion    String?               @db.VarChar(300)
+  correccionMotivo          String?               @db.VarChar(200)
+  avisoEstado               EstadoAviso           @default(NO_REQUIERE)
+  avisoMotivo               MotivoAviso?
+  avisoMedio                MedioContacto?
+  avisoEn                   DateTime?
+  avisoPorId                String?               @db.Uuid
+  avisoSinConsentimientoWhatsapp Boolean          @default(false)
+  creadoEn                  DateTime              @default(now())
+  actualizadoEn             DateTime              @updatedAt
+  version                   Int                   @default(1)
+  borradoEn                 DateTime?
+  cambioSeq                 Int                   @default(0)
+
+  clinica           Clinica          @relation(fields: [clinicaId], references: [id])
+  paciente          Paciente         @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  doctor            Usuario          @relation("CitaDoctor", fields: [doctorId, clinicaId], references: [id, clinicaId])
+  sillon            Sillon?          @relation(fields: [sillonId, clinicaId], references: [id, clinicaId])
+  motivoCancelacion CatalogoEntrada? @relation("CitaMotivoCancelacion", fields: [motivoCancelacionId, clinicaId], references: [id, clinicaId])
+  reprogramadaDesde Cita?            @relation("CitaReprogramada", fields: [reprogramadaDesdeId, clinicaId], references: [id, clinicaId])
+  reprogramadas     Cita[]           @relation("CitaReprogramada")
+  cargos            Cargo[]
+
+  @@unique([id, clinicaId])
+  @@index([clinicaId, inicio])
+  @@index([clinicaId, doctorId, inicio])
+  @@index([clinicaId, pacienteId, inicio])
+  @@index([clinicaId, cambioSeq])
+  @@index([clinicaId, conflicto], where: raw("\"conflicto\" IS NOT NULL"))
+  @@map("citas")
+}
+
+model HorarioAtencion {
+  id            String    @id @default(uuid()) @db.Uuid
+  clinicaId     String    @db.Uuid
+  doctorId      String?   @db.Uuid // null = horario de la clínica
+  dias          Json // 7 elementos, ver docs/api/agenda.md
+  creadoEn      DateTime  @default(now())
+  actualizadoEn DateTime  @updatedAt
+  version       Int       @default(1)
+  borradoEn     DateTime? // "quitar horario del doctor" = borrado lógico
+  cambioSeq     Int       @default(0)
+
+  @@unique([clinicaId], where: raw("\"doctorId\" IS NULL AND \"borradoEn\" IS NULL"), map: "horario_clinica_unico")
+  @@unique([clinicaId, doctorId], where: raw("\"doctorId\" IS NOT NULL AND \"borradoEn\" IS NULL"), map: "horario_doctor_unico")
+  @@index([clinicaId, cambioSeq])
+  @@map("horarios_atencion")
+}
+
+model Bloqueo {
+  id            String         @id @db.Uuid // lo genera el cliente (web o móvil)
+  clinicaId     String         @db.Uuid
+  doctorId      String?        @db.Uuid // null = toda la clínica
+  inicio        DateTime
+  fin           DateTime // CHECK fin > inicio
+  tipo          TipoBloqueo
+  motivoTexto   String?        @db.VarChar(120) // obligatorio si OTRO
+  origen        OrigenRegistro
+  conflicto     Boolean        @default(false) // AG-44d, AG-88
+  creadoPorId   String         @db.Uuid
+  creadoEn      DateTime       @default(now())
+  actualizadoEn DateTime       @updatedAt
+  version       Int            @default(1)
+  borradoEn     DateTime?
+  cambioSeq     Int            @default(0)
+
+  @@index([clinicaId, inicio])
+  @@index([clinicaId, cambioSeq])
+  @@map("bloqueos")
+}
+
+model Sillon {
+  id            String    @id @default(uuid()) @db.Uuid
+  clinicaId     String    @db.Uuid
+  nombre        String    @db.VarChar(40)
+  activo        Boolean   @default(true) // nunca se borra (AG-80)
+  creadoEn      DateTime  @default(now())
+  actualizadoEn DateTime  @updatedAt
+  version       Int       @default(1)
+  borradoEn     DateTime?
+  cambioSeq     Int       @default(0)
+  citas         Cita[]
+
+  @@unique([id, clinicaId])
+  @@index([clinicaId, cambioSeq])
+  @@map("sillones")
+}
+
+model CatalogoEntrada {
+  id            String       @id @default(uuid()) @db.Uuid
+  clinicaId     String       @db.Uuid
+  catalogo      TipoCatalogo
+  codigo        String       @db.VarChar(40) // inmutable (RN-AG-22)
+  nombre        String       @db.VarChar(60)
+  orden         Int          @default(0)
+  activo        Boolean      @default(true)
+  pideTexto     Boolean      @default(false) // true solo en OTRO; OTRO no se desactiva
+  creadoEn      DateTime     @default(now())
+  actualizadoEn DateTime     @updatedAt
+  version       Int          @default(1)
+  borradoEn     DateTime?
+  cambioSeq     Int          @default(0)
+
+  pacientes       Paciente[] @relation("PacienteOrigen")
+  citasCanceladas Cita[]     @relation("CitaMotivoCancelacion")
+
+  @@unique([clinicaId, catalogo, codigo])
+  @@unique([id, clinicaId])
+  @@index([clinicaId, cambioSeq])
+  @@map("catalogo_entradas")
+}
+
+model Cargo {
+  id              String      @id @db.Uuid // = uuidv5(opId, "cargo") cuando lo genera un comando
+  clinicaId       String      @db.Uuid
+  pacienteId      String      @db.Uuid // derivado por el servidor de la cita
+  citaId          String?     @db.Uuid
+  tipo            TipoCargo
+  origen          OrigenCargo
+  montoSugerido   Decimal     @db.Decimal(10, 2) // copia de la clínica al generarlo (RN-AG-13)
+  monto           Decimal     @db.Decimal(10, 2)
+  estado          EstadoCargo @default(PENDIENTE)
+  ajusteMotivo    String?     @db.VarChar(200)
+  exoneradoMotivo String?     @db.VarChar(200)
+  exoneradoPorId  String?     @db.Uuid
+  exoneradoEn     DateTime?
+  anuladoMotivo   String?     @db.VarChar(200)
+  anuladoEn       DateTime?
+  generadoPorId   String      @db.Uuid
+  creadoEn        DateTime    @default(now())
+  actualizadoEn   DateTime    @updatedAt
+  version         Int         @default(1)
+  borradoEn       DateTime?
+  cambioSeq       Int         @default(0)
+
+  paciente Paciente @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  cita     Cita?    @relation(fields: [citaId, clinicaId], references: [id, clinicaId])
+  pagos    Pago[]
+
+  @@unique([id, clinicaId])
+  // Un solo anticipo vigente por paciente (P12). ANULADO y RETENIDO no cuentan (H-05).
+  @@unique([pacienteId], where: raw("\"tipo\" = 'ANTICIPO' AND \"estado\" <> 'ANULADO' AND \"estado\" <> 'RETENIDO' AND \"borradoEn\" IS NULL"), map: "anticipo_unico_por_paciente")
+  @@index([clinicaId, pacienteId, estado])
+  @@index([clinicaId, cambioSeq])
+  @@map("cargos")
+}
+
+/// Inmutable salvo anulación (RN-AG-18).
+model Pago {
+  id                   String    @id @db.Uuid // UUID v4 del cliente
+  clinicaId            String    @db.Uuid
+  cargoId              String    @db.Uuid
+  pacienteId           String    @db.Uuid // derivado por el servidor del cargo
+  monto                Decimal   @db.Decimal(10, 2)
+  pagadoEn             DateTime
+  medio                MedioPago
+  referencia           String?   @db.VarChar(60) // obligatoria salvo EFECTIVO; normalizada
+  comprobanteArchivoId String?   @db.Uuid
+  registradoPorId      String    @db.Uuid
+  anuladoEn            DateTime?
+  anuladoMotivo        String?   @db.VarChar(200)
+  anuladoPorId         String?   @db.Uuid
+  creadoEn             DateTime  @default(now())
+  actualizadoEn        DateTime  @updatedAt
+  version              Int       @default(1)
+  borradoEn            DateTime?
+  cambioSeq            Int       @default(0)
+
+  cargo    Cargo    @relation(fields: [cargoId, clinicaId], references: [id, clinicaId])
+  paciente Paciente @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+
+  @@unique([clinicaId, medio, referencia], where: raw("\"medio\" <> 'EFECTIVO' AND \"anuladoEn\" IS NULL AND \"borradoEn\" IS NULL"), map: "pago_referencia_unica")
+  @@index([clinicaId, pacienteId])
+  @@index([clinicaId, cambioSeq])
+  @@map("pagos")
+}
+
+/// Idempotencia del push (H-02). Sin purga: ver docs/api/agenda.md.
+model SyncOperacion {
+  id            String             @id @default(uuid()) @db.Uuid
+  clinicaId     String             @db.Uuid
+  usuarioId     String             @db.Uuid
+  dispositivoId String             @db.Uuid
+  opId          String             @db.Uuid
+  hash          String             @db.Char(64) // SHA-256 del contenido canónico
+  tipo          String             @db.VarChar(40)
+  entidadId     String             @db.Uuid
+  resultado     ResultadoOperacion
+  respuesta     Json // ids, versiones y resultadoCodigo; sin textos libres
+  creadoEn      DateTime           @default(now())
+  actualizadoEn DateTime           @updatedAt
+  version       Int                @default(1)
+  borradoEn     DateTime?
+
+  @@unique([clinicaId, usuarioId, dispositivoId, opId])
+  @@index([clinicaId, creadoEn])
+  @@map("sync_operaciones")
+}
+
+/// Estado de sincronización por dispositivo y usuario (H-04): acota `realizadaEn`.
+model DispositivoSync {
+  id                String    @id @default(uuid()) @db.Uuid
+  clinicaId         String    @db.Uuid
+  usuarioId         String    @db.Uuid
+  dispositivoId     String    @db.Uuid
+  ultimoContactoEn  DateTime
+  ultimaRealizadaEn DateTime?
+  creadoEn          DateTime  @default(now())
+  actualizadoEn     DateTime  @updatedAt
+  version           Int       @default(1)
+  borradoEn         DateTime?
+
+  @@unique([clinicaId, usuarioId, dispositivoId])
+  @@map("dispositivos_sync")
 }
