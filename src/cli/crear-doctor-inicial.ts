@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { isEmail } from 'class-validator';
 import { parseArgs } from 'node:util';
 import { AppModule } from '../app.module';
+import { inicializarAgendaClinica } from '../modules/agenda/inicializar-clinica';
 import { AuditoriaService } from '../modules/auditoria/auditoria.service';
 import { generarPasswordTemporal } from '../modules/auth/cripto';
 import { PasswordService } from '../modules/auth/password.service';
@@ -50,6 +51,7 @@ async function main() {
 
     const usuario = await prisma.$transaction(async (tx) => {
       const c = await tx.clinica.create({ data: { nombre: clinica } });
+      await inicializarAgendaClinica(tx, c.id);
       const u = await tx.usuario.create({
         data: {
           clinicaId: c.id,

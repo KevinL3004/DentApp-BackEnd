@@ -169,7 +169,9 @@ export class AuthController {
       if (
         canal === 'WEB' &&
         e instanceof HttpException &&
-        (e.getResponse() as { codigo?: string }).codigo === 'SESION_INVALIDA'
+        ['SESION_INVALIDA', 'CUENTA_DESACTIVADA'].includes(
+          (e.getResponse() as { codigo?: string }).codigo ?? '',
+        )
       ) {
         this.borrarCookie(res);
       }

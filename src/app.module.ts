@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ReintentarFilter } from './common/reintentar.filter';
 import { ThrottlerExceptionFilter } from './common/throttler-exception.filter';
 import { validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
@@ -11,6 +12,7 @@ import { AuditoriaModule } from './modules/auditoria/auditoria.module';
 import { JwtAuthGuard } from './modules/auth/jwt-auth.guard';
 import { RolesGuard } from './modules/auth/roles.guard';
 import { AgendaModule } from './modules/agenda/agenda.module';
+import { SincronizacionModule } from './modules/sincronizacion/sincronizacion.module';
 import { PacientesModule } from './modules/pacientes/pacientes.module';
 import { HistoriaClinicaModule } from './modules/historia-clinica/historia-clinica.module';
 import { PlanTratamientoModule } from './modules/plan-tratamiento/plan-tratamiento.module';
@@ -42,6 +44,7 @@ import { AdministracionModule } from './modules/administracion/administracion.mo
     AuthModule,
     AgendaModule,
     PacientesModule,
+    SincronizacionModule,
     HistoriaClinicaModule,
     PlanTratamientoModule,
     PresupuestosModule,
@@ -56,6 +59,7 @@ import { AdministracionModule } from './modules/administracion/administracion.mo
   // El orden importa: primero límite de peticiones, luego sesión y por último rol.
   providers: [
     { provide: APP_FILTER, useClass: ThrottlerExceptionFilter },
+    { provide: APP_FILTER, useClass: ReintentarFilter },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

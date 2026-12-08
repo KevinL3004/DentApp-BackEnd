@@ -2,6 +2,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import { json } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 
@@ -24,6 +25,11 @@ export function configurarApp(app: NestExpressApplication) {
         'Define TRUST_PROXY con el número de saltos de proxy de confianza.',
     );
   }
+
+  // Cuerpos: 64 KB global; 128 KB solo en el push de sincronización (H-06). El parser de la ruta
+  // va primero y marca el cuerpo como leído para que el global no lo repita.
+  app.use('/api/v1/sync/operaciones', json({ limit: '128kb' }));
+  app.useBodyParser('json', { limit: '64kb' });
 
   // Respuestas con credenciales o tokens: nunca se guardan en cachés (auth/*, contraseñas temporales).
   app.use((req: Request, res: Response, next: NextFunction) => {

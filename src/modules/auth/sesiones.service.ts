@@ -150,6 +150,12 @@ export class SesionesService {
       const { sesion } = registro;
       const usuario = sesion.usuario;
 
+      // Cuenta desactivada (H-10): quien presenta un refresh emitido por el servidor lo sabe, para
+      // que el móvil borre sus datos locales. No es reuso: no se revoca ni se audita como tal.
+      if (usuario.borradoEn || sesion.motivoRevocacion === 'DESACTIVACION') {
+        return { tipo: 'DESACTIVADA' } as const;
+      }
+
       if (registro.borradoEn) {
         // Sucesor invalidado por una gracia que aparece sin usar: el cliente conserva un token
         // muerto; se trata como reuso real (se revoca) para no dejar una sesión zombi.
@@ -258,6 +264,7 @@ export class SesionesService {
       }
       return { sesion: resultado.sesion, refreshToken: resultado.refreshToken };
     }
+    if (resultado.tipo === 'DESACTIVADA') throw noAutorizado('CUENTA_DESACTIVADA');
     if (resultado.tipo === 'REUTILIZADO') {
       await this.revocar(resultado.sesion.id, 'REUTILIZACION');
       await this.auditarRefresh(resultado.sesion, 'REFRESH_REUTILIZADO', ctx);
@@ -358,6 +365,13 @@ export class SesionesService {
       where: { id: sesionId },
       include: { usuario: true },
     });
+    if (
+      sesion &&
+      sesion.usuarioId === usuarioId &&
+      (sesion.usuario.borradoEn || sesion.motivoRevocacion === 'DESACTIVACION')
+    ) {
+      throw noAutorizado('CUENTA_DESACTIVADA');
+    }
     if (
       !sesion ||
       sesion.usuarioId !== usuarioId ||

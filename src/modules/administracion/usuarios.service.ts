@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, Usuario } from '../../generated/prisma/client';
 import { Rol } from '../../generated/prisma/enums';
+import { bloquearClinica } from '../../common/bloquear-clinica';
 import { errorApi } from '../../common/error-api';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AccionAuditoria } from '../auditoria/acciones';
@@ -73,6 +74,7 @@ export class UsuariosService {
     ctx: ContextoPeticion,
   ) {
     await this.prisma.$transaction(async (tx) => {
+        await bloquearClinica(tx, actor.clinicaId);
       const r = await tx.usuario.updateMany({
         where: {
           id: actor.id,
@@ -171,6 +173,7 @@ export class UsuariosService {
     const passwordHash = await this.passwords.hash(passwordTemporal);
     try {
       const usuario = await this.prisma.$transaction(async (tx) => {
+        await bloquearClinica(tx, actor.clinicaId);
         const u = await tx.usuario.create({
           data: {
             clinicaId: actor.clinicaId,
@@ -265,6 +268,7 @@ export class UsuariosService {
 
     try {
       await this.prisma.$transaction(async (tx) => {
+        await bloquearClinica(tx, actor.clinicaId);
         // Quitar el rol DOCTOR a alguien exige que quede otro doctor activo.
         if (cambiaRol && objetivo.rol === Rol.DOCTOR) {
           await this.exigirOtroDoctor(tx, actor.clinicaId, objetivo.id);
@@ -324,6 +328,7 @@ export class UsuariosService {
     const objetivo = await this.cargarGestionable(actor, id, ctx);
     if (objetivo.borradoEn) return aUsuarioDto(objetivo);
     await this.prisma.$transaction(async (tx) => {
+        await bloquearClinica(tx, actor.clinicaId);
       if (objetivo.rol === Rol.DOCTOR) {
         await this.exigirOtroDoctor(tx, actor.clinicaId, objetivo.id);
       }
@@ -351,6 +356,7 @@ export class UsuariosService {
     const objetivo = await this.cargarGestionable(actor, id, ctx);
     if (!objetivo.borradoEn) return aUsuarioDto(objetivo);
     await this.prisma.$transaction(async (tx) => {
+        await bloquearClinica(tx, actor.clinicaId);
       await this.actualizarEnClinica(tx, actor, id, {
         borradoEn: null,
         version: { increment: 1 },
@@ -372,6 +378,7 @@ export class UsuariosService {
     const passwordHash = await this.passwords.hash(passwordTemporal);
     const passwordTemporalExpiraEn = this.passwords.vencimientoTemporal();
     await this.prisma.$transaction(async (tx) => {
+        await bloquearClinica(tx, actor.clinicaId);
       await this.actualizarEnClinica(tx, actor, id, {
         passwordHash,
         debeCambiarPassword: true,
@@ -405,6 +412,7 @@ export class UsuariosService {
   ) {
     await this.cargarGestionable(actor, id, ctx);
     await this.prisma.$transaction(async (tx) => {
+        await bloquearClinica(tx, actor.clinicaId);
       await this.actualizarEnClinica(tx, actor, id, {
         intentosFallidos: 0,
         bloqueadoHasta: null,
@@ -422,6 +430,7 @@ export class UsuariosService {
     this.exigirNoSerYoMismo(actor, id);
     await this.cargarGestionable(actor, id, ctx);
     await this.prisma.$transaction(async (tx) => {
+        await bloquearClinica(tx, actor.clinicaId);
       await this.actualizarEnClinica(tx, actor, id, {
         mfaActivo: false,
         mfaSecretoCifrado: null,
@@ -497,7 +506,7 @@ export class UsuariosService {
     clinicaId: string,
     objetivoId: string,
   ) {
-    await tx.$queryRaw`SELECT id FROM clinicas WHERE id = ${clinicaId}::uuid FOR NO KEY UPDATE`;
+    await bloquearClinica(tx, clinicaId);
     const otros = await tx.usuario.count({
       where: {
         clinicaId,
