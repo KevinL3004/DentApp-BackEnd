@@ -1,0 +1,1833 @@
+{
+ "version": 1,
+ "descripcion": "Casos compartidos de espacios libres (backend TypeScript y móvil Dart). Fuente: DentApp-BackEnd/docs/agenda/espacios-casos.json. Los horarios se referencian por nombre en `horarios`; horarioClinica y horariosDoctor[d] aceptan ese nombre. Todo instante es ISO-8601 UTC con Z. Ver docs/api/agenda.md §8.",
+ "horarios": {
+  "H1": {
+   "dias": [
+    {
+     "dia": 1,
+     "abierto": true,
+     "apertura": 480,
+     "cierre": 1020,
+     "pausaInicio": 720,
+     "pausaFin": 780
+    },
+    {
+     "dia": 2,
+     "abierto": true,
+     "apertura": 480,
+     "cierre": 1020,
+     "pausaInicio": 720,
+     "pausaFin": 780
+    },
+    {
+     "dia": 3,
+     "abierto": true,
+     "apertura": 480,
+     "cierre": 1020,
+     "pausaInicio": 720,
+     "pausaFin": 780
+    },
+    {
+     "dia": 4,
+     "abierto": true,
+     "apertura": 480,
+     "cierre": 1020,
+     "pausaInicio": 720,
+     "pausaFin": 780
+    },
+    {
+     "dia": 5,
+     "abierto": true,
+     "apertura": 480,
+     "cierre": 1020,
+     "pausaInicio": 720,
+     "pausaFin": 780
+    },
+    {
+     "dia": 6,
+     "abierto": false
+    },
+    {
+     "dia": 7,
+     "abierto": false
+    }
+   ]
+  },
+  "H_CORTO": {
+   "dias": [
+    {
+     "dia": 1,
+     "abierto": false
+    },
+    {
+     "dia": 2,
+     "abierto": false
+    },
+    {
+     "dia": 3,
+     "abierto": false
+    },
+    {
+     "dia": 4,
+     "abierto": true,
+     "apertura": 480,
+     "cierre": 600
+    },
+    {
+     "dia": 5,
+     "abierto": false
+    },
+    {
+     "dia": 6,
+     "abierto": false
+    },
+    {
+     "dia": 7,
+     "abierto": false
+    }
+   ]
+  },
+  "H_PAUSA": {
+   "dias": [
+    {
+     "dia": 1,
+     "abierto": false
+    },
+    {
+     "dia": 2,
+     "abierto": false
+    },
+    {
+     "dia": 3,
+     "abierto": false
+    },
+    {
+     "dia": 4,
+     "abierto": true,
+     "apertura": 480,
+     "cierre": 840,
+     "pausaInicio": 720,
+     "pausaFin": 780
+    },
+    {
+     "dia": 5,
+     "abierto": false
+    },
+    {
+     "dia": 6,
+     "abierto": false
+    },
+    {
+     "dia": 7,
+     "abierto": false
+    }
+   ]
+  },
+  "H_CERRADO": {
+   "dias": [
+    {
+     "dia": 1,
+     "abierto": false
+    },
+    {
+     "dia": 2,
+     "abierto": false
+    },
+    {
+     "dia": 3,
+     "abierto": false
+    },
+    {
+     "dia": 4,
+     "abierto": false
+    },
+    {
+     "dia": 5,
+     "abierto": false
+    },
+    {
+     "dia": 6,
+     "abierto": false
+    },
+    {
+     "dia": 7,
+     "abierto": false
+    }
+   ]
+  },
+  "H_DOC1": {
+   "dias": [
+    {
+     "dia": 1,
+     "abierto": false
+    },
+    {
+     "dia": 2,
+     "abierto": false
+    },
+    {
+     "dia": 3,
+     "abierto": false
+    },
+    {
+     "dia": 4,
+     "abierto": true,
+     "apertura": 540,
+     "cierre": 660
+    },
+    {
+     "dia": 5,
+     "abierto": false
+    },
+    {
+     "dia": 6,
+     "abierto": false
+    },
+    {
+     "dia": 7,
+     "abierto": false
+    }
+   ]
+  },
+  "H_NY": {
+   "dias": [
+    {
+     "dia": 1,
+     "abierto": false
+    },
+    {
+     "dia": 2,
+     "abierto": false
+    },
+    {
+     "dia": 3,
+     "abierto": false
+    },
+    {
+     "dia": 4,
+     "abierto": false
+    },
+    {
+     "dia": 5,
+     "abierto": false
+    },
+    {
+     "dia": 6,
+     "abierto": false
+    },
+    {
+     "dia": 7,
+     "abierto": true,
+     "apertura": 480,
+     "cierre": 600
+    }
+   ]
+  }
+ },
+ "dia": [
+  {
+   "nombre": "A dia laboral sin citas (pausa parte el dia)",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T14:00:00Z",
+        "2026-12-10T18:00:00Z"
+       ],
+       [
+        "2026-12-10T19:00:00Z",
+        "2026-12-10T23:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:00:00Z",
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T15:00:00Z",
+       "2026-12-10T15:30:00Z",
+       "2026-12-10T16:00:00Z",
+       "2026-12-10T16:30:00Z",
+       "2026-12-10T17:00:00Z",
+       "2026-12-10T17:30:00Z",
+       "2026-12-10T19:00:00Z",
+       "2026-12-10T19:30:00Z",
+       "2026-12-10T20:00:00Z",
+       "2026-12-10T20:30:00Z",
+       "2026-12-10T21:00:00Z",
+       "2026-12-10T21:30:00Z",
+       "2026-12-10T22:00:00Z",
+       "2026-12-10T22:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T14:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T14:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T17:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T17:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T19:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T19:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "B cita de 45 min; canceladas y no asistidas no cuentan",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": [
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T15:00:00Z",
+      "fin": "2026-12-10T15:45:00Z",
+      "estado": "AGENDADA"
+     },
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T16:00:00Z",
+      "fin": "2026-12-10T16:30:00Z",
+      "estado": "CANCELADA"
+     },
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T17:00:00Z",
+      "fin": "2026-12-10T17:30:00Z",
+      "estado": "NO_ASISTIO"
+     },
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T20:00:00Z",
+      "fin": "2026-12-10T20:30:00Z",
+      "estado": "ATENDIDA"
+     }
+    ]
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 1,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T14:00:00Z",
+        "2026-12-10T15:00:00Z"
+       ],
+       [
+        "2026-12-10T15:45:00Z",
+        "2026-12-10T18:00:00Z"
+       ],
+       [
+        "2026-12-10T19:00:00Z",
+        "2026-12-10T23:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:00:00Z",
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T15:45:00Z",
+       "2026-12-10T16:15:00Z",
+       "2026-12-10T16:45:00Z",
+       "2026-12-10T17:15:00Z",
+       "2026-12-10T19:00:00Z",
+       "2026-12-10T19:30:00Z",
+       "2026-12-10T20:00:00Z",
+       "2026-12-10T20:30:00Z",
+       "2026-12-10T21:00:00Z",
+       "2026-12-10T21:30:00Z",
+       "2026-12-10T22:00:00Z",
+       "2026-12-10T22:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T14:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T14:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:45:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:15:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:45:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T17:15:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T19:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T19:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "C hueco menor al tramo de 30 min no se ofrece",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": [
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T14:00:00Z",
+      "fin": "2026-12-10T14:45:00Z",
+      "estado": "CONFIRMADA"
+     },
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T15:00:00Z",
+      "fin": "2026-12-10T18:00:00Z",
+      "estado": "AGENDADA"
+     }
+    ]
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 2,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T19:00:00Z",
+        "2026-12-10T23:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T19:00:00Z",
+       "2026-12-10T19:30:00Z",
+       "2026-12-10T20:00:00Z",
+       "2026-12-10T20:30:00Z",
+       "2026-12-10T21:00:00Z",
+       "2026-12-10T21:30:00Z",
+       "2026-12-10T22:00:00Z",
+       "2026-12-10T22:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T19:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T19:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "D sabado cerrado",
+   "entrada": {
+    "fecha": "2026-12-12",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": true,
+     "citasActivas": 0,
+     "hayLibres": false,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [],
+      "tramos": []
+     }
+    },
+    "todos": []
+   }
+  },
+  {
+   "nombre": "E bloqueo de toda la clinica a media manana",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [
+     {
+      "doctorId": null,
+      "inicio": "2026-12-10T15:00:00Z",
+      "fin": "2026-12-10T17:00:00Z",
+      "tipo": "CURSO"
+     }
+    ],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": true,
+     "bloqueos": [
+      "CURSO"
+     ]
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T14:00:00Z",
+        "2026-12-10T15:00:00Z"
+       ],
+       [
+        "2026-12-10T17:00:00Z",
+        "2026-12-10T18:00:00Z"
+       ],
+       [
+        "2026-12-10T19:00:00Z",
+        "2026-12-10T23:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:00:00Z",
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T17:00:00Z",
+       "2026-12-10T17:30:00Z",
+       "2026-12-10T19:00:00Z",
+       "2026-12-10T19:30:00Z",
+       "2026-12-10T20:00:00Z",
+       "2026-12-10T20:30:00Z",
+       "2026-12-10T21:00:00Z",
+       "2026-12-10T21:30:00Z",
+       "2026-12-10T22:00:00Z",
+       "2026-12-10T22:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T14:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T14:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T17:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T17:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T19:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T19:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "F bloqueo de dia completo de otro doctor: Todos solo ofrece al doctor libre",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1",
+     "d2"
+    ],
+    "horarioClinica": "H_CORTO",
+    "horariosDoctor": {},
+    "bloqueos": [
+     {
+      "doctorId": "d2",
+      "inicio": "2026-12-10T06:00:00Z",
+      "fin": "2026-12-11T06:00:00Z",
+      "tipo": "VACACIONES"
+     }
+    ],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": true,
+     "bloqueos": [
+      "VACACIONES"
+     ]
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T14:00:00Z",
+        "2026-12-10T16:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:00:00Z",
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T15:00:00Z",
+       "2026-12-10T15:30:00Z"
+      ]
+     },
+     "d2": {
+      "huecos": [],
+      "tramos": []
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T14:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T14:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "G Todos = union por tramo con los doctores disponibles",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1",
+     "d2"
+    ],
+    "horarioClinica": "H_CORTO",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": [
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T14:00:00Z",
+      "fin": "2026-12-10T14:30:00Z",
+      "estado": "AGENDADA"
+     }
+    ]
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 1,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T14:30:00Z",
+        "2026-12-10T16:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T15:00:00Z",
+       "2026-12-10T15:30:00Z"
+      ]
+     },
+     "d2": {
+      "huecos": [
+       [
+        "2026-12-10T14:00:00Z",
+        "2026-12-10T16:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:00:00Z",
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T15:00:00Z",
+       "2026-12-10T15:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T14:00:00Z",
+      "doctorIds": [
+       "d2"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T14:30:00Z",
+      "doctorIds": [
+       "d1",
+       "d2"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:00:00Z",
+      "doctorIds": [
+       "d1",
+       "d2"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:30:00Z",
+      "doctorIds": [
+       "d1",
+       "d2"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "H horario propio del doctor sustituye al de la clinica (RN-AG-05)",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1",
+     "d2"
+    ],
+    "horarioClinica": "H_CORTO",
+    "horariosDoctor": {
+     "d1": "H_DOC1"
+    },
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T15:00:00Z",
+        "2026-12-10T17:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T15:00:00Z",
+       "2026-12-10T15:30:00Z",
+       "2026-12-10T16:00:00Z",
+       "2026-12-10T16:30:00Z"
+      ]
+     },
+     "d2": {
+      "huecos": [
+       [
+        "2026-12-10T14:00:00Z",
+        "2026-12-10T16:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:00:00Z",
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T15:00:00Z",
+       "2026-12-10T15:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T14:00:00Z",
+      "doctorIds": [
+       "d2"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T14:30:00Z",
+      "doctorIds": [
+       "d2"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:00:00Z",
+      "doctorIds": [
+       "d1",
+       "d2"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:30:00Z",
+      "doctorIds": [
+       "d1",
+       "d2"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "I duracion de 75 min: la pausa parte el dia y el hueco de 60 min ya no sirve",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": 75,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H_PAUSA",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T14:00:00Z",
+        "2026-12-10T18:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:00:00Z",
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T15:00:00Z",
+       "2026-12-10T15:30:00Z",
+       "2026-12-10T16:00:00Z",
+       "2026-12-10T16:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T14:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T14:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "J hoy: se recorta a la proxima marca de 15 min despues de ahora",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-10T15:07:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H_CORTO",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T15:15:00Z",
+        "2026-12-10T16:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T15:15:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T15:15:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "K dia pasado: nunca hay espacios libres",
+   "entrada": {
+    "fecha": "2026-12-09",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-10T15:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": false,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [],
+      "tramos": []
+     }
+    },
+    "todos": []
+   }
+  },
+  {
+   "nombre": "L dia completo bloqueado (feriado): no es cerrado pero no hay espacios",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [
+     {
+      "doctorId": null,
+      "inicio": "2026-12-10T06:00:00Z",
+      "fin": "2026-12-11T06:00:00Z",
+      "tipo": "FERIADO"
+     }
+    ],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": false,
+     "bloqueos": [
+      "FERIADO"
+     ]
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [],
+      "tramos": []
+     }
+    },
+    "todos": []
+   }
+  },
+  {
+   "nombre": "M zona con horario de verano: inicio del DST (08:00-10:00 EDT = 12:00Z-14:00Z)",
+   "entrada": {
+    "fecha": "2026-03-08",
+    "zona": "America/New_York",
+    "ahora": "2026-03-01T00:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H_NY",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-03-08T12:00:00Z",
+        "2026-03-08T14:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-03-08T12:00:00Z",
+       "2026-03-08T12:30:00Z",
+       "2026-03-08T13:00:00Z",
+       "2026-03-08T13:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-03-08T12:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-03-08T12:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-03-08T13:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-03-08T13:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "N zona con horario de verano: fin del DST (08:00-10:00 EST = 13:00Z-15:00Z)",
+   "entrada": {
+    "fecha": "2026-11-01",
+    "zona": "America/New_York",
+    "ahora": "2026-10-20T00:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H_NY",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-11-01T13:00:00Z",
+        "2026-11-01T15:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-11-01T13:00:00Z",
+       "2026-11-01T13:30:00Z",
+       "2026-11-01T14:00:00Z",
+       "2026-11-01T14:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-11-01T13:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-11-01T13:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-11-01T14:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-11-01T14:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "nombre": "O citas de otro doctor no listado y de otro dia no cuentan",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H_CORTO",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": [
+     {
+      "doctorId": "d9",
+      "inicio": "2026-12-10T14:00:00Z",
+      "fin": "2026-12-10T15:00:00Z",
+      "estado": "AGENDADA"
+     },
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-11T14:00:00Z",
+      "fin": "2026-12-11T15:00:00Z",
+      "estado": "AGENDADA"
+     }
+    ]
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 0,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T14:00:00Z",
+        "2026-12-10T16:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:00:00Z",
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T15:00:00Z",
+       "2026-12-10T15:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T14:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T14:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "fueraDeHorario": [
+  {
+   "nombre": "dentro del horario",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-10T15:00:00Z",
+     "fin": "2026-12-10T15:30:00Z"
+    }
+   },
+   "esperado": []
+  },
+  {
+   "nombre": "justo hasta la apertura de la pausa (fin == inicio de pausa) sigue dentro",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-10T17:30:00Z",
+     "fin": "2026-12-10T18:00:00Z"
+    }
+   },
+   "esperado": []
+  },
+  {
+   "nombre": "cruza la pausa",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-10T17:45:00Z",
+     "fin": "2026-12-10T18:15:00Z"
+    }
+   },
+   "esperado": [
+    "PAUSA"
+   ]
+  },
+  {
+   "nombre": "sabado cerrado",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-12T15:00:00Z",
+     "fin": "2026-12-12T15:30:00Z"
+    }
+   },
+   "esperado": [
+    "CERRADO"
+   ]
+  },
+  {
+   "nombre": "antes de la apertura",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-10T13:45:00Z",
+     "fin": "2026-12-10T14:15:00Z"
+    }
+   },
+   "esperado": [
+    "CERRADO"
+   ]
+  },
+  {
+   "nombre": "despues del cierre",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-10T22:45:00Z",
+     "fin": "2026-12-10T23:15:00Z"
+    }
+   },
+   "esperado": [
+    "CERRADO"
+   ]
+  },
+  {
+   "nombre": "bloqueo de clinica",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [
+     {
+      "doctorId": null,
+      "inicio": "2026-12-10T15:30:00Z",
+      "fin": "2026-12-10T16:00:00Z",
+      "tipo": "CURSO"
+     }
+    ],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-10T15:30:00Z",
+     "fin": "2026-12-10T16:00:00Z"
+    }
+   },
+   "esperado": [
+    "BLOQUEO"
+   ]
+  },
+  {
+   "nombre": "bloqueo contiguo (fin == inicio de la cita) no cuenta",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [
+     {
+      "doctorId": null,
+      "inicio": "2026-12-10T15:30:00Z",
+      "fin": "2026-12-10T16:00:00Z",
+      "tipo": "CURSO"
+     }
+    ],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-10T16:00:00Z",
+     "fin": "2026-12-10T16:30:00Z"
+    }
+   },
+   "esperado": []
+  },
+  {
+   "nombre": "bloqueo de otro doctor no cuenta",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [
+     {
+      "doctorId": "d2",
+      "inicio": "2026-12-10T15:00:00Z",
+      "fin": "2026-12-10T16:00:00Z",
+      "tipo": "PERSONAL"
+     }
+    ],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-10T15:00:00Z",
+     "fin": "2026-12-10T15:30:00Z"
+    }
+   },
+   "esperado": []
+  },
+  {
+   "nombre": "sabado con bloqueo: CERRADO y BLOQUEO",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-12T14:00:00Z",
+      "fin": "2026-12-12T16:00:00Z",
+      "tipo": "OTRO"
+     }
+    ],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-12T15:00:00Z",
+     "fin": "2026-12-12T15:30:00Z"
+    }
+   },
+   "esperado": [
+    "CERRADO",
+    "BLOQUEO"
+   ]
+  },
+  {
+   "nombre": "horario propio del doctor: 08:30 queda fuera del suyo (09:00-11:00)",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {
+     "d1": "H_DOC1"
+    },
+    "bloqueos": [],
+    "cita": {
+     "doctorId": "d1",
+     "inicio": "2026-12-10T14:30:00Z",
+     "fin": "2026-12-10T15:00:00Z"
+    }
+   },
+   "esperado": [
+    "CERRADO"
+   ]
+  },
+  {
+   "nombre": "el otro doctor usa el de la clinica y no tiene problema",
+   "entrada": {
+    "zona": "America/Guatemala",
+    "horarioClinica": "H1",
+    "horariosDoctor": {
+     "d1": "H_DOC1"
+    },
+    "bloqueos": [],
+    "cita": {
+     "doctorId": "d2",
+     "inicio": "2026-12-10T14:30:00Z",
+     "fin": "2026-12-10T15:00:00Z"
+    }
+   },
+   "esperado": []
+  }
+ ],
+ "sugerencias": [
+  {
+   "nombre": "hueco antes y despues de la hora pedida el mismo dia",
+   "entrada": {
+    "doctorId": "d1",
+    "desde": "2026-12-10T15:00:00Z",
+    "duracionMin": 30,
+    "n": 3,
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "horarioClinica": "H_CORTO",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": [
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T15:00:00Z",
+      "fin": "2026-12-10T15:30:00Z",
+      "estado": "AGENDADA"
+     }
+    ]
+   },
+   "esperado": [
+    [
+     "2026-12-10T14:00:00Z",
+     "2026-12-10T14:30:00Z"
+    ],
+    [
+     "2026-12-10T14:30:00Z",
+     "2026-12-10T15:00:00Z"
+    ],
+    [
+     "2026-12-10T15:30:00Z",
+     "2026-12-10T16:00:00Z"
+    ]
+   ]
+  },
+  {
+   "nombre": "sin espacios el dia pedido: busca en los dias siguientes (hasta 14)",
+   "entrada": {
+    "doctorId": "d1",
+    "desde": "2026-12-11T15:00:00Z",
+    "duracionMin": 30,
+    "n": 2,
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "horarioClinica": "H_CORTO",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": [
+    [
+     "2026-12-17T14:00:00Z",
+     "2026-12-17T14:30:00Z"
+    ],
+    [
+     "2026-12-17T14:30:00Z",
+     "2026-12-17T15:00:00Z"
+    ]
+   ]
+  },
+  {
+   "nombre": "clinica siempre cerrada: sin sugerencias",
+   "entrada": {
+    "doctorId": "d1",
+    "desde": "2026-12-10T15:00:00Z",
+    "duracionMin": 30,
+    "n": 3,
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "horarioClinica": "H_CERRADO",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": []
+  },
+  {
+   "nombre": "duracion de 90 min: la sugerencia dura 90 min",
+   "entrada": {
+    "doctorId": "d1",
+    "desde": "2026-12-10T14:00:00Z",
+    "duracionMin": 90,
+    "n": 1,
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "horarioClinica": "H_CORTO",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": []
+   },
+   "esperado": [
+    [
+     "2026-12-10T14:00:00Z",
+     "2026-12-10T15:30:00Z"
+    ]
+   ]
+  }
+ ]
+}
