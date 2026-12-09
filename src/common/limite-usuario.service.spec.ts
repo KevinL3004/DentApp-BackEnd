@@ -1,3 +1,4 @@
+import { estadoDeError } from '../../test/helpers/llamadas';
 import { LimiteUsuarioService } from './limite-usuario.service';
 
 describe('LimiteUsuarioService', () => {
@@ -5,9 +6,7 @@ describe('LimiteUsuarioService', () => {
     const l = new LimiteUsuarioService();
     l.consumir('x', 'u1', 5, 10, 60_000);
     l.consumir('x', 'u1', 5, 10, 60_000);
-    expect(() => l.consumir('x', 'u1', 1, 10, 60_000)).toThrow(
-      expect.objectContaining({ status: 429 }),
-    );
+    expect(estadoDeError(() => l.consumir('x', 'u1', 1, 10, 60_000))).toBe(429);
     expect(() => l.consumir('x', 'u2', 1, 10, 60_000)).not.toThrow();
     expect(() => l.consumir('y', 'u1', 1, 10, 60_000)).not.toThrow();
   });

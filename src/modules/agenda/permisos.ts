@@ -38,6 +38,11 @@ export const TIPOS_OPERACION = Object.keys(
   ROLES_POR_OPERACION,
 ) as TipoOperacion[];
 
+/** Operaciones de configuración y consulta de gestores (no son comandos de sincronización). */
+export function exigirGestor(rol: Rol): void {
+  if (!esGestor(rol)) throw accionNoPermitida();
+}
+
 export function exigirOperacion(rol: Rol, tipo: TipoOperacion): void {
   if (!(ROLES_POR_OPERACION[tipo] as readonly Rol[]).includes(rol)) {
     throw accionNoPermitida();

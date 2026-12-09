@@ -24,6 +24,12 @@ export interface MetaComando {
   userAgent?: string | null;
   esSync: boolean;
   opId?: string;
+  /**
+   * Último cursor que el servidor SABE que descargó este dispositivo (M-1), si el `cursorBase`
+   * declarado es creíble (misma época y no mayor); si no, null. Solo esa frontera, nunca lo que
+   * diga el cliente, decide si un choque es un conflicto legítimo sin red. No entra en el hash.
+   */
+  fronteraCursor?: number | null;
 }
 
 export const DISPOSITIVO_NULO = '00000000-0000-0000-0000-000000000000';
@@ -175,7 +181,6 @@ export class ComandosService {
                   rechazo: {
                     statusCode: number;
                     codigo: string;
-                    detalle?: Record<string, unknown>;
                   };
                 };
             if ('rechazo' in r && r.rechazo) {
@@ -183,7 +188,6 @@ export class ComandosService {
                 r.rechazo.statusCode,
                 r.rechazo.codigo,
                 'Operación rechazada',
-                r.rechazo.detalle,
               );
             }
             salida = r;
@@ -233,7 +237,6 @@ export class ComandosService {
     resultado: 'RECHAZADA' | 'CONFLICTO_VERSION';
     statusCode: number;
     codigo: string;
-    detalle?: Record<string, unknown>;
   }): Promise<void> {
     const hash = hashOperacion({
       tipo: p.tipo,
@@ -244,9 +247,7 @@ export class ComandosService {
       cursorBase: p.meta.cursorBase,
       datos: p.datos,
     });
-    // Sin `detalle.actual` ni textos: solo códigos.
-    const detalle =
-      p.detalle && !('actual' in p.detalle) ? p.detalle : undefined;
+    // B-1: solo estado y código; nunca `detalle` (puede traer nombres, teléfonos o la entidad actual).
     await this.prisma.syncOperacion.createMany({
       data: [
         {
@@ -259,12 +260,8 @@ export class ComandosService {
           entidadId: p.entidadId,
           resultado: p.resultado,
           respuesta: {
-            rechazo: {
-              statusCode: p.statusCode,
-              codigo: p.codigo,
-              ...(detalle ? { detalle } : {}),
-            },
-          } as unknown as Prisma.InputJsonValue,
+            rechazo: { statusCode: p.statusCode, codigo: p.codigo },
+          },
         },
       ],
       skipDuplicates: true,

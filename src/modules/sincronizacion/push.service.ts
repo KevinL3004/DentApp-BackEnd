@@ -46,6 +46,7 @@ import {
   RegistrarPagoDto,
 } from '../pagos/pagos.dto';
 import { LoteOperacionesDto, OperacionDto } from './sincronizacion.dto';
+import { DispositivosService, partesCursor } from './dispositivos.service';
 import { parsearCursor } from './pull.service';
 
 const PRESUPUESTO_MS = 10_000;
@@ -107,6 +108,7 @@ export class PushService {
     private readonly bloqueos: BloqueosService,
     private readonly auditoria: AuditoriaService,
     private readonly limite: LimiteUsuarioService,
+    private readonly dispositivos: DispositivosService,
   ) {
     this.tabla = {
       PACIENTE_CREAR: {
@@ -238,6 +240,12 @@ export class PushService {
     this.limite.consumir('sync-lotes', actor.id, 1, 30, 60_000);
     this.limite.consumir('sync-ops', actor.id, ops.length, 600, 3_600_000);
 
+    await this.dispositivos.exigirCupo(actor, lote.dispositivoId.toLowerCase());
+    const disp = await this.dispositivos.leer(
+      actor,
+      lote.dispositivoId.toLowerCase(),
+    );
+    const pull = partesCursor(disp?.ultimoCursorPull);
     const contador = await this.prisma.syncContador.findUniqueOrThrow({
       where: { clinicaId: actor.clinicaId },
     });
@@ -258,7 +266,7 @@ export class PushService {
         });
         continue;
       }
-      const r = await this.una(actor, lote, op, contador.epoca, ctx);
+      const r = await this.una(actor, lote, op, contador.epoca, ctx, pull);
       if (r.codigo === 'REINTENTAR') {
         detenido = true;
         reintentarEn = 2;
@@ -299,24 +307,15 @@ export class PushService {
         userAgent: ctx.userAgent,
       });
     }
-    const ahora = new Date();
-    await this.prisma.dispositivoSync.upsert({
-      where: {
-        clinicaId_usuarioId_dispositivoId: {
-          clinicaId: actor.clinicaId,
-          usuarioId: actor.id,
-          dispositivoId: lote.dispositivoId,
-        },
-      },
-      create: {
-        clinicaId: actor.clinicaId,
-        usuarioId: actor.id,
-        dispositivoId: lote.dispositivoId,
-        ultimoContactoEn: ahora,
-      },
-      update: { ultimoContactoEn: ahora },
-    });
-    return { resultados, servidorAhora: ahora.toISOString(), reintentarEn };
+    await this.dispositivos.registrarContacto(
+      actor,
+      lote.dispositivoId.toLowerCase(),
+    );
+    return {
+      resultados,
+      servidorAhora: new Date().toISOString(),
+      reintentarEn,
+    };
   }
 
   private async una(
@@ -325,6 +324,7 @@ export class PushService {
     op: OperacionDto,
     epoca: string,
     ctx: { ip?: string | null; userAgent?: string | null },
+    pull: { epoca: string; valor: number } | null,
   ): Promise<ResultadoOp> {
     const rechazo = (codigo: string, detalle?: unknown): ResultadoOp => ({
       opId: op.opId,
@@ -349,6 +349,9 @@ export class PushService {
       ip: ctx.ip,
       userAgent: ctx.userAgent,
       esSync: true,
+      // M-1: solo lo que el servidor entregó en un pull cuenta como conocido; el `cursorBase` declarado
+      // vale solo si es de esta época y no excede lo descargado (si no, se ignora `sinRed`).
+      fronteraCursor: this.frontera(cursorBase, pull),
     };
     const tipo = op.tipo as TipoOperacion;
     const d = this.tabla[tipo];
@@ -407,12 +410,22 @@ export class PushService {
                 : 'RECHAZADA',
             statusCode: status,
             codigo: res.codigo,
-            detalle: res.detalle as Record<string, unknown> | undefined,
           })
           .catch(() => undefined);
       }
       return res;
     }
+  }
+
+  private frontera(
+    cursorBase: string,
+    pull: { epoca: string; valor: number } | null,
+  ): number | null {
+    const declarado = partesCursor(cursorBase);
+    if (!pull || !declarado) return null;
+    if (declarado.epoca !== pull.epoca || declarado.valor > pull.valor)
+      return null;
+    return pull.valor;
   }
 
   private desdeError(e: unknown, op: OperacionDto): ResultadoOp {

@@ -25,6 +25,7 @@ import {
   exigirAccion,
   exigirTiempo,
 } from '../transiciones';
+import { exigirDentroDelHorizonte } from '../rangos';
 import {
   AtenderCitaDto,
   AvisoCitaDto,
@@ -142,6 +143,7 @@ export class CitasService {
     if (Number.isNaN(d.getTime()) || d.getTime() % 60_000 !== 0) {
       throw errorAgenda(422, 'VALIDACION', 'Hora de inicio no válida');
     }
+    exigirDentroDelHorizonte(d);
     return d;
   }
 
@@ -709,11 +711,13 @@ export class CitasService {
           where: { id, clinicaId: actor.clinicaId },
           data: {
             estado: 'ATENDIDA',
+            conflicto: null,
             estadoCambiadoEn: ahora,
             estadoCambiadoPorId: actor.id,
             version: { increment: 1 },
           },
         });
+        await this.resolvioConflicto(tx, actor, m, c, 'ATENDIDA');
         const ids: SalidaComando['ids'] = { citas: [id] };
         const paciente = await exigirPaciente(
           tx,
@@ -780,12 +784,14 @@ export class CitasService {
           where: { id, clinicaId: actor.clinicaId },
           data: {
             estado: 'NO_ASISTIO',
+            conflicto: null,
             estadoCambiadoEn: new Date(),
             estadoCambiadoPorId: actor.id,
             noAsistioJustificacion: dto.justificacion ?? null,
             version: { increment: 1 },
           },
         });
+        await this.resolvioConflicto(tx, actor, m, c, 'NO_ASISTIO');
         const cx = { actor, meta: m };
         const cargos = await this.cargos.generarCancelacion(tx, cx, {
           opId: dto.opId,
@@ -858,6 +864,7 @@ export class CitasService {
           where: { id, clinicaId: actor.clinicaId },
           data: {
             estado: 'CANCELADA',
+            conflicto: null,
             estadoCambiadoEn: ahora,
             estadoCambiadoPorId: actor.id,
             canceladaPor: dto.canceladaPor,
@@ -874,6 +881,7 @@ export class CitasService {
             version: { increment: 1 },
           },
         });
+        await this.resolvioConflicto(tx, actor, m, c, 'CANCELADA');
         const ids: SalidaComando['ids'] = { citas: [id], cargos: [] };
         if (dto.canceladaPor === 'PACIENTE') {
           const cx = { actor, meta: m };

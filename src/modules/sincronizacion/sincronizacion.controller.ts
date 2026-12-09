@@ -10,6 +10,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { LimiteUsuarioService } from '../../common/limite-usuario.service';
 import { esUuidV4 } from '../../common/uuid';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { idInvalido } from '../agenda/errores';
@@ -38,6 +39,7 @@ export class SincronizacionController {
     private readonly pull: PullService,
     private readonly push: PushService,
     private readonly auditoria: AuditoriaService,
+    private readonly limite: LimiteUsuarioService,
   ) {}
 
   @Get('inicial')
@@ -76,6 +78,8 @@ export class SincronizacionController {
   @Post('incidentes')
   @HttpCode(204)
   async incidentes(@Req() req: RequestAutenticada, @Body() dto: IncidenteDto) {
+    // B-3: es un endpoint de auditoría; sin tope se podría inundar la bitácora.
+    this.limite.consumir('incidentes', req.usuario.id, 1, 5, 3_600_000);
     await this.auditoria.registrar({
       clinicaId: req.usuario.clinicaId,
       usuarioId: req.usuario.id,

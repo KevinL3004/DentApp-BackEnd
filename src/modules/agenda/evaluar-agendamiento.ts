@@ -4,6 +4,7 @@ import { MetaComando } from './comando';
 import { errorAgenda } from './errores';
 import { motivosFueraDeHorario, sugerir } from './espacios/espacios';
 import { cargarContextoHorario, ContextoHorario } from './horario-contexto';
+import { MARGEN_DURACION_MAX_MS } from './rangos';
 
 export type TipoConflicto =
   'SOLAPE_DOCTOR' | 'SOLAPE_SILLON' | 'FUERA_DE_HORARIO';
@@ -93,7 +94,7 @@ export async function evaluarAgendamiento(
   // ¿Se guarda marcada como conflicto? (S1, H-04): solo operaciones sin red cuyo choque el
   // teléfono no podía conocer (todas las filas con las que choca son posteriores a su cursor).
   if (p.permitirConflicto && p.meta.esSync && p.meta.sinRed) {
-    const base0 = valorDeCursor(p.meta.cursorBase);
+    const base0 = p.meta.fronteraCursor ?? null;
     const seqs: number[] = [];
     if (sinResolver.includes('FUERA_DE_HORARIO')) {
       seqs.push(
@@ -188,7 +189,10 @@ async function sillonesOcupados(
       borradoEn: null,
       estado: { in: ['AGENDADA', 'CONFIRMADA'] },
       sillonId: { not: null },
-      inicio: { lt: fin },
+      inicio: {
+        lt: fin,
+        gt: new Date(inicio.getTime() - MARGEN_DURACION_MAX_MS),
+      },
       fin: { gt: inicio },
       ...(excluir ? { id: { not: excluir } } : {}),
     },
@@ -236,6 +240,7 @@ export async function exigirCupoConflictos(
         clinicaId: p.clinicaId,
         creadoPorId: p.actor.id,
         conflicto: { not: null },
+        estado: { in: ['AGENDADA', 'CONFIRMADA'] },
         borradoEn: null,
       },
     }),

@@ -12,7 +12,7 @@ import { errorAgenda, noEncontrado, versionDesactualizada } from '../errores';
 import { motivosFueraDeHorario } from '../espacios/espacios';
 import { cargarContextoHorario } from '../horario-contexto';
 import { catalogoDto, clinicaDto, horarioDto, sillonDto } from '../mapeo';
-import { exigirOperacion } from '../permisos';
+import { exigirGestor } from '../permisos';
 import { exigirDoctor } from '../referencias';
 import {
   CrearEntradaDto,
@@ -44,7 +44,7 @@ export class ConfiguracionService {
     actor: UsuarioAutenticado,
     fn: (tx: Tx) => Promise<T>,
   ): Promise<T> {
-    exigirOperacion(actor.rol, 'BLOQUEO_CREAR'); // G
+    exigirGestor(actor.rol);
     return conReintento(() =>
       this.prisma.$transaction(
         async (tx) => {
@@ -57,7 +57,7 @@ export class ConfiguracionService {
   }
 
   async obtener(actor: UsuarioAutenticado) {
-    exigirOperacion(actor.rol, 'BLOQUEO_CREAR');
+    exigirGestor(actor.rol);
     const c = actor.clinicaId;
     const [clinica, horarios, sillones, entradas, doctores] = await Promise.all(
       [
@@ -278,7 +278,7 @@ export class ConfiguracionService {
   // ---------- Sillones ----------
 
   listarSillones(actor: UsuarioAutenticado) {
-    exigirOperacion(actor.rol, 'BLOQUEO_CREAR');
+    exigirGestor(actor.rol);
     return this.prisma.sillon
       .findMany({
         where: { clinicaId: actor.clinicaId, borradoEn: null },
@@ -433,7 +433,7 @@ export class ConfiguracionService {
   // ---------- Catálogos ----------
 
   listarCatalogo(actor: UsuarioAutenticado, tipo: TipoCatalogoCfg) {
-    exigirOperacion(actor.rol, 'BLOQUEO_CREAR');
+    exigirGestor(actor.rol);
     return this.prisma.catalogoEntrada
       .findMany({
         where: { clinicaId: actor.clinicaId, catalogo: tipo, borradoEn: null },

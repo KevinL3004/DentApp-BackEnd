@@ -34,8 +34,14 @@ describe('Sincronización del móvil (e2e)', () => {
 
   const inicial = async (quien: Quien = 'asistente') =>
     cuerpo(await api(e, quien).get('/sync/inicial').expect(200));
-  const cursor = async (quien: Quien = 'asistente') =>
-    (await inicial(quien)).cursor as string;
+  /** Como el móvil: carga inicial y un pull incremental, que registra el cursor entregado (M-1). */
+  const cursor = async (quien: Quien = 'asistente') => {
+    const ini = (await inicial(quien)).cursor as string;
+    const inc = await api(e, quien)
+      .get(`/sync/cambios?desde=${ini}`)
+      .expect(200);
+    return cuerpo(inc).cursor as string;
+  };
   const lote = (quien: Quien, operaciones: object[], cursorBase: string) =>
     api(e, quien).post('/sync/operaciones', {
       dispositivoId: e.disp,

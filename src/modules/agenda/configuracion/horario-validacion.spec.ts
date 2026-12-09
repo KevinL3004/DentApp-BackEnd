@@ -1,7 +1,7 @@
-import { validarDias } from './horario-validacion';
+import { DiaEntrada, validarDias } from './horario-validacion';
 
-const semana = (f?: (d: any[]) => void) => {
-  const d: any[] = [1, 2, 3, 4, 5].map((n) => ({
+const semana = (f?: (d: DiaEntrada[]) => void) => {
+  const d: DiaEntrada[] = [1, 2, 3, 4, 5].map((n) => ({
     dia: n,
     abierto: true,
     apertura: 480,
@@ -18,59 +18,59 @@ describe('validarDias (HORARIO_INVALIDO)', () => {
   it('acepta una semana válida', () =>
     expect(validarDias(semana())).toHaveLength(7));
   it.each([
-    ['menos de 7 días', (d: any[]) => d.pop()],
+    ['menos de 7 días', (d: DiaEntrada[]) => d.pop()],
     [
       'días desordenados',
-      (d: any[]) => {
+      (d: DiaEntrada[]) => {
         d[0].dia = 2;
       },
     ],
     [
       'apertura >= cierre',
-      (d: any[]) => {
+      (d: DiaEntrada[]) => {
         d[0].apertura = 1020;
       },
     ],
     [
       'minutos no múltiplos de 15',
-      (d: any[]) => {
+      (d: DiaEntrada[]) => {
         d[0].apertura = 481;
       },
     ],
     [
       'cierre mayor a 24 h',
-      (d: any[]) => {
+      (d: DiaEntrada[]) => {
         d[0].cierre = 1455;
       },
     ],
     [
       'pausa fuera de la jornada',
-      (d: any[]) => {
+      (d: DiaEntrada[]) => {
         d[0].pausaInicio = 480;
       },
     ],
     [
       'pausa a medias',
-      (d: any[]) => {
+      (d: DiaEntrada[]) => {
         delete d[0].pausaFin;
       },
     ],
     [
       'pausa invertida',
-      (d: any[]) => {
+      (d: DiaEntrada[]) => {
         d[0].pausaInicio = 780;
         d[0].pausaFin = 720;
       },
     ],
     [
       'día cerrado con horas',
-      (d: any[]) => {
+      (d: DiaEntrada[]) => {
         d[5].apertura = 480;
       },
     ],
     [
       'abierto sin horas',
-      (d: any[]) => {
+      (d: DiaEntrada[]) => {
         delete d[0].apertura;
       },
     ],

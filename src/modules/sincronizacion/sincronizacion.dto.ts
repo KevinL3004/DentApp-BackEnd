@@ -49,7 +49,7 @@ export class IncidenteDto {
   @Transform(aEntero)
   @IsInt()
   @Min(0)
-  @Max(100000)
+  @Max(1000)
   operacionesPerdidas!: number;
 }
 

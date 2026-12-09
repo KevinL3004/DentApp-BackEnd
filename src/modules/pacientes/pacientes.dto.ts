@@ -51,7 +51,7 @@ export class BuscarPacientesDto {
     typeof value === 'string' ? value.trim() : value,
   )
   @IsString()
-  @MinLength(2)
+  @MinLength(3)
   @MaxLength(50)
   q!: string;
 

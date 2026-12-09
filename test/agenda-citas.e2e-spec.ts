@@ -190,11 +190,11 @@ describe('Agenda: pacientes, citas y cobros (e2e)', () => {
       expect(r[0]).not.toHaveProperty('telefono');
       expect(
         cuerpo(
-          await api(e, 'asistente').get('/pacientes?q=%25%25').expect(200),
+          await api(e, 'asistente').get('/pacientes?q=%25%25%25').expect(200),
         ),
       ).toEqual([]);
       expect(
-        cuerpo(await api(e, 'asistente').get('/pacientes?q=__').expect(200)),
+        cuerpo(await api(e, 'asistente').get('/pacientes?q=___').expect(200)),
       ).toEqual([]);
       await api(e, 'asistente').get('/pacientes?q=a').expect(400);
       expect(

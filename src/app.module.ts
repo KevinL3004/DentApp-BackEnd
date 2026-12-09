@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { TodasExcepcionesFilter } from './common/todas-excepciones.filter';
 import { ReintentarFilter } from './common/reintentar.filter';
 import { ThrottlerExceptionFilter } from './common/throttler-exception.filter';
 import { validateEnv } from './config/env.validation';
@@ -58,6 +59,8 @@ import { AdministracionModule } from './modules/administracion/administracion.mo
   ],
   // El orden importa: primero límite de peticiones, luego sesión y por último rol.
   providers: [
+    // El filtro general va primero para que los específicos (más abajo) tengan prioridad.
+    { provide: APP_FILTER, useClass: TodasExcepcionesFilter },
     { provide: APP_FILTER, useClass: ThrottlerExceptionFilter },
     { provide: APP_FILTER, useClass: ReintentarFilter },
     { provide: APP_GUARD, useClass: ThrottlerGuard },

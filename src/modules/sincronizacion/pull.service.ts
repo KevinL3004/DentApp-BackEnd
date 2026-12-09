@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import { Prisma } from '../../generated/prisma/client';
 import { Rol } from '../../generated/prisma/enums';
 import { aUtc, esFechaValida, fechaLocal, sumarDias } from '../../common/zona';
@@ -18,6 +19,7 @@ import {
   usuarioDto,
 } from '../agenda/mapeo';
 import { exigirOperacion } from '../agenda/permisos';
+import { DispositivosService, partesCursor } from './dispositivos.service';
 
 type Tx = Prisma.TransactionClient;
 const LIM = 500;
@@ -46,7 +48,10 @@ export function ventanaDe(zona: string, hoy: string) {
 
 @Injectable()
 export class PullService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly dispositivos: DispositivosService,
+  ) {}
 
   private conSnapshot<T>(fn: (tx: Tx) => Promise<T>) {
     return this.prisma.$transaction(fn, {
@@ -56,28 +61,14 @@ export class PullService {
     });
   }
 
-  async tocarDispositivo(
+  /** Registra el contacto y el cursor entregado (M-1) y aplica el tope de dispositivos (B-4). */
+  tocarDispositivo(
     actor: UsuarioAutenticado,
     dispositivoId: string | undefined,
+    cursor?: string,
   ) {
-    if (!dispositivoId) return;
-    const ahora = new Date();
-    await this.prisma.dispositivoSync.upsert({
-      where: {
-        clinicaId_usuarioId_dispositivoId: {
-          clinicaId: actor.clinicaId,
-          usuarioId: actor.id,
-          dispositivoId,
-        },
-      },
-      create: {
-        clinicaId: actor.clinicaId,
-        usuarioId: actor.id,
-        dispositivoId,
-        ultimoContactoEn: ahora,
-      },
-      update: { ultimoContactoEn: ahora },
-    });
+    if (!dispositivoId) return Promise.resolve();
+    return this.dispositivos.registrarContacto(actor, dispositivoId, cursor);
   }
 
   // ---------- carga inicial ----------
@@ -97,6 +88,18 @@ export class PullService {
         where: { clinicaId: actor.clinicaId },
       });
       const zona = clinica.zonaHoraria;
+      if (token) {
+        // El cursor del token lo fijó este servidor en la primera página: debe ser de esta época y no
+        // mayor que el contador actual (si no, se podría falsear lo que el teléfono "descargó", M-1).
+        const t = partesCursor(token.c);
+        if (
+          !t ||
+          t.epoca !== contador.epoca.toLowerCase() ||
+          t.valor > contador.valor
+        ) {
+          throw errorAgenda(422, 'CURSOR_INVALIDO', 'Página no válida');
+        }
+      }
       const cursor = token?.c ?? `${contador.epoca}:${contador.valor}`;
       const hoy = token?.h ?? fechaLocal(Date.now(), zona);
       const v = ventanaDe(zona, hoy);
@@ -252,7 +255,12 @@ export class PullService {
       }
       return salida;
     });
-    await this.tocarDispositivo(actor, dispositivoId);
+    // El cursor se da por entregado solo al terminar la carga (última página).
+    await this.tocarDispositivo(
+      actor,
+      dispositivoId,
+      r.siguiente === null ? r.cursor : undefined,
+    );
     return r;
   }
 
@@ -273,7 +281,7 @@ export class PullService {
         ['citas', 'pacientes', 'cargos', 'pagos'].includes(t.s) &&
         (k === null ||
           (typeof k === 'object' &&
-            /^[0-9a-fA-F-]{36}$/.test(k.id) &&
+            isUUID(k.id) &&
             (k.i === undefined || !Number.isNaN(Date.parse(k.i)))));
       if (!ok) throw new Error('token');
       return t;
@@ -452,7 +460,7 @@ export class PullService {
           .map((p) => pagoDto(p, actor.rol)),
       };
     });
-    await this.tocarDispositivo(actor, dispositivoId);
+    await this.tocarDispositivo(actor, dispositivoId, r.cursor);
     return r;
   }
 }

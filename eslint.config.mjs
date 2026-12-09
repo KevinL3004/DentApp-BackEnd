@@ -37,8 +37,7 @@ export default tseslint.config(
     files: [
       'test/agenda-*.e2e-spec.ts',
       'test/helpers/agenda.ts',
-      'src/common/*.spec.ts',
-      'src/modules/agenda/**/*.spec.ts',
+      'src/modules/agenda/espacios/espacios.spec.ts',
     ],
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',

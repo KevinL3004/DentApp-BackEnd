@@ -1,4 +1,5 @@
 import { Prisma } from '../../generated/prisma/client';
+import { MARGEN_DURACION_MAX_MS } from './rangos';
 import type { BloqueoEspacio, CitaEspacio, Horario } from './espacios/espacios';
 
 export interface BloqueoCtx extends BloqueoEspacio {
@@ -49,7 +50,10 @@ export async function cargarContextoHorario(
         clinicaId,
         borradoEn: null,
         estado: { in: [...ESTADOS_ACTIVOS] },
-        inicio: { lt: hasta },
+        inicio: {
+          lt: hasta,
+          gt: new Date(desde.getTime() - MARGEN_DURACION_MAX_MS),
+        },
         fin: { gt: desde },
       },
     }),

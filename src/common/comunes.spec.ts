@@ -1,15 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { centavosATexto, decimalACentavos, montoACentavos } from './dinero';
-import { canonico, hashOperacion } from './hash-canonico';
+import { canonico, hashOperacion, SobreOperacion } from './hash-canonico';
 import { cargoIdDeOp, esUuidV4, uuidv5 } from './uuid';
 
+interface Vectores {
+  uuidv5: { namespace: string; nombre: string; esperado: string }[];
+  hashOperacion: {
+    operacion: SobreOperacion;
+    canonico: string;
+    sha256: string;
+  }[];
+}
 const v = JSON.parse(
   readFileSync(join(__dirname, '../../docs/agenda/sync-vectores.json'), 'utf8'),
-);
+) as Vectores;
 
 describe('vectores compartidos', () => {
-  it.each(v.uuidv5)('uuidv5 %j', (c: any) => {
+  it.each(v.uuidv5)('uuidv5 %j', (c) => {
     expect(uuidv5(c.namespace, c.nombre)).toBe(c.esperado);
   });
   it('cargoIdDeOp usa el nombre "cargo"', () => {
@@ -17,7 +25,7 @@ describe('vectores compartidos', () => {
       '39f2b6b1-5dca-56b0-989e-3d6b86496da8',
     );
   });
-  it.each(v.hashOperacion)('hash canónico', (c: any) => {
+  it.each(v.hashOperacion)('hash canónico', (c) => {
     expect(canonico({ ...c.operacion })).toBe(c.canonico);
     expect(hashOperacion(c.operacion)).toBe(c.sha256);
   });

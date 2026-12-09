@@ -12,11 +12,15 @@ import {
   noEncontrado,
   versionDesactualizada,
 } from '../errores';
-import { exigirCupoConflictos, valorDeCursor } from '../evaluar-agendamiento';
+import { exigirCupoConflictos } from '../evaluar-agendamiento';
 import { bloqueoDto } from '../mapeo';
 import { datosDe } from '../meta';
-import { exigirOperacion } from '../permisos';
-import { instanteDeConsulta } from '../rangos';
+import { exigirGestor } from '../permisos';
+import {
+  exigirDentroDelHorizonte,
+  instanteDeConsulta,
+  MARGEN_DURACION_MAX_MS,
+} from '../rangos';
 import { exigirDoctor } from '../referencias';
 import {
   CrearBloqueoDto,
@@ -41,11 +45,18 @@ export class BloqueosService {
   private tiempos(inicio: string, fin: string) {
     const i = new Date(inicio);
     const f = new Date(fin);
-    if (Number.isNaN(i.getTime()) || Number.isNaN(f.getTime()) || f <= i) {
+    if (
+      Number.isNaN(i.getTime()) ||
+      Number.isNaN(f.getTime()) ||
+      f <= i ||
+      i.getTime() % 60_000 !== 0 ||
+      f.getTime() % 60_000 !== 0
+    ) {
       throw errorAgenda(422, 'RANGO_INVALIDO', 'Rango de fechas no válido');
     }
     if (f.getTime() <= Date.now())
       throw errorAgenda(422, 'BLOQUEO_PASADO', 'El horario ya pasó');
+    exigirDentroDelHorizonte(f);
     return { inicio: i, fin: f };
   }
 
@@ -62,7 +73,10 @@ export class BloqueosService {
         clinicaId,
         borradoEn: null,
         estado: { in: ['AGENDADA', 'CONFIRMADA'] },
-        inicio: { lt: fin },
+        inicio: {
+          lt: fin,
+          gt: new Date(inicio.getTime() - MARGEN_DURACION_MAX_MS),
+        },
         fin: { gt: inicio },
         ...(doctorId ? { doctorId } : {}),
       },
@@ -79,7 +93,7 @@ export class BloqueosService {
     citas: Awaited<ReturnType<BloqueosService['citasBajo']>>,
   ): Promise<boolean> {
     if (citas.length === 0) return false;
-    const base = valorDeCursor(meta.cursorBase);
+    const base = meta.fronteraCursor ?? null;
     if (
       meta.esSync &&
       meta.sinRed &&
@@ -105,7 +119,7 @@ export class BloqueosService {
   }
 
   async listar(actor: UsuarioAutenticado, q: ListarBloqueosDto) {
-    exigirOperacion(actor.rol, 'BLOQUEO_CREAR');
+    exigirGestor(actor.rol);
     const desde = instanteDeConsulta(q.desde);
     const hasta = instanteDeConsulta(q.hasta);
     if (hasta <= desde || hasta.getTime() - desde.getTime() > 400 * MS_DIA) {

@@ -14,3 +14,19 @@ export function instanteDeConsulta(texto: string): Date {
   }
   return d;
 }
+
+/** Tope de horizonte para citas y bloqueos: ≤ 2 años hacia el futuro (B-8). */
+export const HORIZONTE_MAX_MS = 2 * 365 * 86_400_000;
+
+export function exigirDentroDelHorizonte(instante: Date): void {
+  if (instante.getTime() > Date.now() + HORIZONTE_MAX_MS) {
+    throw errorAgenda(
+      422,
+      'FECHA_FUERA_DE_RANGO',
+      'La fecha está demasiado lejos en el futuro',
+    );
+  }
+}
+
+/** Cota inferior de las consultas de solape: ninguna cita dura más de 240 min (CHECK de la BD). */
+export const MARGEN_DURACION_MAX_MS = 240 * 60_000;
