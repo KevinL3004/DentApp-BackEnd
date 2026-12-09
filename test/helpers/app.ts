@@ -66,7 +66,9 @@ export async function sembrarClinica(
   roles: Record<string, Rol>,
 ): Promise<Sembrado> {
   const clinica = await ctx.prisma.$transaction(async (tx) => {
-    const c = await tx.clinica.create({ data: { nombre: `Clínica ${prefijo}` } });
+    const c = await tx.clinica.create({
+      data: { nombre: `Clínica ${prefijo}` },
+    });
     await inicializarAgendaClinica(tx, c.id);
     return c;
   });
