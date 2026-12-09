@@ -39,9 +39,10 @@ CI (`.github/workflows/ci.yml`): `npm ci`, `prisma generate`, lint sin warnings,
 ## Estructura
 - `src/main.ts`: helmet, CORS (`CORS_ORIGINS`), `ValidationPipe` estricto, prefijo `api/v1`.
 - `src/app.module.ts`: config validada (`src/config/env.validation.ts`), throttler global, módulos.
-- `src/modules/<area>/`: un módulo por área (auth, agenda, pacientes, historia-clinica, plan-tratamiento, presupuestos, consentimientos, archivos, laboratorio, pagos, mensajeria, reportes, administracion). Implementados: `auth` (login, MFA, sesiones), `administracion` (usuarios y bitácora) y `auditoria` (servicio global); el resto está vacío.
+- `src/modules/<area>/`: un módulo por área (auth, agenda, pacientes, historia-clinica, plan-tratamiento, presupuestos, consentimientos, archivos, laboratorio, pagos, mensajeria, reportes, administracion). Implementados: `auth` (login, MFA, sesiones), `administracion` (usuarios y bitácora), `auditoria` (servicio global), `agenda` (citas, horarios, bloqueos, sillones, montos, catálogos, espacios libres), `pacientes`, `pagos` (cargos y pagos) y `sincronizacion` (pull/push del móvil); el resto está vacío.
 - `src/app.setup.ts`: configuración HTTP compartida por `main.ts` y las pruebas e2e. `src/cli/`: comandos de despliegue.
-- `prisma/schema.prisma`: `Clinica`, `Usuario`, `Sesion`, `RefreshToken`, `CodigoRecuperacion`, `Auditoria`. Cada entidad nueva llega con su módulo y su propia migración.
+- `prisma/schema.prisma`: auth (`Clinica`, `Usuario`, `Sesion`, `RefreshToken`, `CodigoRecuperacion`, `Auditoria`) y agenda (`Paciente`, `Cita`, `HorarioAtencion`, `Bloqueo`, `Sillon`, `CatalogoEntrada`, `Cargo`, `Pago`, `SyncContador`, `SyncOperacion`, `DispositivoSync`). Cada entidad nueva llega con su módulo y su propia migración.
+- `docs/api/agenda.md`: contrato de la API de agenda (copiado a web y móvil); `docs/agenda/*.json`: casos compartidos (espacios, transiciones, vectores de sync) que prueban TS y Dart; `docs/criterios/agenda.md`: criterios aprobados AG-xx / RN-AG-xx.
 - `src/generated/`: cliente de Prisma generado, no se sube a git.
 
 ## Reglas
@@ -61,6 +62,18 @@ CI (`.github/workflows/ci.yml`): `npm ci`, `prisma generate`, lint sin warnings,
 
 ## Migraciones con SQL manual (agenda)
 La migración `agenda` lleva SQL que Prisma no modela: exclusion constraints (`btree_gist`), CHECK, índices por expresión, triggers de `cambioSeq` y la siembra de clínicas existentes. **B0 verificado (Prisma 7.10.1)**: `migrate dev`/`migrate diff` NO proponen borrar constraints, CHECK, triggers ni índices por expresión; solo ven (a) el índice GIN `pacientes_busqueda_trgm`, ya modelado con `ops: raw("gin_trgm_ops")`, y (b) los índices parciales cuyo `where` PostgreSQL reescribe (`NOT IN` → por eso `anticipo_unico_por_paciente` usa `<>`). Reglas: `migrate dev` no es interactivo en agentes; crea la migración con `npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script` (con la BD al día) y revisa el SQL antes de guardarlo; tras cambiar el esquema, `migrate diff` contra la BD debe salir vacío. Preview `partialIndexes` activada.
+
+## Agenda (Fase 1a)
+- **Candados**: toda transacción que escribe datos sincronizables o usuarios empieza con `bloquearClinica(tx, clinicaId)` (`src/common/bloquear-clinica.ts`): `clinicas FOR NO KEY UPDATE` → `sync_contador FOR NO KEY UPDATE` → resto (orden global `clinicas → sync_contador → resto`), con `lock_timeout 3s` y `statement_timeout 5s`. El trigger `asignar_cambio_seq` da a cada fila un `cambioSeq` (cursor de sync, orden = orden de commit). `clinicas` no tiene `cambioSeq`. Un `40P01`/`55P03` se reintenta una vez y luego responde 503 `REINTENTAR` + `Retry-After`.
+- **Comandos**: todo comando de pacientes, citas, cargos, pagos y bloqueos lleva `opId` y pasa por `ComandosService.ejecutar` (rol → candado → idempotencia por `(clínica, usuario, dispositivo, opId)` + hash canónico → `aplicar` → entidades). REST (`X-Dispositivo-Id`) y push de sync usan los mismos servicios. Roles por operación: `src/modules/agenda/permisos.ts` (`ROLES_POR_OPERACION`, única fuente); las banderas `sobrecupo`, `confirmarFueraDeHorario`, `registroTardio`, `canceladaPor=CLINICA`, `sinCobro` exigen DOCTOR/ENCARGADA.
+- **Solape**: `exclusion constraints` en la BD (doctor y sillón; excluyen sobrecupo y citas en `conflicto`) + validación bajo el candado (`evaluar-agendamiento.ts`). Referencias a otra clínica o inexistentes → 404 uniforme; existentes pero no válidas → 422.
+- **Dinero**: centavos/`Decimal`, nunca float (`src/common/dinero.ts`); `RETENIDO` = anticipo pagado de una cita cancelada o no asistida (no es abono). Topes: `PAGO_MONTO_MAXIMO` (Q 20 000) y `AGENDA_MAX_CONFLICTOS` (20).
+- **Auditoría de agenda**: solo ids, estados, montos y banderas; nunca textos libres. `limpiarCambio` elimina toda clave que contenga `codigo`, `token`, `hash`…: por eso se usan `resultadoClave`, `catalogoClave` y `porClave`.
+- **Nueva clínica**: `inicializarAgendaClinica(tx, clinicaId)` (horario provisional y catálogos base; la fila de `sync_contador` la crea un trigger). La llaman `init:doctor` y los e2e (`sembrarClinica`).
+- **Auth**: sesión revocada por `DESACTIVACION` o usuario con `borradoEn` → 401 `CUENTA_DESACTIVADA` (guard y `/auth/refresh`); el móvil borra sus datos locales solo con ese código.
+- **CORS**: `enableCors` declara `origin` (`CORS_ORIGINS`), `methods` (`CORS_METHODS`) y `allowedHeaders` (`CORS_HEADERS`, incluye `X-Dispositivo-Id`) desde la configuración, con credenciales; `validateEnv` rechaza `*` en las tres. Un cliente que envíe una cabecera nueva exige ampliar `CORS_HEADERS` (en `.env.example`, `env.validation.ts` y el despliegue).
+- **Rangos de consulta**: parámetro ausente → 400; presente pero mal formado o rango inválido → 422 `RANGO_INVALIDO` (`src/modules/agenda/rangos.ts`).
+- `POST /auth/borrado-confirmado` (opcional en el diseño) no se implementó.
 
 ## Mantener el contexto
 Cuando se tome una decisión de producto o arquitectura (nuevo módulo, cambio de stack, regla de negocio, versión fijada), actualiza este `CLAUDE.md` en el mismo commit que la implementa. Si la decisión afecta a la web o al móvil, actualiza también el `CLAUDE.md` de ese repo. Mantenlo corto: lo que se deduce del código no va aquí.

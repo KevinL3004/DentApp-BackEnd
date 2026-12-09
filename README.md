@@ -37,6 +37,7 @@ Ver `.env.example` (solo marcadores). Genera las claves con `openssl rand -base6
 - `JWT_SECRET` y `MFA_ENCRYPTION_KEY` son obligatorias (la app no arranca sin ellas). Perder `MFA_ENCRYPTION_KEY` invalida todos los MFA: guárdala en el gestor de secretos con copia.
 - `COOKIE_SECURE` debe ser `true` en producción (la web y la API deben ser *same-site*).
 - `TRUST_PROXY` = saltos de proxy de confianza para `req.ip` (límite de peticiones y auditoría). Local sin proxy: `0`. Detrás de un balanceador o proxy inverso (producción): `1` por cada salto (p. ej. `1` con un solo proxy). En producción con `0` la API arranca pero registra un aviso, porque `req.ip` sería el del proxy.
+- `PAGO_MONTO_MAXIMO` (20000) y `AGENDA_MAX_CONFLICTOS` (20): topes de la agenda (monto máximo en quetzales por pago y por cargo; citas o bloqueos en conflicto sin resolver por usuario).
 - `PASSWORD_TEMPORAL_HORAS` (72): vigencia de una contraseña temporal; vencida, hay que asignar otra.
 - `REFRESH_GRACIA_S` (30; 0 la desactiva; máximo 120): segundos en que se acepta reenviar un refresh ya usado (respuesta perdida) sin revocar la sesión.
 - Límites: `LOGIN_MAX_INTENTOS`, `LOGIN_BLOQUEO_MIN`, `WEB_INACTIVIDAD_MIN`, `WEB_SESION_MAX_H`, `MOVIL_REFRESH_DIAS`, `JWT_ACCESS_TTL_S`, `MFA_TOKEN_TTL_S`, `TOTP_ISSUER`.
@@ -81,10 +82,16 @@ src/
     auth            Login, MFA, sesiones, guards (implementado)
     administracion  Usuarios y consulta de la bitácora (implementado)
     auditoria       Servicio global de bitácora (implementado)
-    agenda  pacientes  historia-clinica  plan-tratamiento  presupuestos
-    consentimientos  archivos  laboratorio  pagos  mensajeria  reportes   (vacíos)
+    agenda          Citas, horarios, bloqueos, sillones, montos, catálogos y espacios libres (implementado)
+    pacientes       Alta rápida, búsqueda y ficha básica (implementado)
+    pagos           Cargos y pagos de la agenda (implementado)
+    sincronizacion  Pull y push del móvil (implementado)
+    historia-clinica  plan-tratamiento  presupuestos  consentimientos
+    archivos  laboratorio  mensajeria  reportes   (vacíos)
 test/                    Pruebas e2e (base dentapp_test) y utilidades
 docs/criterios/          Criterios de aceptación aprobados por módulo
+docs/api/agenda.md       Contrato de la API de agenda (web y móvil)
+docs/agenda/             Casos compartidos: espacios libres, transiciones y vectores de sync
 ```
 
 ## Seguridad ya configurada (OWASP Top 10)
