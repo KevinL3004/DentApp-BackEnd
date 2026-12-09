@@ -4,3 +4,4 @@ process.env.COOKIE_SECURE = 'true';
 process.env.TRUST_PROXY = '1';
 process.env.CORS_ORIGINS = 'http://localhost:8080';
 process.env.LOGIN_MAX_INTENTOS = '5';
+process.env.AGENDA_MAX_CONFLICTOS = '3';

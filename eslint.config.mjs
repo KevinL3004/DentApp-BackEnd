@@ -32,4 +32,19 @@ export default tseslint.config(
       "prettier/prettier": ["error", { endOfLine: "auto" }],
     },
   },
+  {
+    // Pruebas de agenda que leen JSON dinámico (casos compartidos, respuestas HTTP): sin tipar cada forma.
+    files: [
+      'test/agenda-*.e2e-spec.ts',
+      'test/helpers/agenda.ts',
+      'src/modules/agenda/espacios/espacios.spec.ts',
+    ],
+    rules: {
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+    },
+  },
 );

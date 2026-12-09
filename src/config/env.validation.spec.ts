@@ -26,6 +26,15 @@ describe('validateEnv', () => {
     expect(env.REFRESH_GRACIA_S).toBe(30);
   });
 
+  it('CORS: por defecto lista métodos y cabeceras; el comodín no se admite con credenciales', () => {
+    const env = validateEnv(base());
+    expect(env.CORS_METHODS).toContain('DELETE');
+    expect(env.CORS_HEADERS).toContain('X-Dispositivo-Id');
+    for (const c of ['CORS_ORIGINS', 'CORS_METHODS', 'CORS_HEADERS']) {
+      expect(() => validateEnv({ ...base(), [c]: '*' })).toThrow('comodín');
+    }
+  });
+
   it('exige JWT_SECRET y MFA_ENCRYPTION_KEY', () => {
     expect(() =>
       validateEnv({ DATABASE_URL: 'postgresql://u:p@h/db' }),

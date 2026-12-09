@@ -1,0 +1,383 @@
+{
+ "version": 1,
+ "descripcion": "Casos compartidos de la máquina de estados de la cita (backend y móvil). Fuente: DentApp-BackEnd/docs/agenda/transiciones-casos.json. `acciones`: resultado de aplicar la acción a una cita en ese estado (OK o el código de error). `tiempo`: reglas de hora (ATENDER desde inicio; NO_ASISTIO desde inicio + toleranciaNoAsistioMin); la hora es siempre la del servidor. `correccion`: corregir un estado final (solo DOCTOR/ASISTENTE_ENCARGADA, con motivo).",
+ "toleranciaNoAsistioMin": 15,
+ "acciones": [
+  {
+   "estado": "SOLICITADA",
+   "accion": "CONFIRMAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "SOLICITADA",
+   "accion": "ATENDER",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "SOLICITADA",
+   "accion": "NO_ASISTIO",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "SOLICITADA",
+   "accion": "CANCELAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "SOLICITADA",
+   "accion": "EDITAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "SOLICITADA",
+   "accion": "REPROGRAMAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "AGENDADA",
+   "accion": "CONFIRMAR",
+   "resultado": "OK"
+  },
+  {
+   "estado": "AGENDADA",
+   "accion": "ATENDER",
+   "resultado": "OK"
+  },
+  {
+   "estado": "AGENDADA",
+   "accion": "NO_ASISTIO",
+   "resultado": "OK"
+  },
+  {
+   "estado": "AGENDADA",
+   "accion": "CANCELAR",
+   "resultado": "OK"
+  },
+  {
+   "estado": "AGENDADA",
+   "accion": "EDITAR",
+   "resultado": "OK"
+  },
+  {
+   "estado": "AGENDADA",
+   "accion": "REPROGRAMAR",
+   "resultado": "OK"
+  },
+  {
+   "estado": "CONFIRMADA",
+   "accion": "CONFIRMAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "CONFIRMADA",
+   "accion": "ATENDER",
+   "resultado": "OK"
+  },
+  {
+   "estado": "CONFIRMADA",
+   "accion": "NO_ASISTIO",
+   "resultado": "OK"
+  },
+  {
+   "estado": "CONFIRMADA",
+   "accion": "CANCELAR",
+   "resultado": "OK"
+  },
+  {
+   "estado": "CONFIRMADA",
+   "accion": "EDITAR",
+   "resultado": "OK"
+  },
+  {
+   "estado": "CONFIRMADA",
+   "accion": "REPROGRAMAR",
+   "resultado": "OK"
+  },
+  {
+   "estado": "ATENDIDA",
+   "accion": "CONFIRMAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "ATENDIDA",
+   "accion": "ATENDER",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "ATENDIDA",
+   "accion": "NO_ASISTIO",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "ATENDIDA",
+   "accion": "CANCELAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "ATENDIDA",
+   "accion": "EDITAR",
+   "resultado": "CITA_NO_EDITABLE"
+  },
+  {
+   "estado": "ATENDIDA",
+   "accion": "REPROGRAMAR",
+   "resultado": "CITA_NO_EDITABLE"
+  },
+  {
+   "estado": "NO_ASISTIO",
+   "accion": "CONFIRMAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "NO_ASISTIO",
+   "accion": "ATENDER",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "NO_ASISTIO",
+   "accion": "NO_ASISTIO",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "NO_ASISTIO",
+   "accion": "CANCELAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "NO_ASISTIO",
+   "accion": "EDITAR",
+   "resultado": "CITA_NO_EDITABLE"
+  },
+  {
+   "estado": "NO_ASISTIO",
+   "accion": "REPROGRAMAR",
+   "resultado": "CITA_NO_EDITABLE"
+  },
+  {
+   "estado": "CANCELADA",
+   "accion": "CONFIRMAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "CANCELADA",
+   "accion": "ATENDER",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "CANCELADA",
+   "accion": "NO_ASISTIO",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "CANCELADA",
+   "accion": "CANCELAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "CANCELADA",
+   "accion": "EDITAR",
+   "resultado": "CITA_NO_EDITABLE"
+  },
+  {
+   "estado": "CANCELADA",
+   "accion": "REPROGRAMAR",
+   "resultado": "CITA_NO_EDITABLE"
+  }
+ ],
+ "tiempo": [
+  {
+   "accion": "ATENDER",
+   "inicio": "2026-12-10T15:00:00Z",
+   "ahora": "2026-12-10T14:59:59Z",
+   "resultado": "DEMASIADO_PRONTO"
+  },
+  {
+   "accion": "ATENDER",
+   "inicio": "2026-12-10T15:00:00Z",
+   "ahora": "2026-12-10T15:00:00Z",
+   "resultado": "OK"
+  },
+  {
+   "accion": "ATENDER",
+   "inicio": "2026-12-10T15:00:00Z",
+   "ahora": "2026-12-10T18:00:00Z",
+   "resultado": "OK"
+  },
+  {
+   "accion": "NO_ASISTIO",
+   "inicio": "2026-12-10T15:00:00Z",
+   "ahora": "2026-12-10T15:00:00Z",
+   "resultado": "DEMASIADO_PRONTO"
+  },
+  {
+   "accion": "NO_ASISTIO",
+   "inicio": "2026-12-10T15:00:00Z",
+   "ahora": "2026-12-10T15:14:59Z",
+   "resultado": "DEMASIADO_PRONTO"
+  },
+  {
+   "accion": "NO_ASISTIO",
+   "inicio": "2026-12-10T15:00:00Z",
+   "ahora": "2026-12-10T15:15:00Z",
+   "resultado": "OK"
+  },
+  {
+   "accion": "CANCELAR",
+   "inicio": "2026-12-10T15:00:00Z",
+   "ahora": "2026-12-01T00:00:00Z",
+   "resultado": "OK"
+  }
+ ],
+ "correccion": [
+  {
+   "desde": "SOLICITADA",
+   "hacia": "AGENDADA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "SOLICITADA",
+   "hacia": "CONFIRMADA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "SOLICITADA",
+   "hacia": "ATENDIDA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "SOLICITADA",
+   "hacia": "NO_ASISTIO",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "SOLICITADA",
+   "hacia": "CANCELADA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "AGENDADA",
+   "hacia": "AGENDADA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "AGENDADA",
+   "hacia": "CONFIRMADA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "AGENDADA",
+   "hacia": "ATENDIDA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "AGENDADA",
+   "hacia": "NO_ASISTIO",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "AGENDADA",
+   "hacia": "CANCELADA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "CONFIRMADA",
+   "hacia": "AGENDADA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "CONFIRMADA",
+   "hacia": "CONFIRMADA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "CONFIRMADA",
+   "hacia": "ATENDIDA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "CONFIRMADA",
+   "hacia": "NO_ASISTIO",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "CONFIRMADA",
+   "hacia": "CANCELADA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "ATENDIDA",
+   "hacia": "AGENDADA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "ATENDIDA",
+   "hacia": "CONFIRMADA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "ATENDIDA",
+   "hacia": "ATENDIDA",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "ATENDIDA",
+   "hacia": "NO_ASISTIO",
+   "resultado": "OK"
+  },
+  {
+   "desde": "ATENDIDA",
+   "hacia": "CANCELADA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "NO_ASISTIO",
+   "hacia": "AGENDADA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "NO_ASISTIO",
+   "hacia": "CONFIRMADA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "NO_ASISTIO",
+   "hacia": "ATENDIDA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "NO_ASISTIO",
+   "hacia": "NO_ASISTIO",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "desde": "NO_ASISTIO",
+   "hacia": "CANCELADA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "CANCELADA",
+   "hacia": "AGENDADA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "CANCELADA",
+   "hacia": "CONFIRMADA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "CANCELADA",
+   "hacia": "ATENDIDA",
+   "resultado": "OK"
+  },
+  {
+   "desde": "CANCELADA",
+   "hacia": "NO_ASISTIO",
+   "resultado": "OK"
+  },
+  {
+   "desde": "CANCELADA",
+   "hacia": "CANCELADA",
+   "resultado": "TRANSICION_INVALIDA"
+  }
+ ]
+}

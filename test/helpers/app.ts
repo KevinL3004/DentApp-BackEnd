@@ -12,6 +12,7 @@ export const json = <T = Record<string, unknown>>(res: { body: unknown }): T =>
 import { AppModule } from '../../src/app.module';
 import { configurarApp } from '../../src/app.setup';
 import { Rol } from '../../src/generated/prisma/enums';
+import { inicializarAgendaClinica } from '../../src/modules/agenda/inicializar-clinica';
 import { cifrarSecreto } from '../../src/modules/auth/cripto';
 import { PasswordService } from '../../src/modules/auth/password.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
@@ -64,8 +65,12 @@ export async function sembrarClinica(
   prefijo: string,
   roles: Record<string, Rol>,
 ): Promise<Sembrado> {
-  const clinica = await ctx.prisma.clinica.create({
-    data: { nombre: `Clínica ${prefijo}` },
+  const clinica = await ctx.prisma.$transaction(async (tx) => {
+    const c = await tx.clinica.create({
+      data: { nombre: `Clínica ${prefijo}` },
+    });
+    await inicializarAgendaClinica(tx, c.id);
+    return c;
   });
   const passwordHash = await ctx.passwords.hash(PASSWORD);
   const usuarios: Sembrado['usuarios'] = {};
