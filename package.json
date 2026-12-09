@@ -21,6 +21,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:generate": "prisma generate",
     "init:doctor": "nest build && node dist/cli/crear-doctor-inicial.js",
+    "sync:nueva-epoca": "nest build && node dist/cli/nueva-epoca-sync.js",
     "desbloquear:usuario": "nest build && node dist/cli/desbloquear-usuario.js",
     "postinstall": "prisma generate"
   },
