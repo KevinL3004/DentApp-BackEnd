@@ -16,7 +16,8 @@ export class AuditarAgenda {
   registrar(
     tx: Prisma.TransactionClient,
     actor: UsuarioAutenticado,
-    meta: Pick<MetaComando, 'ip' | 'userAgent' | 'cliente' | 'esSync'> & Partial<MetaComando>,
+    meta: Pick<MetaComando, 'ip' | 'userAgent' | 'cliente' | 'esSync'> &
+      Partial<MetaComando>,
     accion: AccionAuditoria,
     entidad: string,
     entidadId: string,
@@ -30,7 +31,11 @@ export class AuditarAgenda {
         entidad,
         entidadId,
         cambio: meta.esSync
-          ? { ...cambio, ...(meta.opId ? { opId: meta.opId } : {}), sinRed: meta.sinRed ?? false }
+          ? {
+              ...cambio,
+              ...(meta.opId ? { opId: meta.opId } : {}),
+              sinRed: meta.sinRed ?? false,
+            }
           : cambio,
         ip: meta.ip,
         cliente: meta.cliente,

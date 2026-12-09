@@ -1,6 +1,16 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength, Min,
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  Min,
   ValidateNested,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
@@ -16,20 +26,32 @@ export class DiaHorarioDto {
 }
 
 export class GuardarHorarioClinicaDto {
-  @IsArray() @ArrayMinSize(7) @ArrayMaxSize(7) @ValidateNested({ each: true }) @Type(() => DiaHorarioDto)
+  @IsArray()
+  @ArrayMinSize(7)
+  @ArrayMaxSize(7)
+  @ValidateNested({ each: true })
+  @Type(() => DiaHorarioDto)
   dias!: DiaHorarioDto[];
   @IsInt() @Min(1) versionEsperada!: number;
 }
 
 export class GuardarHorarioDoctorDto {
-  @IsArray() @ArrayMinSize(7) @ArrayMaxSize(7) @ValidateNested({ each: true }) @Type(() => DiaHorarioDto)
+  @IsArray()
+  @ArrayMinSize(7)
+  @ArrayMaxSize(7)
+  @ValidateNested({ each: true })
+  @Type(() => DiaHorarioDto)
   dias!: DiaHorarioDto[];
   @IsOptional() @IsInt() @Min(1) versionEsperada?: number;
 }
 
 export class QuitarHorarioDoctorDto {
-  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? Number(value) : value))
-  @IsInt() @Min(1) versionEsperada!: number;
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? Number(value) : value,
+  )
+  @IsInt()
+  @Min(1)
+  versionEsperada!: number;
 }
 
 export class CrearSillonDto {
@@ -62,6 +84,9 @@ export class ItemOrdenDto {
   @IsInt() @Min(1) versionEsperada!: number;
 }
 export class OrdenCatalogoDto {
-  @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => ItemOrdenDto)
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ItemOrdenDto)
   orden!: ItemOrdenDto[];
 }

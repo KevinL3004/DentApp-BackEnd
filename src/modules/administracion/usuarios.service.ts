@@ -74,7 +74,7 @@ export class UsuariosService {
     ctx: ContextoPeticion,
   ) {
     await this.prisma.$transaction(async (tx) => {
-        await bloquearClinica(tx, actor.clinicaId);
+      await bloquearClinica(tx, actor.clinicaId);
       const r = await tx.usuario.updateMany({
         where: {
           id: actor.id,
@@ -328,7 +328,7 @@ export class UsuariosService {
     const objetivo = await this.cargarGestionable(actor, id, ctx);
     if (objetivo.borradoEn) return aUsuarioDto(objetivo);
     await this.prisma.$transaction(async (tx) => {
-        await bloquearClinica(tx, actor.clinicaId);
+      await bloquearClinica(tx, actor.clinicaId);
       if (objetivo.rol === Rol.DOCTOR) {
         await this.exigirOtroDoctor(tx, actor.clinicaId, objetivo.id);
       }
@@ -356,7 +356,7 @@ export class UsuariosService {
     const objetivo = await this.cargarGestionable(actor, id, ctx);
     if (!objetivo.borradoEn) return aUsuarioDto(objetivo);
     await this.prisma.$transaction(async (tx) => {
-        await bloquearClinica(tx, actor.clinicaId);
+      await bloquearClinica(tx, actor.clinicaId);
       await this.actualizarEnClinica(tx, actor, id, {
         borradoEn: null,
         version: { increment: 1 },
@@ -378,7 +378,7 @@ export class UsuariosService {
     const passwordHash = await this.passwords.hash(passwordTemporal);
     const passwordTemporalExpiraEn = this.passwords.vencimientoTemporal();
     await this.prisma.$transaction(async (tx) => {
-        await bloquearClinica(tx, actor.clinicaId);
+      await bloquearClinica(tx, actor.clinicaId);
       await this.actualizarEnClinica(tx, actor, id, {
         passwordHash,
         debeCambiarPassword: true,
@@ -412,7 +412,7 @@ export class UsuariosService {
   ) {
     await this.cargarGestionable(actor, id, ctx);
     await this.prisma.$transaction(async (tx) => {
-        await bloquearClinica(tx, actor.clinicaId);
+      await bloquearClinica(tx, actor.clinicaId);
       await this.actualizarEnClinica(tx, actor, id, {
         intentosFallidos: 0,
         bloqueadoHasta: null,
@@ -430,7 +430,7 @@ export class UsuariosService {
     this.exigirNoSerYoMismo(actor, id);
     await this.cargarGestionable(actor, id, ctx);
     await this.prisma.$transaction(async (tx) => {
-        await bloquearClinica(tx, actor.clinicaId);
+      await bloquearClinica(tx, actor.clinicaId);
       await this.actualizarEnClinica(tx, actor, id, {
         mfaActivo: false,
         mfaSecretoCifrado: null,

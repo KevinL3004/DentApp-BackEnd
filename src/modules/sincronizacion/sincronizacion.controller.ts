@@ -1,6 +1,15 @@
-import { Body, Controller, Get, Headers, HttpCode, Post, Query, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Post,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import type { Response } from 'express';
-import { Rol } from '../../generated/prisma/enums';
 import { esUuidV4 } from '../../common/uuid';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { idInvalido } from '../agenda/errores';
@@ -9,7 +18,12 @@ import type { RequestAutenticada } from '../auth/auth.tipos';
 import { Roles } from '../auth/decoradores';
 import { PullService } from './pull.service';
 import { PushService } from './push.service';
-import { IncidenteDto, InicialDto, LoteOperacionesDto, PullDto } from './sincronizacion.dto';
+import {
+  IncidenteDto,
+  InicialDto,
+  LoteOperacionesDto,
+  PullDto,
+} from './sincronizacion.dto';
 
 const dispositivo = (h?: string) => {
   if (h === undefined) return undefined;
@@ -18,7 +32,7 @@ const dispositivo = (h?: string) => {
 };
 
 @Controller('sync')
-@Roles(...(PERSONAL as Rol[]))
+@Roles(...PERSONAL)
 export class SincronizacionController {
   constructor(
     private readonly pull: PullService,
@@ -27,12 +41,20 @@ export class SincronizacionController {
   ) {}
 
   @Get('inicial')
-  inicial(@Req() req: RequestAutenticada, @Query() q: InicialDto, @Headers('x-dispositivo-id') d?: string) {
+  inicial(
+    @Req() req: RequestAutenticada,
+    @Query() q: InicialDto,
+    @Headers('x-dispositivo-id') d?: string,
+  ) {
     return this.pull.inicial(req.usuario, q.pagina, dispositivo(d));
   }
 
   @Get('cambios')
-  cambios(@Req() req: RequestAutenticada, @Query() q: PullDto, @Headers('x-dispositivo-id') d?: string) {
+  cambios(
+    @Req() req: RequestAutenticada,
+    @Query() q: PullDto,
+    @Headers('x-dispositivo-id') d?: string,
+  ) {
     return this.pull.cambios(req.usuario, q, dispositivo(d));
   }
 
@@ -43,7 +65,10 @@ export class SincronizacionController {
     @Body() lote: LoteOperacionesDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const r = await this.push.procesar(req.usuario, lote, { ip: req.ip ?? null, userAgent: req.headers['user-agent'] ?? null });
+    const r = await this.push.procesar(req.usuario, lote, {
+      ip: req.ip ?? null,
+      userAgent: req.headers['user-agent'] ?? null,
+    });
     if (r.reintentarEn) res.setHeader('Retry-After', String(r.reintentarEn));
     return { resultados: r.resultados, servidorAhora: r.servidorAhora };
   }
@@ -52,9 +77,17 @@ export class SincronizacionController {
   @HttpCode(204)
   async incidentes(@Req() req: RequestAutenticada, @Body() dto: IncidenteDto) {
     await this.auditoria.registrar({
-      clinicaId: req.usuario.clinicaId, usuarioId: req.usuario.id, accion: 'SYNC_DATOS_LOCALES_DESCARTADOS',
-      entidad: 'Sync', cambio: { motivo: dto.motivo, operacionesPerdidas: dto.operacionesPerdidas },
-      ip: req.ip ?? null, cliente: req.usuario.cliente, userAgent: req.headers['user-agent'] ?? null,
+      clinicaId: req.usuario.clinicaId,
+      usuarioId: req.usuario.id,
+      accion: 'SYNC_DATOS_LOCALES_DESCARTADOS',
+      entidad: 'Sync',
+      cambio: {
+        motivo: dto.motivo,
+        operacionesPerdidas: dto.operacionesPerdidas,
+      },
+      ip: req.ip ?? null,
+      cliente: req.usuario.cliente,
+      userAgent: req.headers['user-agent'] ?? null,
     });
   }
 }

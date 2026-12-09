@@ -1,9 +1,4 @@
-import {
-  aUtc,
-  diaIso,
-  fechaLocal,
-  sumarDias,
-} from '../../../common/zona';
+import { aUtc, diaIso, fechaLocal, sumarDias } from '../../../common/zona';
 
 /** Espacios libres: función pura, misma especificación que el móvil (docs/api/agenda.md §8). */
 
@@ -67,7 +62,11 @@ interface InfoDia {
   pausa: Rango | null;
 }
 
-function infoDia(horario: Horario | undefined, fecha: string, zona: string): InfoDia {
+function infoDia(
+  horario: Horario | undefined,
+  fecha: string,
+  zona: string,
+): InfoDia {
   const h = horario?.dias.find((d) => d.dia === diaIso(fecha));
   if (!h || !h.abierto || h.apertura === undefined || h.cierre === undefined) {
     return { abierto: false, jornada: null, pausa: null };
@@ -136,14 +135,24 @@ export function calcularDia(e: EntradaDia): ResultadoDia {
   }
 
   for (const d of e.doctores) {
-    const info = infoDia(e.horariosDoctor[d] ?? e.horarioClinica, e.fecha, e.zona);
+    const info = infoDia(
+      e.horariosDoctor[d] ?? e.horarioClinica,
+      e.fecha,
+      e.zona,
+    );
     if (info.abierto) todosCerrados = false;
-    const citasDoc = e.citas.filter((c) => c.doctorId === d && esActiva(c.estado));
-    citasActivas += citasDoc.filter((c) => c.inicio >= inicioDia && c.inicio < finDia).length;
+    const citasDoc = e.citas.filter(
+      (c) => c.doctorId === d && esActiva(c.estado),
+    );
+    citasActivas += citasDoc.filter(
+      (c) => c.inicio >= inicioDia && c.inicio < finDia,
+    ).length;
 
     let intervalos: Rango[] = [];
     if (info.jornada) {
-      intervalos = info.pausa ? restar([info.jornada], [info.pausa]) : [info.jornada];
+      intervalos = info.pausa
+        ? restar([info.jornada], [info.pausa])
+        : [info.jornada];
     }
     intervalos = restar(
       intervalos,
@@ -206,7 +215,11 @@ export function motivosFueraDeHorario(p: {
   );
   const motivos: MotivoFueraDeHorario[] = [];
   const rango = { ini: cita.inicio, fin: cita.fin };
-  if (!info.jornada || cita.inicio < info.jornada.ini || cita.fin > info.jornada.fin) {
+  if (
+    !info.jornada ||
+    cita.inicio < info.jornada.ini ||
+    cita.fin > info.jornada.fin
+  ) {
     motivos.push('CERRADO');
   }
   if (info.pausa && solapa(rango, info.pausa)) motivos.push('PAUSA');
@@ -248,7 +261,9 @@ export function sugerir(p: {
     });
     candidatos.push(...r.porDoctor[p.doctorId].tramos);
   }
-  candidatos.sort((a, b) => Math.abs(a - p.desde) - Math.abs(b - p.desde) || a - b);
+  candidatos.sort(
+    (a, b) => Math.abs(a - p.desde) - Math.abs(b - p.desde) || a - b,
+  );
   return candidatos
     .slice(0, p.n)
     .sort((a, b) => a - b)

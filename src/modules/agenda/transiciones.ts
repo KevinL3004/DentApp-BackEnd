@@ -46,7 +46,10 @@ export function exigirAccion(estado: EstadoCita, accion: AccionCita) {
 }
 
 /** Corrección de un estado final (AG-38). */
-export function correccionValida(desde: EstadoCita, hacia: EstadoCita): boolean {
+export function correccionValida(
+  desde: EstadoCita,
+  hacia: EstadoCita,
+): boolean {
   return esEstadoFinal(desde) && desde !== hacia && hacia !== 'SOLICITADA';
 }
 

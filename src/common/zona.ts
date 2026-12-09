@@ -25,13 +25,22 @@ export function partesLocales(ms: number, zona: string) {
   for (const x of fmt(zona).formatToParts(new Date(ms))) {
     if (x.type !== 'literal') p[x.type] = Number(x.value);
   }
-  return { y: p.year, m: p.month, d: p.day, h: p.hour, mi: p.minute, s: p.second };
+  return {
+    y: p.year,
+    m: p.month,
+    d: p.day,
+    h: p.hour,
+    mi: p.minute,
+    s: p.second,
+  };
 }
 
 /** Desfase (ms) de la zona respecto a UTC en ese instante. */
 function desfase(ms: number, zona: string): number {
   const l = partesLocales(ms, zona);
-  return Date.UTC(l.y, l.m - 1, l.d, l.h, l.mi, l.s) - Math.floor(ms / 1000) * 1000;
+  return (
+    Date.UTC(l.y, l.m - 1, l.d, l.h, l.mi, l.s) - Math.floor(ms / 1000) * 1000
+  );
 }
 
 /** "YYYY-MM-DD" + minutos de pared desde la medianoche local → ms UTC. */

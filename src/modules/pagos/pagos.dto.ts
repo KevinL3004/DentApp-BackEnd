@@ -1,4 +1,13 @@
-import { IsEnum, IsInt, IsISO8601, IsNotEmpty, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import {
+  IsEnum,
+  IsInt,
+  IsISO8601,
+  IsNotEmpty,
+  IsString,
+  IsUUID,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { MedioPago } from '../../generated/prisma/enums';
 import { TextoOpcional, TextoRequerido } from '../agenda/dto-comunes';
 

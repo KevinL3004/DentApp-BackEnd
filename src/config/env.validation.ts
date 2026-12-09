@@ -69,6 +69,16 @@ class EnvironmentVariables {
   @IsString()
   CORS_ORIGINS: string = '';
 
+  /** Métodos que acepta CORS (lista separada por comas). */
+  @IsString()
+  @IsNotEmpty()
+  CORS_METHODS: string = 'GET,POST,PUT,PATCH,DELETE,OPTIONS';
+
+  /** Cabeceras de petición que acepta CORS (lista separada por comas). */
+  @IsString()
+  @IsNotEmpty()
+  CORS_HEADERS: string = 'Content-Type,Authorization,X-Dispositivo-Id';
+
   @IsInt()
   @Min(1)
   THROTTLE_TTL_MS: number = 60000;
@@ -158,6 +168,16 @@ export function validateEnv(config: Record<string, unknown>) {
   const propiedades = errors.map((e) => e.property);
   if (validated.NODE_ENV === 'production' && validated.COOKIE_SECURE !== true) {
     propiedades.push('COOKIE_SECURE (debe ser true en producción)');
+  }
+  // Con credenciales el comodín no vale (y el navegador lo rechaza): se exige lista explícita.
+  for (const clave of [
+    'CORS_ORIGINS',
+    'CORS_METHODS',
+    'CORS_HEADERS',
+  ] as const) {
+    if (validated[clave].split(',').some((v) => v.trim() === '*')) {
+      propiedades.push(`${clave} (no admite comodín)`);
+    }
   }
   if (propiedades.length > 0) {
     // Solo nombres de variables: nunca se imprimen los valores (pueden ser secretos).

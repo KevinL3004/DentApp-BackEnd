@@ -264,7 +264,8 @@ export class SesionesService {
       }
       return { sesion: resultado.sesion, refreshToken: resultado.refreshToken };
     }
-    if (resultado.tipo === 'DESACTIVADA') throw noAutorizado('CUENTA_DESACTIVADA');
+    if (resultado.tipo === 'DESACTIVADA')
+      throw noAutorizado('CUENTA_DESACTIVADA');
     if (resultado.tipo === 'REUTILIZADO') {
       await this.revocar(resultado.sesion.id, 'REUTILIZACION');
       await this.auditarRefresh(resultado.sesion, 'REFRESH_REUTILIZADO', ctx);

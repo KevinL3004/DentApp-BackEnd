@@ -10,7 +10,12 @@ const recortar = ({ value }: { value: unknown }): unknown => {
 
 /** Texto libre opcional: recortado; vacío = ausente. */
 export const TextoOpcional = (max: number) =>
-  applyDecorators(Transform(recortar), IsOptional(), IsString(), MaxLength(max));
+  applyDecorators(
+    Transform(recortar),
+    IsOptional(),
+    IsString(),
+    MaxLength(max),
+  );
 
 /** Texto libre obligatorio (no vacío tras recortar). */
 export const TextoRequerido = (max: number) =>

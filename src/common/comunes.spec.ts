@@ -22,10 +22,19 @@ describe('vectores compartidos', () => {
     expect(hashOperacion(c.operacion)).toBe(c.sha256);
   });
   it('omite claves indefinidas y normaliza ausentes a null/false', () => {
-    const a = hashOperacion({ tipo: 'X', entidadId: 'e', datos: { a: 1, b: undefined } });
+    const a = hashOperacion({
+      tipo: 'X',
+      entidadId: 'e',
+      datos: { a: 1, b: undefined },
+    });
     const b = hashOperacion({
-      tipo: 'X', entidadId: 'e', versionEsperada: null, realizadaEn: null,
-      sinRed: false, cursorBase: null, datos: { a: 1 },
+      tipo: 'X',
+      entidadId: 'e',
+      versionEsperada: null,
+      realizadaEn: null,
+      sinRed: false,
+      cursorBase: null,
+      datos: { a: 1 },
     });
     expect(a).toBe(b);
   });
@@ -38,9 +47,12 @@ describe('dinero y ids', () => {
     expect(centavosATexto(-1250)).toBe('-12.50');
     expect(decimalACentavos('99.9')).toBe(9990);
   });
-  it.each(['1.5', '-1', '1e3', '', '12345678901', 20, '1,00'])('rechaza %p', (x) => {
-    expect(() => montoACentavos(x)).toThrow();
-  });
+  it.each(['1.5', '-1', '1e3', '', '12345678901', 20, '1,00'])(
+    'rechaza %p',
+    (x) => {
+      expect(() => montoACentavos(x)).toThrow();
+    },
+  );
   it('respeta el máximo', () => {
     expect(() => montoACentavos('20000.01', 2_000_000)).toThrow();
     expect(montoACentavos('20000.00', 2_000_000)).toBe(2_000_000);

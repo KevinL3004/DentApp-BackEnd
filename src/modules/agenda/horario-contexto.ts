@@ -1,9 +1,5 @@
 import { Prisma } from '../../generated/prisma/client';
-import type {
-  BloqueoEspacio,
-  CitaEspacio,
-  Horario,
-} from './espacios/espacios';
+import type { BloqueoEspacio, CitaEspacio, Horario } from './espacios/espacios';
 
 export interface BloqueoCtx extends BloqueoEspacio {
   id: string;
@@ -35,10 +31,18 @@ export async function cargarContextoHorario(
   hasta: Date,
 ): Promise<ContextoHorario> {
   const [clinica, horarios, bloqueos, citas] = await Promise.all([
-    tx.clinica.findUniqueOrThrow({ where: { id: clinicaId }, select: { zonaHoraria: true } }),
+    tx.clinica.findUniqueOrThrow({
+      where: { id: clinicaId },
+      select: { zonaHoraria: true },
+    }),
     tx.horarioAtencion.findMany({ where: { clinicaId, borradoEn: null } }),
     tx.bloqueo.findMany({
-      where: { clinicaId, borradoEn: null, inicio: { lt: hasta }, fin: { gt: desde } },
+      where: {
+        clinicaId,
+        borradoEn: null,
+        inicio: { lt: hasta },
+        fin: { gt: desde },
+      },
     }),
     tx.cita.findMany({
       where: {

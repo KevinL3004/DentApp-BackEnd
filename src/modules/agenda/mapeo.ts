@@ -20,7 +20,9 @@ export function pacienteDto(p: Paciente) {
     nombres: p.nombres,
     apellidos: p.apellidos,
     telefono: p.telefono,
-    fechaNacimiento: p.fechaNacimiento ? p.fechaNacimiento.toISOString().slice(0, 10) : null,
+    fechaNacimiento: p.fechaNacimiento
+      ? p.fechaNacimiento.toISOString().slice(0, 10)
+      : null,
     origenId: p.origenId,
     origenTexto: p.origenTexto,
     campanaOrigen: p.campanaOrigen,

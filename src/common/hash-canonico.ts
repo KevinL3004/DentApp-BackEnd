@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 
 /** JSON canónico: claves ordenadas recursivamente, sin espacios, sin claves indefinidas. */
 export function canonico(valor: unknown): string {
-  if (Array.isArray(valor)) return `[${valor.map((v) => canonico(v ?? null)).join(',')}]`;
+  if (Array.isArray(valor))
+    return `[${valor.map((v) => canonico(v ?? null)).join(',')}]`;
   if (valor !== null && typeof valor === 'object') {
     const o = valor as Record<string, unknown>;
     return `{${Object.keys(o)

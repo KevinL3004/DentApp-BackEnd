@@ -2,18 +2,16 @@ import { HttpException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '../../generated/prisma/client';
 import { Rol } from '../../generated/prisma/enums';
-import { bloquearClinica, codigoPg, nombreRestriccion } from '../../common/bloquear-clinica';
+import {
+  bloquearClinica,
+  codigoPg,
+  nombreRestriccion,
+} from '../../common/bloquear-clinica';
 import { hashOperacion } from '../../common/hash-canonico';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
 import { errorAgenda } from './errores';
-import {
-  bloqueoDto,
-  cargoDto,
-  citaDto,
-  pacienteDto,
-  pagoDto,
-} from './mapeo';
+import { bloqueoDto, cargoDto, citaDto, pacienteDto, pagoDto } from './mapeo';
 import { exigirPermiso, TipoOperacion } from './permisos';
 
 export interface MetaComando {
@@ -60,7 +58,11 @@ export interface ResultadoComando {
 export class ReintentarException extends HttpException {
   constructor() {
     super(
-      { statusCode: 503, codigo: 'REINTENTAR', mensaje: 'Servicio ocupado; reintenta' },
+      {
+        statusCode: 503,
+        codigo: 'REINTENTAR',
+        mensaje: 'Servicio ocupado; reintenta',
+      },
       503,
     );
   }
@@ -81,7 +83,10 @@ export function traducirErrorBd(e: unknown): unknown {
   if (texto.includes('pago_referencia_unica')) {
     return errorAgenda(409, 'REFERENCIA_DUPLICADA', 'Referencia ya registrada');
   }
-  if (texto.includes('sillones_nombre_unico') || texto.includes('catalogo_nombre_unico')) {
+  if (
+    texto.includes('sillones_nombre_unico') ||
+    texto.includes('catalogo_nombre_unico')
+  ) {
     return errorAgenda(409, 'NOMBRE_DUPLICADO', 'Nombre ya existente');
   }
   if (codigoPg(e) === '23505' || (e as { code?: string })?.code === 'P2002') {
@@ -158,15 +163,30 @@ export class ComandosService {
           let repetida = false;
           if (previa) {
             if (previa.hash !== hash) {
-              throw errorAgenda(409, 'OP_ID_EN_USO', 'El opId ya se usó con otro contenido');
+              throw errorAgenda(
+                409,
+                'OP_ID_EN_USO',
+                'El opId ya se usó con otro contenido',
+              );
             }
             const r = previa.respuesta as unknown as
               | (SalidaComando & { rechazo?: undefined })
-              | { rechazo: { statusCode: number; codigo: string; detalle?: Record<string, unknown> } };
+              | {
+                  rechazo: {
+                    statusCode: number;
+                    codigo: string;
+                    detalle?: Record<string, unknown>;
+                  };
+                };
             if ('rechazo' in r && r.rechazo) {
-              throw errorAgenda(r.rechazo.statusCode, r.rechazo.codigo, 'Operación rechazada', r.rechazo.detalle);
+              throw errorAgenda(
+                r.rechazo.statusCode,
+                r.rechazo.codigo,
+                'Operación rechazada',
+                r.rechazo.detalle,
+              );
             }
-            salida = r as SalidaComando;
+            salida = r;
             repetida = true;
           } else {
             salida = await aplicar(tx);
@@ -188,7 +208,12 @@ export class ComandosService {
             resultado: salida.resultado,
             repetida,
             avisos: salida.avisos,
-            entidades: await this.cargarEntidades(tx, actor.clinicaId, actor.rol, salida.ids),
+            entidades: await this.cargarEntidades(
+              tx,
+              actor.clinicaId,
+              actor.rol,
+              salida.ids,
+            ),
           };
         },
         { maxWait: 5000, timeout: 20000 },
@@ -220,7 +245,8 @@ export class ComandosService {
       datos: p.datos,
     });
     // Sin `detalle.actual` ni textos: solo códigos.
-    const detalle = p.detalle && !('actual' in p.detalle) ? p.detalle : undefined;
+    const detalle =
+      p.detalle && !('actual' in p.detalle) ? p.detalle : undefined;
     await this.prisma.syncOperacion.createMany({
       data: [
         {
@@ -233,7 +259,11 @@ export class ComandosService {
           entidadId: p.entidadId,
           resultado: p.resultado,
           respuesta: {
-            rechazo: { statusCode: p.statusCode, codigo: p.codigo, ...(detalle ? { detalle } : {}) },
+            rechazo: {
+              statusCode: p.statusCode,
+              codigo: p.codigo,
+              ...(detalle ? { detalle } : {}),
+            },
           } as unknown as Prisma.InputJsonValue,
         },
       ],
@@ -249,11 +279,15 @@ export class ComandosService {
   ): Promise<ResultadoComando['entidades']> {
     const f = (l?: string[]) => ({ id: { in: l ?? [] }, clinicaId });
     const [pacientes, citas, cargos, pagos, bloqueos] = await Promise.all([
-      ids.pacientes?.length ? tx.paciente.findMany({ where: f(ids.pacientes) }) : [],
+      ids.pacientes?.length
+        ? tx.paciente.findMany({ where: f(ids.pacientes) })
+        : [],
       ids.citas?.length ? tx.cita.findMany({ where: f(ids.citas) }) : [],
       ids.cargos?.length ? tx.cargo.findMany({ where: f(ids.cargos) }) : [],
       ids.pagos?.length ? tx.pago.findMany({ where: f(ids.pagos) }) : [],
-      ids.bloqueos?.length ? tx.bloqueo.findMany({ where: f(ids.bloqueos) }) : [],
+      ids.bloqueos?.length
+        ? tx.bloqueo.findMany({ where: f(ids.bloqueos) })
+        : [],
     ]);
     return {
       pacientes: pacientes.map(pacienteDto),

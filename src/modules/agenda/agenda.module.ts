@@ -10,7 +10,12 @@ import { ConsultaService } from './consulta.service';
 @Module({
   imports: [AgendaBaseModule, PagosModule],
   controllers: [AgendaController],
-  providers: [ConfiguracionService, BloqueosService, CitasService, ConsultaService],
+  providers: [
+    ConfiguracionService,
+    BloqueosService,
+    CitasService,
+    ConsultaService,
+  ],
   exports: [CitasService, BloqueosService, ConsultaService],
 })
 export class AgendaModule {}

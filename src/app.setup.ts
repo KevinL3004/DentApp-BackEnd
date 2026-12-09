@@ -54,10 +54,21 @@ export function configurarApp(app: NestExpressApplication) {
     .map((o) => o.trim())
     .filter(Boolean);
   // Retry-After (429) debe poder leerlo la web cross-origin.
+  // Orígenes, métodos y cabeceras explícitos (nunca comodín con credenciales): la web usa PUT/DELETE
+  // y la cabecera X-Dispositivo-Id; se configuran con CORS_METHODS y CORS_HEADERS.
+  const lista = (clave: string) =>
+    config
+      .getOrThrow<string>(clave)
+      .split(',')
+      .map((v) => v.trim())
+      .filter(Boolean);
   app.enableCors({
     origin: origins,
     credentials: true,
+    methods: lista('CORS_METHODS'),
+    allowedHeaders: lista('CORS_HEADERS'),
     exposedHeaders: ['Retry-After'],
+    maxAge: 600,
   });
 
   // OWASP A03: validación estricta de toda entrada

@@ -1,11 +1,24 @@
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, IsUUID, Matches, Max, Min, ValidateNested,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsISO8601,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  Min,
+  ValidateNested,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { TIPOS_OPERACION } from '../agenda/permisos';
 
-const aEntero = ({ value }: { value: unknown }) => (typeof value === 'string' ? Number(value) : value);
+const aEntero = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? Number(value) : value;
 const CURSOR = /^[0-9a-fA-F-]{36}:\d{1,10}$/;
 
 export class OperacionDto {
@@ -23,20 +36,29 @@ export class OperacionDto {
 export class LoteOperacionesDto {
   @IsUUID('4') dispositivoId!: string;
   @Matches(CURSOR) cursorBase!: string;
-  @IsArray() @ValidateNested({ each: true }) @Type(() => OperacionDto)
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => OperacionDto)
   operaciones!: OperacionDto[];
 }
 
 export class IncidenteDto {
   @IsIn(['DATOS_LOCALES_DESCARTADOS']) tipo!: 'DATOS_LOCALES_DESCARTADOS';
-  @IsIn(['LLAVE_PERDIDA', 'CANARIO_INVALIDO']) motivo!: 'LLAVE_PERDIDA' | 'CANARIO_INVALIDO';
-  @Transform(aEntero) @IsInt() @Min(0) @Max(100000) operacionesPerdidas!: number;
+  @IsIn(['LLAVE_PERDIDA', 'CANARIO_INVALIDO']) motivo!:
+    'LLAVE_PERDIDA' | 'CANARIO_INVALIDO';
+  @Transform(aEntero)
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  operacionesPerdidas!: number;
 }
 
 export class PullDto {
   @Matches(CURSOR) desde!: string;
   @IsOptional() @Transform(aEntero) @IsInt() @Min(1) @Max(500) limite?: number;
-  @IsOptional() @IsIn(['DOCTOR', 'ASISTENTE_ENCARGADA', 'ASISTENTE']) rolDatos?: string;
+  @IsOptional()
+  @IsIn(['DOCTOR', 'ASISTENTE_ENCARGADA', 'ASISTENTE'])
+  rolDatos?: string;
 }
 
 export class InicialDto {

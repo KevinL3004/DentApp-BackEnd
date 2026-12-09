@@ -3,7 +3,10 @@ import { errorApi } from './error-api';
 const REGEX_MONTO = /^\d{1,8}(\.\d{2})?$/;
 
 /** "200.00" o "200" → centavos enteros; cualquier otra cosa → 422 MONTO_INVALIDO. Nunca float. */
-export function montoACentavos(texto: unknown, maximoCentavos?: number): number {
+export function montoACentavos(
+  texto: unknown,
+  maximoCentavos?: number,
+): number {
   if (typeof texto !== 'string' || !REGEX_MONTO.test(texto)) {
     throw errorApi(422, 'MONTO_INVALIDO', 'Monto no válido');
   }

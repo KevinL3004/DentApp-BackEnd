@@ -1,6 +1,16 @@
 import { Type } from 'class-transformer';
 import {
-  IsBoolean, IsEnum, IsIn, IsInt, IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, Min, ValidateNested,
+  IsBoolean,
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsISO8601,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Min,
+  ValidateNested,
 } from 'class-validator';
 import { CanceladaPor, MedioContacto } from '../../../generated/prisma/enums';
 import { TextoOpcional, TextoRequerido } from '../dto-comunes';
@@ -25,7 +35,10 @@ export class CrearCitaDto {
   @IsOptional() @IsIn(DURACIONES) duracionMin?: number;
   @TextoOpcional(120) motivo?: string;
   @IsOptional() @IsBoolean() confirmarFueraDeHorario?: boolean;
-  @IsOptional() @ValidateNested() @Type(() => SobrecupoDto) sobrecupo?: SobrecupoDto;
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SobrecupoDto)
+  sobrecupo?: SobrecupoDto;
   @IsOptional() @IsBoolean() registroTardio?: boolean;
   @IsOptional() @IsUUID() reprogramadaDesdeId?: string;
 }
@@ -40,7 +53,10 @@ export class EditarCitaDto {
   @TextoOpcional(120) motivo?: string;
   @IsOptional() @IsIn(DURACIONES) duracionMin?: number;
   @IsOptional() @IsBoolean() confirmarFueraDeHorario?: boolean;
-  @IsOptional() @ValidateNested() @Type(() => SobrecupoDto) sobrecupo?: SobrecupoDto;
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SobrecupoDto)
+  sobrecupo?: SobrecupoDto;
 }
 
 export class ReprogramarCitaDto {
@@ -52,7 +68,10 @@ export class ReprogramarCitaDto {
   @IsOptional() @IsUUID() sillonId?: string | null;
   @IsOptional() @IsBoolean() cuentaComoCancelacion?: boolean;
   @IsOptional() @IsBoolean() confirmarFueraDeHorario?: boolean;
-  @IsOptional() @ValidateNested() @Type(() => SobrecupoDto) sobrecupo?: SobrecupoDto;
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SobrecupoDto)
+  sobrecupo?: SobrecupoDto;
 }
 
 export class ConfirmarCitaDto {
@@ -78,14 +97,18 @@ export class CancelarCitaDto {
   @IsEnum(CanceladaPor) canceladaPor!: CanceladaPor;
   @IsUUID() motivoCancelacionId!: string;
   @TextoOpcional(200) motivoTexto?: string;
-  @IsOptional() @ValidateNested() @Type(() => SinCobroDto) sinCobro?: SinCobroDto;
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SinCobroDto)
+  sinCobro?: SinCobroDto;
 }
 
 export class CorregirEstadoDto {
   @IsUUID('4') opId!: string;
   @IsInt() @Min(1) versionEsperada!: number;
   @IsIn(['AGENDADA', 'CONFIRMADA', 'ATENDIDA', 'NO_ASISTIO', 'CANCELADA'])
-  estadoNuevo!: 'AGENDADA' | 'CONFIRMADA' | 'ATENDIDA' | 'NO_ASISTIO' | 'CANCELADA';
+  estadoNuevo!:
+    'AGENDADA' | 'CONFIRMADA' | 'ATENDIDA' | 'NO_ASISTIO' | 'CANCELADA';
   @TextoRequerido(200) @IsNotEmpty() motivo!: string;
   @IsOptional() @IsEnum(CanceladaPor) canceladaPor?: CanceladaPor;
   @IsOptional() @IsUUID() motivoCancelacionId?: string;
@@ -101,6 +124,9 @@ export class AvisoCitaDto {
 export class RevalidarCitaDto {
   @IsUUID('4') opId!: string;
   @IsInt() @Min(1) versionEsperada!: number;
-  @IsOptional() @ValidateNested() @Type(() => SobrecupoDto) sobrecupo?: SobrecupoDto;
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SobrecupoDto)
+  sobrecupo?: SobrecupoDto;
   @IsOptional() @IsBoolean() confirmarFueraDeHorario?: boolean;
 }

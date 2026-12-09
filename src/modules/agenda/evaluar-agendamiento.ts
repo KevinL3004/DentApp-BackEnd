@@ -5,7 +5,8 @@ import { errorAgenda } from './errores';
 import { motivosFueraDeHorario, sugerir } from './espacios/espacios';
 import { cargarContextoHorario, ContextoHorario } from './horario-contexto';
 
-export type TipoConflicto = 'SOLAPE_DOCTOR' | 'SOLAPE_SILLON' | 'FUERA_DE_HORARIO';
+export type TipoConflicto =
+  'SOLAPE_DOCTOR' | 'SOLAPE_SILLON' | 'FUERA_DE_HORARIO';
 
 export interface PeticionAgendamiento {
   clinicaId: string;
@@ -33,7 +34,9 @@ export interface Evaluacion {
 }
 
 /** "<epoca>:<valor>" → valor, o null si no tiene la forma. */
-export function valorDeCursor(cursor: string | null | undefined): number | null {
+export function valorDeCursor(
+  cursor: string | null | undefined,
+): number | null {
   const m = /^[0-9a-f-]{36}:(\d{1,10})$/i.exec(cursor ?? '');
   return m ? Number(m[1]) : null;
 }
@@ -58,7 +61,9 @@ export async function evaluarAgendamiento(
     cita: { doctorId: p.doctorId, inicio: inicioMs, fin: finMs },
   });
   const choquesDoctor = otras.filter((c) => c.doctorId === p.doctorId);
-  const choquesSillon = p.sillonId ? otras.filter((c) => c.sillonId === p.sillonId) : [];
+  const choquesSillon = p.sillonId
+    ? otras.filter((c) => c.sillonId === p.sillonId)
+    : [];
   const choquesPaciente = otras.filter(
     (c) => c.pacienteId === p.pacienteId && c.doctorId !== p.doctorId,
   );
@@ -91,46 +96,78 @@ export async function evaluarAgendamiento(
     const base0 = valorDeCursor(p.meta.cursorBase);
     const seqs: number[] = [];
     if (sinResolver.includes('FUERA_DE_HORARIO')) {
-      seqs.push(...fh.bloqueosEnChoque.map((b) => ctx.bloqueos.find((x) => x.inicio === b.inicio && x.fin === b.fin && x.tipo === b.tipo)?.cambioSeq ?? 0));
+      seqs.push(
+        ...fh.bloqueosEnChoque.map(
+          (b) =>
+            ctx.bloqueos.find(
+              (x) =>
+                x.inicio === b.inicio && x.fin === b.fin && x.tipo === b.tipo,
+            )?.cambioSeq ?? 0,
+        ),
+      );
       if (fh.motivos.some((m) => m !== 'BLOQUEO')) {
         seqs.push(ctx.horarioSeq[p.doctorId] ?? ctx.horarioSeq.clinica ?? 0);
       }
     }
-    if (sinResolver.includes('SOLAPE_DOCTOR')) seqs.push(...choquesDoctor.map((c) => c.cambioSeq));
-    if (sinResolver.includes('SOLAPE_SILLON')) seqs.push(...choquesSillon.map((c) => c.cambioSeq));
+    if (sinResolver.includes('SOLAPE_DOCTOR'))
+      seqs.push(...choquesDoctor.map((c) => c.cambioSeq));
+    if (sinResolver.includes('SOLAPE_SILLON'))
+      seqs.push(...choquesSillon.map((c) => c.cambioSeq));
     if (base0 !== null && seqs.every((s) => s > base0)) {
       await exigirCupoConflictos(tx, p);
-      const conflicto = (['SOLAPE_DOCTOR', 'SOLAPE_SILLON', 'FUERA_DE_HORARIO'] as const).find((c) =>
-        sinResolver.includes(c),
-      )!;
+      const conflicto = (
+        ['SOLAPE_DOCTOR', 'SOLAPE_SILLON', 'FUERA_DE_HORARIO'] as const
+      ).find((c) => sinResolver.includes(c))!;
       return { ...base, conflicto };
     }
   }
 
   // Rechazo en el orden de la especificación: horario, doctor, sillón.
   if (sinResolver.includes('FUERA_DE_HORARIO')) {
-    throw errorAgenda(409, 'FUERA_DE_HORARIO', 'Fuera del horario de atención', {
-      motivos: fh.motivos,
-      bloqueoIds: ctx.bloqueos
-        .filter((b) => fh.bloqueosEnChoque.some((x) => x.inicio === b.inicio && x.fin === b.fin && x.tipo === b.tipo))
-        .map((b) => b.id),
-    });
+    throw errorAgenda(
+      409,
+      'FUERA_DE_HORARIO',
+      'Fuera del horario de atención',
+      {
+        motivos: fh.motivos,
+        bloqueoIds: ctx.bloqueos
+          .filter((b) =>
+            fh.bloqueosEnChoque.some(
+              (x) =>
+                x.inicio === b.inicio && x.fin === b.fin && x.tipo === b.tipo,
+            ),
+          )
+          .map((b) => b.id),
+      },
+    );
   }
   if (sinResolver.includes('SOLAPE_DOCTOR')) {
-    throw errorAgenda(409, 'SOLAPE_DOCTOR', 'El doctor ya tiene una cita en ese horario', {
-      citas: choquesDoctor.map((c) => ({
-        id: c.id,
-        inicio: new Date(c.inicio).toISOString(),
-        fin: new Date(c.fin).toISOString(),
-      })),
-      sugerencias: await sugerenciasDoctor(tx, p, ctx, inicioMs, finMs),
-    });
+    throw errorAgenda(
+      409,
+      'SOLAPE_DOCTOR',
+      'El doctor ya tiene una cita en ese horario',
+      {
+        citas: choquesDoctor.map((c) => ({
+          id: c.id,
+          inicio: new Date(c.inicio).toISOString(),
+          fin: new Date(c.fin).toISOString(),
+        })),
+        sugerencias: await sugerenciasDoctor(tx, p, ctx, inicioMs, finMs),
+      },
+    );
   }
   const ocupados = new Set(
-    (await sillonesOcupados(tx, p.clinicaId, p.inicio, p.fin, p.citaId)).filter(Boolean),
+    (await sillonesOcupados(tx, p.clinicaId, p.inicio, p.fin, p.citaId)).filter(
+      Boolean,
+    ),
   );
   const libres = await tx.sillon.findMany({
-    where: { clinicaId: p.clinicaId, activo: true, borradoEn: null, id: { notIn: [...ocupados] as string[] } },
+    where: {
+      clinicaId: p.clinicaId,
+      activo: true,
+      borradoEn: null,
+      id: { notIn: [...ocupados] as string[] },
+    },
     select: { id: true },
   });
   throw errorAgenda(409, 'SOLAPE_SILLON', 'El sillón ya está ocupado', {
@@ -195,13 +232,27 @@ export async function exigirCupoConflictos(
 ) {
   const [c, b] = await Promise.all([
     tx.cita.count({
-      where: { clinicaId: p.clinicaId, creadoPorId: p.actor.id, conflicto: { not: null }, borradoEn: null },
+      where: {
+        clinicaId: p.clinicaId,
+        creadoPorId: p.actor.id,
+        conflicto: { not: null },
+        borradoEn: null,
+      },
     }),
     tx.bloqueo.count({
-      where: { clinicaId: p.clinicaId, creadoPorId: p.actor.id, conflicto: true, borradoEn: null },
+      where: {
+        clinicaId: p.clinicaId,
+        creadoPorId: p.actor.id,
+        conflicto: true,
+        borradoEn: null,
+      },
     }),
   ]);
   if (c + b >= p.maxConflictos) {
-    throw errorAgenda(422, 'DEMASIADOS_CONFLICTOS', 'Demasiados conflictos sin resolver');
+    throw errorAgenda(
+      422,
+      'DEMASIADOS_CONFLICTOS',
+      'Demasiados conflictos sin resolver',
+    );
   }
 }

@@ -1,7 +1,11 @@
 import { Rol } from '../../generated/prisma/enums';
 import { accionNoPermitida } from './errores';
 
-export const PERSONAL: Rol[] = [Rol.DOCTOR, Rol.ASISTENTE_ENCARGADA, Rol.ASISTENTE];
+export const PERSONAL: Rol[] = [
+  Rol.DOCTOR,
+  Rol.ASISTENTE_ENCARGADA,
+  Rol.ASISTENTE,
+];
 export const GESTORES: Rol[] = [Rol.DOCTOR, Rol.ASISTENTE_ENCARGADA];
 export const esGestor = (rol: Rol) => GESTORES.includes(rol);
 
@@ -30,7 +34,9 @@ export const ROLES_POR_OPERACION = {
 } as const satisfies Record<string, Rol[]>;
 
 export type TipoOperacion = keyof typeof ROLES_POR_OPERACION;
-export const TIPOS_OPERACION = Object.keys(ROLES_POR_OPERACION) as TipoOperacion[];
+export const TIPOS_OPERACION = Object.keys(
+  ROLES_POR_OPERACION,
+) as TipoOperacion[];
 
 export function exigirOperacion(rol: Rol, tipo: TipoOperacion): void {
   if (!(ROLES_POR_OPERACION[tipo] as readonly Rol[]).includes(rol)) {
@@ -52,7 +58,11 @@ export function exigirBanderas(rol: Rol, datos: Record<string, unknown>): void {
   }
 }
 
-export function exigirPermiso(rol: Rol, tipo: TipoOperacion, datos: Record<string, unknown>) {
+export function exigirPermiso(
+  rol: Rol,
+  tipo: TipoOperacion,
+  datos: Record<string, unknown>,
+) {
   exigirOperacion(rol, tipo);
   exigirBanderas(rol, datos);
 }

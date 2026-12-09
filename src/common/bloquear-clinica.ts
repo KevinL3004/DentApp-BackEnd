@@ -35,5 +35,5 @@ export function codigoPg(e: unknown): string | undefined {
 }
 
 export function nombreRestriccion(e: unknown): string {
-  return JSON.stringify(e, Object.getOwnPropertyNames(e as object));
+  return JSON.stringify(e, Object.getOwnPropertyNames(e));
 }
