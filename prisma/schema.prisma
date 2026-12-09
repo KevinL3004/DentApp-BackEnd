@@ -83,6 +83,9 @@ model Usuario {
   sesiones            Sesion[]
   codigosRecuperacion CodigoRecuperacion[]
   citasDoctor         Cita[]               @relation("CitaDoctor")
+  bloqueosDoctor      Bloqueo[]            @relation("BloqueoDoctor")
+  bloqueosCreados     Bloqueo[]            @relation("BloqueoCreador")
+  horariosDoctor      HorarioAtencion[]
 
   @@unique([correo])
   @@unique([id, clinicaId])
@@ -402,6 +405,8 @@ model Cita {
   @@index([clinicaId, pacienteId, inicio])
   @@index([clinicaId, cambioSeq])
   @@index([clinicaId, conflicto], where: raw("\"conflicto\" IS NOT NULL"))
+  // Consultas de solape y espacios: solo citas activas (B-I1 de la revisión de BD).
+  @@index([clinicaId, inicio], where: raw("(\"estado\" = 'AGENDADA' OR \"estado\" = 'CONFIRMADA') AND \"borradoEn\" IS NULL"), map: "citas_activas_inicio_idx")
   @@map("citas")
 }
 
@@ -415,6 +420,8 @@ model HorarioAtencion {
   version       Int       @default(1)
   borradoEn     DateTime? // "quitar horario del doctor" = borrado lógico
   cambioSeq     Int       @default(0)
+
+  doctor Usuario? @relation(fields: [doctorId, clinicaId], references: [id, clinicaId])
 
   @@unique([clinicaId], where: raw("\"doctorId\" IS NULL AND \"borradoEn\" IS NULL"), map: "horario_clinica_unico")
   @@unique([clinicaId, doctorId], where: raw("\"doctorId\" IS NOT NULL AND \"borradoEn\" IS NULL"), map: "horario_doctor_unico")
@@ -439,7 +446,11 @@ model Bloqueo {
   borradoEn     DateTime?
   cambioSeq     Int            @default(0)
 
+  doctor    Usuario? @relation("BloqueoDoctor", fields: [doctorId, clinicaId], references: [id, clinicaId])
+  creadoPor Usuario  @relation("BloqueoCreador", fields: [creadoPorId, clinicaId], references: [id, clinicaId])
+
   @@index([clinicaId, inicio])
+  @@index([clinicaId, fin])
   @@index([clinicaId, cambioSeq])
   @@map("bloqueos")
 }
@@ -516,6 +527,7 @@ model Cargo {
   // Un solo anticipo vigente por paciente (P12). ANULADO y RETENIDO no cuentan (H-05).
   @@unique([pacienteId], where: raw("\"tipo\" = 'ANTICIPO' AND \"estado\" <> 'ANULADO' AND \"estado\" <> 'RETENIDO' AND \"borradoEn\" IS NULL"), map: "anticipo_unico_por_paciente")
   @@index([clinicaId, pacienteId, estado])
+  @@index([clinicaId, citaId])
   @@index([clinicaId, cambioSeq])
   @@map("cargos")
 }
@@ -546,6 +558,7 @@ model Pago {
 
   @@unique([clinicaId, medio, referencia], where: raw("\"medio\" <> 'EFECTIVO' AND \"anuladoEn\" IS NULL AND \"borradoEn\" IS NULL"), map: "pago_referencia_unica")
   @@index([clinicaId, pacienteId])
+  @@index([clinicaId, cargoId])
   @@index([clinicaId, cambioSeq])
   @@map("pagos")
 }
@@ -580,6 +593,8 @@ model DispositivoSync {
   dispositivoId     String    @db.Uuid
   ultimoContactoEn  DateTime
   ultimaRealizadaEn DateTime?
+  /// Último cursor `<época>:<valor>` entregado a este dispositivo en un pull: lo que el servidor sabe que descargó (M-1).
+  ultimoCursorPull  String?   @db.VarChar(60)
   creadoEn          DateTime  @default(now())
   actualizadoEn     DateTime  @updatedAt
   version           Int       @default(1)
