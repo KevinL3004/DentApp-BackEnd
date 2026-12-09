@@ -31,6 +31,7 @@ npm run desbloquear:usuario -- --correo y@z.gt   # emergencia: desbloquea a un u
 npm run init:doctor -- --clinica "X" --nombre "Dr. Y" --correo y@z.gt --colegiado 123   # primer DOCTOR de una clínica (imprime la contraseña temporal una vez)
 npm run lint -- --max-warnings=0               # igual que CI
 npm run build
+npm run sync:nueva-epoca -- --todas   # tras restaurar un respaldo: renueva la época del cursor de sync (runbook)
 ```
 **e2e**: usan la base `<nombre>_test` de la misma instancia (créala una vez: `CREATE DATABASE dentapp_test;`). `test/global-setup.ts` solo aplica `prisma migrate deploy` y las pruebas usan correos con sufijo aleatorio (no se vacía la base; `auditoria` es inmutable). Se ejecutan con `--experimental-vm-modules` porque Prisma 7 carga su WASM con `import()`. `prisma migrate reset` lo bloquea la guarda de Prisma para agentes de IA: no lo uses desde un agente sin consentimiento del usuario.
 
@@ -71,6 +72,7 @@ La migración `agenda` lleva SQL que Prisma no modela: exclusion constraints (`b
 - **Auditoría de agenda**: solo ids, estados, montos y banderas; nunca textos libres. `limpiarCambio` elimina toda clave que contenga `codigo`, `token`, `hash`…: por eso se usan `resultadoClave`, `catalogoClave` y `porClave`.
 - **Nueva clínica**: `inicializarAgendaClinica(tx, clinicaId)` (horario provisional y catálogos base; la fila de `sync_contador` la crea un trigger). La llaman `init:doctor` y los e2e (`sembrarClinica`).
 - **Auth**: sesión revocada por `DESACTIVACION` o usuario con `borradoEn` → 401 `CUENTA_DESACTIVADA` (guard y `/auth/refresh`); el móvil borra sus datos locales solo con ese código.
+- **Sync, endurecimiento** (revisiones independientes): el servidor no cree `cursorBase`: guarda `DispositivosService.ultimoCursorPull` por dispositivo (los pulls deben llevar `X-Dispositivo-Id`) y solo ese cursor decide si un choque sin red es un conflicto legítimo (`meta.fronteraCursor`); máx. 10 dispositivos por usuario; `registrarRechazo` guarda solo el código; `TodasExcepcionesFilter` responde 500 genérico y registra solo clase y código; incidentes 5/h; cita/bloqueo ≤ 2 años a futuro; consultas de solape con cota `inicio > desde − 240 min` (`MARGEN_DURACION_MAX_MS`). Operación y restauración: `docs/runbook-agenda.md` (`npm run sync:nueva-epoca` es obligatorio tras restaurar un respaldo).
 - **CORS**: `enableCors` declara `origin` (`CORS_ORIGINS`), `methods` (`CORS_METHODS`) y `allowedHeaders` (`CORS_HEADERS`, incluye `X-Dispositivo-Id`) desde la configuración, con credenciales; `validateEnv` rechaza `*` en las tres. Un cliente que envíe una cabecera nueva exige ampliar `CORS_HEADERS` (en `.env.example`, `env.validation.ts` y el despliegue).
 - **Rangos de consulta**: parámetro ausente → 400; presente pero mal formado o rango inválido → 422 `RANGO_INVALIDO` (`src/modules/agenda/rangos.ts`).
 - `POST /auth/borrado-confirmado` (opcional en el diseño) no se implementó.

@@ -23,6 +23,8 @@ Todas las rutas llevan el prefijo `/api/v1`.
 - **`opId`** (UUID v4, en el cuerpo) en **todo comando de pacientes, citas, cargos, pagos y bloqueos**, también por REST. Ver §9.3. Los comandos de configuración de la web (horarios, sillones, montos, catálogos) **no** llevan `opId`: usan `versionEsperada`.
 - **Validación de entrada**: lista blanca estricta (`whitelist` + `forbidNonWhitelisted`, también en objetos anidados). Un campo desconocido o de un tipo equivocado → 400 con la forma estándar de NestJS. **Campos que el servidor deriva y que nunca se aceptan del cliente**: `pacienteId` de cargos y pagos, `cargoId` generado, `fin`, `esPrimeraCita`, `anticipacionHoras`, `canal`, `estado`, `montoSugerido`, `version`, `cambioSeq`, `creadoPorId`, `busqueda`.
 - **Textos libres**: recortados (`trim`); un texto vacío equivale a no enviarlo. Los textos libres (motivo, justificaciones, nota, referencia) **no** se guardan en la bitácora ni en logs.
+- **Horizonte**: el `inicio` de una cita y el `fin` de un bloqueo no pueden estar a más de 2 años en el futuro (422 `FECHA_FUERA_DE_RANGO`). Los `inicio`/`fin` de bloqueos y el `inicio` de citas llevan segundos en 0 (si no, 422 `RANGO_INVALIDO` / `VALIDACION`).
+- **Errores inesperados**: cualquier fallo no previsto responde 500 `{ statusCode: 500, codigo: "ERROR_INTERNO", mensaje: "Error interno" }`, sin detalles; el servidor solo registra la clase y el código del error.
 - **Rangos de consulta** (`GET /agenda/bloqueos`, `/agenda/citas`, `/agenda/espacios`, `/agenda/espacios/sugerencias`): un parámetro **ausente** responde 400 (validación estándar); uno **presente pero mal formado** (instante o fecha que no cumple el formato, p. ej. `2026-13-45`), un rango invertido o uno demasiado largo responden **siempre** 422 `RANGO_INVALIDO`.
 - **CORS**: la API acepta solo los orígenes de `CORS_ORIGINS`, los métodos de `CORS_METHODS` (`GET,POST,PUT,PATCH,DELETE,OPTIONS`) y las cabeceras de `CORS_HEADERS` (`Content-Type,Authorization,X-Dispositivo-Id`), con credenciales; nunca comodín. Expone `Retry-After`. Una cabecera nueva en un cliente exige añadirla a `CORS_HEADERS`.
 - **Reintentos**: 503 `REINTENTAR` con `Retry-After: 2` ante un interbloqueo o un candado vencido (el servidor ya reintentó una vez). El cliente reintenta con espera exponencial (2 s … 5 min, respetando `Retry-After`).
@@ -119,7 +121,7 @@ Minutos desde la medianoche **en la zona de la clínica**; múltiplos de 15; `0 
 | `GET /agenda/citas/:id` | mismo formato con una cita |
 | `GET /agenda/espacios?desde&hasta&doctorId?&duracionMin?` | `desde`/`hasta` = fechas (inclusivas, máx. 62 días). `{ dias: [{ fecha, citasActivas, hayLibres, cerrado, bloqueos: [{ tipo }], huecos: [{ inicio, fin, doctorIds }] }] }`. `huecos` = los **tramos** (§8) del día; con `doctorId` solo ese doctor; sin él, "Todos" (unión por tramo con los `doctorIds` disponibles). **Sin datos de pacientes** (RN-AG-37) |
 | `GET /agenda/espacios/sugerencias?doctorId&desde&duracionMin?&n=3` | `desde` = instante. `{ sugerencias: [{ inicio, fin }] }` (§8.3). `n` ≤ 10 |
-| `GET /pacientes?q&limite=20` | `q` de 2 a 50 caracteres (sin distinguir mayúsculas ni tildes; `%`, `_` y `\` se escapan); `limite` ≤ 20; límite de **60 búsquedas por minuto por usuario**. `[{ id, nombres, apellidos, telefonoParcial: "+502 ****-1234", proximaCita: { id, inicio, doctorId } \| null }]` |
+| `GET /pacientes?q&limite=20` | `q` de **3** a 50 caracteres (sin distinguir mayúsculas ni tildes; `%`, `_` y `\` se escapan); `limite` ≤ 20; límite de **60 búsquedas por minuto por usuario**. `[{ id, nombres, apellidos, telefonoParcial: "+502 ****-1234", proximaCita: { id, inicio, doctorId } \| null }]` |
 | `GET /pacientes/:id/ficha` | `{ paciente: PacienteDto, esNuevo, citas: CitaDto[] (últimas 50 pasadas + todas las futuras), cargosPendientes: CargoDto[], saldo: "0.00", retenido?: "200.00" (solo G) }`. Ver §5.4 |
 
 ### 5.2 Comandos de citas (todos llevan `opId`; el cuerpo de `POST /agenda/citas` lleva además el `id` de la cita)
@@ -158,7 +160,7 @@ Todos responden `ResultadoComando`.
 |---|---|
 | Crear la cita de un paciente nuevo (`primeraAtencionEn = null`) sin anticipo vigente | `ANTICIPO / PACIENTE_NUEVO`, `monto = montoSugerido = clinica.montoAnticipo` (copia, RN-AG-13), `PENDIENTE`. Si el monto sugerido es 0 no se genera. No se genera en un registro tardío |
 | Cancelar con `canceladaPor = PACIENTE` | `CANCELACION / CANCELACION_PACIENTE`, `PENDIENTE`; con `sinCobro` (solo G) nace `EXONERADO` con ese motivo |
-| Cancelar con `canceladaPor = CLINICA` (solo G) | ninguno |
+| Cancelar con `canceladaPor = CLINICA` (solo G) | ninguno; el anticipo de esa cita **no cambia** (sigue `PENDIENTE` o `PAGADO` y sirve para la siguiente cita del paciente nuevo, que no genera otro) |
 | Marcar `NO_ASISTIO` | `CANCELACION / NO_ASISTIO`, `PENDIENTE` |
 | Reprogramar con `cuentaComoCancelacion` | `CANCELACION / REPROGRAMACION_COMO_CANCELACION`, `PENDIENTE` |
 | Cancelar o no asistir con el anticipo de esa cita **sin pagar** | el anticipo pasa a `ANULADO` |
@@ -216,7 +218,7 @@ ATENDIDA|NO_ASISTIO|CANCELADA → cualquier otro de {AGENDADA, CONFIRMADA, ATEND
 
 ### 7.4 Conflictos (cita o bloqueo guardado a pesar del choque)
 
-Una cita o un bloqueo creado **sin red** (`sinRed = true` en el push) que al llegar choca (doctor, sillón, horario o citas bajo el bloqueo) **se guarda** marcado `conflicto` (cita: `SOLAPE_DOCTOR` > `SOLAPE_SILLON` > `FUERA_DE_HORARIO`; bloqueo: `true`) y el resultado es `CONFLICTO_HORARIO`. Solo es legítimo si **todas** las filas con las que choca tienen `cambioSeq > cursorBase` (el teléfono no podía conocerlas); si no, `RECHAZADA` como una creación en línea. Tope de conflictos pendientes por usuario: `AGENDA_MAX_CONFLICTOS` (20) → `RECHAZADA` `DEMASIADOS_CONFLICTOS`. Una cita en conflicto queda fuera de las *exclusion constraints*.
+Una cita o un bloqueo creado **sin red** (`sinRed = true` en el push) que al llegar choca (doctor, sillón, horario o citas bajo el bloqueo) **se guarda** marcado `conflicto` (cita: `SOLAPE_DOCTOR` > `SOLAPE_SILLON` > `FUERA_DE_HORARIO`; bloqueo: `true`) y el resultado es `CONFLICTO_HORARIO`. Solo es legítimo si **todas** las filas con las que choca tienen `cambioSeq > cursorBase` (el teléfono no podía conocerlas); si no, `RECHAZADA` como una creación en línea. Tope de conflictos pendientes por usuario: `AGENDA_MAX_CONFLICTOS` (20) → `RECHAZADA` `DEMASIADOS_CONFLICTOS`. Una cita en conflicto queda fuera de las *exclusion constraints*. Cancelar, atender o marcar «no asistió» una cita en conflicto **resuelve** el conflicto (`conflicto = null`, auditoría `CITA_CONFLICTO_RESUELTO` con la vía `CANCELADA`, `ATENDIDA` o `NO_ASISTIO`) y libera cupo del tope.
 
 `POST /agenda/citas/:id/revalidar` (operación `CITA_REVALIDAR`) recalcula los choques de la cita tal como está:
 - ninguno → `conflicto = null` (cualquier rol P);
@@ -281,6 +283,9 @@ Respuesta (una página, ≤ 500 filas; la configuración va completa en la prime
 - Las filas con `borradoEn` viajan igual que las demás; el teléfono las elimina si no tiene operaciones pendientes sobre ellas. Si las tiene, guarda la versión remota como `versionServidor` y espera el resultado del push.
 - Respuesta: `{ cursor, hayMas, rol, servidorAhora, clinica, usuarios, horarios, bloqueos, sillones, catalogo, pacientes, citas, cargos, pagos }`.
 
+### 9.2.1 Qué cree el servidor del teléfono (M-1) — **afecta al móvil**
+El servidor **no cree el `cursorBase` que declara el teléfono**. En cada pull exitoso (`/sync/cambios`, y la última página de `/sync/inicial`) guarda, por dispositivo, el cursor que entregó (`ultimoCursorPull`). Para ello **el móvil debe enviar `X-Dispositivo-Id` (el mismo UUID que `dispositivoId` del push) en todos sus pulls**; sin la cabecera el servidor no sabe qué descargó el dispositivo. Un conflicto legítimo sin red (§7.4) exige además que el `cursorBase` de la operación sea de la misma época y **no mayor** que lo descargado; la frontera que decide qué es "desconocido para el teléfono" es el último cursor descargado (no el declarado): un choque con una fila con `cambioSeq ≤` ese cursor se rechaza como en línea (`SOLAPE_*`, `FUERA_DE_HORARIO`, `BLOQUEO_CON_CITAS`) aunque la operación diga `sinRed: true` con un cursor viejo. Un dispositivo que nunca ha hecho pull nunca tiene conflictos legítimos. Un usuario puede registrar **como máximo 10 dispositivos** (422 `DEMASIADOS_DISPOSITIVOS`).
+
 ### 9.3 Push — `POST /sync/operaciones`
 
 ```json
@@ -315,6 +320,10 @@ Respuesta: `{ "resultados": [ { "opId", "resultado", "codigo"?, "detalle"?, "avi
 
 **Pagos**: un `PAGO_REGISTRAR` de un `ASISTENTE` con `monto > saldo` → `RECHAZADA` `MONTO_EXCEDE_SALDO` (queda en el conflicto local; una persona G decide). Un paciente creado sin red que resulta posible duplicado **se guarda** y se responde `APLICADA` con `avisos: ["POSIBLE_DUPLICADO"]`. Si dos teléfonos crean la primera cita de un mismo paciente nuevo, solo se genera un anticipo (`avisos: ["ANTICIPO_YA_EXISTENTE"]`). El monto de un cargo generado sin red es el sugerido **vigente en el servidor** al aplicarlo.
 
+**Rechazos repetidos**: la respuesta guardada de una operación rechazada contiene solo el `codigo` (nunca `detalle`: sin nombres, teléfonos ni citas); al repetir el mismo lote el servidor devuelve ese código sin `detalle`. Un teléfono que necesite el `detalle` (sugerencias, `actual`) debe tomarlo de la primera respuesta.
+
+**Incidentes**: `POST /sync/incidentes` admite 5 por hora y usuario (429) y `operacionesPerdidas` ≤ 1000.
+
 **Auditoría**: los rechazos de un lote se registran **agregados** (`SYNC_LOTE_RECHAZOS`, con códigos y conteos, sin datos); cada conflicto de versión, `SYNC_CONFLICTO_VERSION`.
 
 ### 9.4 Hash canónico (idempotencia)
@@ -337,7 +346,7 @@ Cuando el `JwtAuthGuard` o `POST /auth/refresh` encuentran una sesión revocada 
 
 `VERSION_DESACTUALIZADA` (409), `SOLAPE_DOCTOR` (409), `SOLAPE_SILLON` (409), `FUERA_DE_HORARIO` (409), `CITA_EN_PASADO` (422), `TRANSICION_INVALIDA` (409), `DEMASIADO_PRONTO` (409), `CITA_NO_EDITABLE` (409), `ACCION_NO_PERMITIDA` (403), `POSIBLE_DUPLICADO` (409), `BLOQUEO_CON_CITAS` (409), `BLOQUEO_PASADO` (422), `HORARIO_INVALIDO` (422), `MONTO_INVALIDO` (422), `NOMBRE_DUPLICADO` (409), `OTRO_NO_DESACTIVABLE` (422), `DOCTOR_NO_VALIDO` (422), `SILLON_NO_VALIDO` (422), `CATALOGO_NO_VALIDO` (422), `CARGO_NO_EDITABLE` (409), `PAGO_YA_ANULADO` (409), `NO_ENCONTRADO` (404), `OP_ID_EN_USO` (409), `ID_INVALIDO` (422), `MONTO_EXCEDE_SALDO` (422), `FECHA_PAGO_INVALIDA` (422), `REFERENCIA_DUPLICADA` (409), `DEMASIADOS_CONFLICTOS` (422), `CURSOR_INVALIDO` (409), `REINTENTAR` (503), `TELEFONO_INVALIDO` (422), `CONSENTIMIENTO_WHATSAPP_REQUERIDO` (422), `ORDEN_INCOMPLETO` (422), `CUENTA_DESACTIVADA` (401).
 
-Códigos añadidos al implementar (necesarios y sin equivalente en la lista): `TEXTO_REQUERIDO` (422: la entrada de catálogo elegida pide texto y no se envió), `RANGO_INVALIDO` (422: rango de fechas inválido o demasiado largo), `LOTE_INVALIDO` (422: más de 50 operaciones o lote vacío), `VALIDACION` (422, solo en el push: el `datos` de una operación no cumple su DTO), `DEMASIADOS_INTENTOS` (429, límite por usuario), `TIPO_NO_SOPORTADO` (422, push), `REFERENCIA_REQUERIDA` (422: pago no efectivo sin referencia), `ERROR_INTERNO` (solo en el push: error no controlado de una operación; no se guarda). `VALIDACION` también lo responde `corregir-estado` (422) cuando falta `canceladaPor` al pasar a `CANCELADA`, y `POST /agenda/citas` si `inicio` trae segundos.
+Códigos añadidos al implementar (necesarios y sin equivalente en la lista): `TEXTO_REQUERIDO` (422: la entrada de catálogo elegida pide texto y no se envió), `RANGO_INVALIDO` (422: rango de fechas inválido o demasiado largo), `LOTE_INVALIDO` (422: más de 50 operaciones o lote vacío), `VALIDACION` (422, solo en el push: el `datos` de una operación no cumple su DTO), `DEMASIADOS_INTENTOS` (429, límite por usuario), `TIPO_NO_SOPORTADO` (422, push), `FECHA_FUERA_DE_RANGO` (422), `DEMASIADOS_DISPOSITIVOS` (422), `REFERENCIA_REQUERIDA` (422: pago no efectivo sin referencia), `ERROR_INTERNO` (solo en el push: error no controlado de una operación; no se guarda). `VALIDACION` también lo responde `corregir-estado` (422) cuando falta `canceladaPor` al pasar a `CANCELADA`, y `POST /agenda/citas` si `inicio` trae segundos.
 
 ## 13. Variables de entorno nuevas
 
@@ -350,4 +359,5 @@ Códigos añadidos al implementar (necesarios y sin equivalente en la lista): `T
 - **Auditoría**: `limpiarCambio` elimina toda clave que contenga `codigo`, `token`, `hash`, `password` o `secreto` (sin distinguir mayúsculas). Por eso la bitácora de agenda usa `resultadoClave`, `catalogoClave` y `porClave` (el diseño decía `resultadoCodigo` y `porCodigo`, que se habrían eliminado).
 - **Pagos y cargos**: un cargo cuyo anticipo tiene `monto` 0 no se genera. El `ASISTENTE` ve `ajusteMotivo`, `exoneradoMotivo`, `anuladoMotivo` y los motivos de la cita en `null`.
 - **Sillón en el listado de configuración**: incluye inactivos; los catálogos, también.
+- **`sinConsentimientoWhatsapp`** es intencional (aviso asistido con advertencia, S5): no es una omisión de control; queda guardado en la cita y auditado.
 - **Cuenta desactivada**: no se implementó `POST /auth/borrado-confirmado` (era opcional).
