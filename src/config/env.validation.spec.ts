@@ -7,6 +7,7 @@ const base = () => ({
   DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
   JWT_SECRET: b64(32),
   MFA_ENCRYPTION_KEY: b64(32),
+  SYNC_TOKEN_SECRET: b64(32),
 });
 
 describe('validateEnv', () => {
@@ -102,5 +103,24 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...base(), REFRESH_GRACIA_S: '-1' })).toThrow(
       /REFRESH_GRACIA_S/,
     );
+  });
+});
+
+describe('validateEnv: SYNC_TOKEN_SECRET', () => {
+  it('es obligatoria y exige al menos 32 bytes en base64', () => {
+    const { SYNC_TOKEN_SECRET: _omitida, ...sin } = {
+      DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+      JWT_SECRET: b64(32),
+      MFA_ENCRYPTION_KEY: b64(32),
+      SYNC_TOKEN_SECRET: '',
+    };
+    void _omitida;
+    expect(() => validateEnv(sin)).toThrow('SYNC_TOKEN_SECRET');
+    expect(() => validateEnv({ ...sin, SYNC_TOKEN_SECRET: b64(16) })).toThrow(
+      'SYNC_TOKEN_SECRET',
+    );
+    expect(
+      validateEnv({ ...sin, SYNC_TOKEN_SECRET: b64(32) }).SYNC_TOKEN_SECRET,
+    ).toBeDefined();
   });
 });

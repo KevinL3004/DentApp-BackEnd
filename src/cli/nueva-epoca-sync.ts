@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { isUUID } from 'class-validator';
 import { parseArgs } from 'node:util';
 import { AppModule } from '../app.module';
+import { mensajeDeError, UsoError } from './errores-cli';
 import { AuditoriaService } from '../modules/auditoria/auditoria.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { renovarEpoca } from './nueva-epoca-sync.core';
@@ -15,7 +16,7 @@ async function main() {
     options: { clinica: { type: 'string' }, todas: { type: 'boolean' } },
   });
   if (!values.todas && !(values.clinica && isUUID(values.clinica))) {
-    throw new Error(`Falta --clinica <uuid> o --todas. ${USO}`);
+    throw new UsoError(`Falta --clinica <uuid> o --todas. ${USO}`);
   }
   const app = await NestFactory.createApplicationContext(AppModule, {
     logger: ['error'],
@@ -35,6 +36,6 @@ async function main() {
 }
 
 main().catch((e: unknown) => {
-  console.error(e instanceof Error ? e.message : 'Error');
+  console.error(mensajeDeError(e));
   process.exit(1);
 });

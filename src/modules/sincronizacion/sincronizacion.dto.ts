@@ -62,5 +62,5 @@ export class PullDto {
 }
 
 export class InicialDto {
-  @IsOptional() @IsString() @Matches(/^[A-Za-z0-9_-]{1,400}$/) pagina?: string;
+  @IsOptional() @IsString() @Matches(/^[A-Za-z0-9_.-]{1,600}$/) pagina?: string;
 }

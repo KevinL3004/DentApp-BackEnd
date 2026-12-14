@@ -1,3 +1,4 @@
+import './helpers/entorno';
 import { Test } from '@nestjs/testing';
 import { AppModule } from './../src/app.module';
 

@@ -92,6 +92,10 @@ class EnvironmentVariables {
   @EsBase64DeBytes(32, false)
   JWT_SECRET!: string;
 
+  /** Clave HMAC del token de página de /sync/inicial: base64 de al menos 32 bytes. */
+  @EsBase64DeBytes(32, false)
+  SYNC_TOKEN_SECRET!: string;
+
   @IsInt()
   @Min(60)
   JWT_ACCESS_TTL_S: number = 900;
@@ -127,6 +131,12 @@ class EnvironmentVariables {
   @IsInt()
   @Min(1)
   LOGIN_BLOQUEO_MIN: number = 15;
+
+  /** Peticiones por minuto y por IP a POST /auth/refresh (separado del límite del login). */
+  @IsInt()
+  @Min(1)
+  @Max(600)
+  REFRESH_LIMITE_POR_MIN: number = 30;
 
   /** Segundos de gracia para reenviar un refresh ya usado (respuesta perdida); 0 lo desactiva. */
   @IsInt()

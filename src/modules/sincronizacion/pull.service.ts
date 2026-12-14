@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { isUUID } from 'class-validator';
 import { Prisma } from '../../generated/prisma/client';
 import { Rol } from '../../generated/prisma/enums';
@@ -20,9 +21,12 @@ import {
 } from '../agenda/mapeo';
 import { exigirOperacion } from '../agenda/permisos';
 import { DispositivosService, partesCursor } from './dispositivos.service';
+import { firmarToken, verificarToken } from './token-pagina';
 
 type Tx = Prisma.TransactionClient;
 const LIM = 500;
+/** Vigencia del token de página: una carga inicial normal dura segundos. */
+const VIGENCIA_TOKEN_MS = 3_600_000;
 const ROLES_PERSONAL: Rol[] = ['DOCTOR', 'ASISTENTE_ENCARGADA', 'ASISTENTE'];
 const cursorInvalido = (detalle?: Record<string, unknown>) =>
   errorAgenda(
@@ -51,6 +55,7 @@ export class PullService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly dispositivos: DispositivosService,
+    private readonly config: ConfigService,
   ) {}
 
   private conSnapshot<T>(fn: (tx: Tx) => Promise<T>) {
@@ -79,7 +84,7 @@ export class PullService {
     dispositivoId?: string,
   ) {
     exigirOperacion(actor.rol, 'CITA_CREAR');
-    const token = pagina ? this.leerToken(pagina) : null;
+    const token = pagina ? this.leerToken(pagina, actor, dispositivoId) : null;
     const r = await this.conSnapshot(async (tx) => {
       const clinica = await tx.clinica.findUniqueOrThrow({
         where: { id: actor.clinicaId },
@@ -239,14 +244,14 @@ export class PullService {
       }
       const orden = ['citas', 'pacientes', 'cargos', 'pagos'] as const;
       if (llena && ultimaClave)
-        salida.siguiente = this.escribirToken({
+        salida.siguiente = this.escribirToken(actor, dispositivoId, {
           c: cursor,
           h: hoy,
           s: seccion,
           k: ultimaClave,
         });
       else if (seccion !== 'pagos') {
-        salida.siguiente = this.escribirToken({
+        salida.siguiente = this.escribirToken(actor, dispositivoId, {
           c: cursor,
           h: hoy,
           s: orden[orden.indexOf(seccion) + 1],
@@ -264,30 +269,50 @@ export class PullService {
     return r;
   }
 
-  private escribirToken(t: Token) {
-    return Buffer.from(JSON.stringify(t)).toString('base64url');
+  private escribirToken(
+    actor: UsuarioAutenticado,
+    dispositivoId: string | undefined,
+    t: Omit<Token, 'u' | 'd' | 'x'>,
+  ) {
+    return firmarToken(this.config.getOrThrow<string>('SYNC_TOKEN_SECRET'), {
+      ...t,
+      u: actor.id,
+      d: dispositivoId ?? null,
+      x: Date.now() + VIGENCIA_TOKEN_MS,
+    });
   }
 
-  private leerToken(p: string): Token {
-    try {
-      const t = JSON.parse(
-        Buffer.from(p, 'base64url').toString('utf8'),
-      ) as Token;
-      const k = t.k;
-      const ok =
-        typeof t.c === 'string' &&
-        /^[0-9a-fA-F-]{36}:\d{1,10}$/.test(t.c) &&
-        esFechaValida(t.h) &&
-        ['citas', 'pacientes', 'cargos', 'pagos'].includes(t.s) &&
-        (k === null ||
-          (typeof k === 'object' &&
-            isUUID(k.id) &&
-            (k.i === undefined || !Number.isNaN(Date.parse(k.i)))));
-      if (!ok) throw new Error('token');
-      return t;
-    } catch {
-      throw errorAgenda(422, 'CURSOR_INVALIDO', 'Página no válida');
-    }
+  /**
+   * Token firmado por este servidor, emitido a este usuario y a este dispositivo, y no caducado
+   * (R-1); si no, 422.
+   */
+  private leerToken(
+    p: string,
+    actor: UsuarioAutenticado,
+    dispositivoId: string | undefined,
+  ): Token {
+    const t = verificarToken(
+      this.config.getOrThrow<string>('SYNC_TOKEN_SECRET'),
+      p,
+    ) as Token | null;
+    const k = t?.k;
+    const ok =
+      t !== null &&
+      typeof t === 'object' &&
+      t.u === actor.id &&
+      t.d === (dispositivoId ?? null) &&
+      typeof t.x === 'number' &&
+      Date.now() <= t.x &&
+      typeof t.c === 'string' &&
+      /^[0-9a-fA-F-]{36}:\d{1,10}$/.test(t.c) &&
+      esFechaValida(t.h) &&
+      ['citas', 'pacientes', 'cargos', 'pagos'].includes(t.s) &&
+      (k === null ||
+        (typeof k === 'object' &&
+          isUUID(k.id) &&
+          (k.i === undefined || !Number.isNaN(Date.parse(k.i)))));
+    if (!ok) throw errorAgenda(422, 'CURSOR_INVALIDO', 'Página no válida');
+    return t;
   }
 
   // ---------- incremental ----------
@@ -466,6 +491,10 @@ export class PullService {
 }
 
 interface Token {
+  /** Usuario y dispositivo a los que se emitió el token, y su caducidad (ms). */
+  u: string;
+  d: string | null;
+  x: number;
   c: string;
   h: string;
   s: 'citas' | 'pacientes' | 'cargos' | 'pagos';
