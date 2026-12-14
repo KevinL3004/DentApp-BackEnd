@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
+import { conReintento } from '../agenda/comando';
 import { errorAgenda } from '../agenda/errores';
+import { Prisma } from '../../generated/prisma/client';
 
 export const MAX_DISPOSITIVOS_POR_USUARIO = 10;
 /** Un dispositivo sin contacto en este plazo deja de contar para el cupo. */
@@ -64,14 +66,49 @@ export class DispositivosService {
     );
   }
 
-  /** Comprobación temprana (sin candado) del tope de dispositivos (B-4); la definitiva es atómica. */
-  async exigirCupo(actor: UsuarioAutenticado, dispositivoId: string) {
-    if (!this.ocupaCupoNuevo(await this.leer(actor, dispositivoId))) return;
-    if (
-      (await this.activos(this.prisma, actor)) >= MAX_DISPOSITIVOS_POR_USUARIO
-    ) {
-      throw cupoAgotado();
-    }
+  /** Transacción por usuario: candado asesor + tiempos máximos; un timeout es reintentable (503). */
+  private porUsuario<T>(
+    actor: UsuarioAutenticado,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  ) {
+    return conReintento(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SET LOCAL lock_timeout = '3s'`;
+          await tx.$executeRaw`SET LOCAL statement_timeout = '5s'`;
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`dispositivos:${actor.id}`}, 0))`;
+          return fn(tx);
+        },
+        { maxWait: 5000, timeout: 20000 },
+      ),
+    );
+  }
+
+  /**
+   * Garantiza el cupo del dispositivo ANTES de aplicar un lote del push: un dispositivo nuevo (o
+   * vencido) ocupa un cupo de forma atómica o responde 422; uno conocido no se toca (su último
+   * contacto sigue acotando `realizadaEn`). Así el 422 nunca llega después de aplicar operaciones.
+   */
+  async asegurarDispositivo(actor: UsuarioAutenticado, dispositivoId: string) {
+    await this.porUsuario(actor, async (tx) => {
+      const previo = await tx.dispositivoSync.findUnique({
+        where: this.clave(actor, dispositivoId),
+      });
+      if (!this.ocupaCupoNuevo(previo)) return;
+      if ((await this.activos(tx, actor)) >= MAX_DISPOSITIVOS_POR_USUARIO)
+        throw cupoAgotado();
+      const ahora = new Date();
+      await tx.dispositivoSync.upsert({
+        where: this.clave(actor, dispositivoId),
+        create: {
+          clinicaId: actor.clinicaId,
+          usuarioId: actor.id,
+          dispositivoId,
+          ultimoContactoEn: ahora,
+        },
+        update: { ultimoContactoEn: ahora },
+      });
+    });
   }
 
   /**
@@ -84,8 +121,7 @@ export class DispositivosService {
     dispositivoId: string,
     cursor?: string,
   ) {
-    await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`dispositivos:${actor.id}`}, 0))`;
+    await this.porUsuario(actor, async (tx) => {
       const previo = await tx.dispositivoSync.findUnique({
         where: this.clave(actor, dispositivoId),
       });

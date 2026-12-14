@@ -25,6 +25,8 @@ import { firmarToken, verificarToken } from './token-pagina';
 
 type Tx = Prisma.TransactionClient;
 const LIM = 500;
+/** Vigencia del token de página: una carga inicial normal dura segundos. */
+const VIGENCIA_TOKEN_MS = 3_600_000;
 const ROLES_PERSONAL: Rol[] = ['DOCTOR', 'ASISTENTE_ENCARGADA', 'ASISTENTE'];
 const cursorInvalido = (detalle?: Record<string, unknown>) =>
   errorAgenda(
@@ -82,7 +84,7 @@ export class PullService {
     dispositivoId?: string,
   ) {
     exigirOperacion(actor.rol, 'CITA_CREAR');
-    const token = pagina ? this.leerToken(pagina, actor) : null;
+    const token = pagina ? this.leerToken(pagina, actor, dispositivoId) : null;
     const r = await this.conSnapshot(async (tx) => {
       const clinica = await tx.clinica.findUniqueOrThrow({
         where: { id: actor.clinicaId },
@@ -242,14 +244,14 @@ export class PullService {
       }
       const orden = ['citas', 'pacientes', 'cargos', 'pagos'] as const;
       if (llena && ultimaClave)
-        salida.siguiente = this.escribirToken(actor, {
+        salida.siguiente = this.escribirToken(actor, dispositivoId, {
           c: cursor,
           h: hoy,
           s: seccion,
           k: ultimaClave,
         });
       else if (seccion !== 'pagos') {
-        salida.siguiente = this.escribirToken(actor, {
+        salida.siguiente = this.escribirToken(actor, dispositivoId, {
           c: cursor,
           h: hoy,
           s: orden[orden.indexOf(seccion) + 1],
@@ -267,15 +269,28 @@ export class PullService {
     return r;
   }
 
-  private escribirToken(actor: UsuarioAutenticado, t: Omit<Token, 'u'>) {
+  private escribirToken(
+    actor: UsuarioAutenticado,
+    dispositivoId: string | undefined,
+    t: Omit<Token, 'u' | 'd' | 'x'>,
+  ) {
     return firmarToken(this.config.getOrThrow<string>('SYNC_TOKEN_SECRET'), {
       ...t,
       u: actor.id,
+      d: dispositivoId ?? null,
+      x: Date.now() + VIGENCIA_TOKEN_MS,
     });
   }
 
-  /** Token firmado por este servidor y emitido a este mismo usuario (R-1); si no, 422. */
-  private leerToken(p: string, actor: UsuarioAutenticado): Token {
+  /**
+   * Token firmado por este servidor, emitido a este usuario y a este dispositivo, y no caducado
+   * (R-1); si no, 422.
+   */
+  private leerToken(
+    p: string,
+    actor: UsuarioAutenticado,
+    dispositivoId: string | undefined,
+  ): Token {
     const t = verificarToken(
       this.config.getOrThrow<string>('SYNC_TOKEN_SECRET'),
       p,
@@ -285,6 +300,9 @@ export class PullService {
       t !== null &&
       typeof t === 'object' &&
       t.u === actor.id &&
+      t.d === (dispositivoId ?? null) &&
+      typeof t.x === 'number' &&
+      Date.now() <= t.x &&
       typeof t.c === 'string' &&
       /^[0-9a-fA-F-]{36}:\d{1,10}$/.test(t.c) &&
       esFechaValida(t.h) &&
@@ -473,8 +491,10 @@ export class PullService {
 }
 
 interface Token {
-  /** Usuario al que se emitió el token. */
+  /** Usuario y dispositivo a los que se emitió el token, y su caducidad (ms). */
   u: string;
+  d: string | null;
+  x: number;
   c: string;
   h: string;
   s: 'citas' | 'pacientes' | 'cargos' | 'pagos';

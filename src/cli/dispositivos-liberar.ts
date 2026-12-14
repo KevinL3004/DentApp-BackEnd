@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { isUUID } from 'class-validator';
 import { parseArgs } from 'node:util';
 import { AppModule } from '../app.module';
+import { mensajeDeError, UsoError } from './errores-cli';
 import { AuditoriaService } from '../modules/auditoria/auditoria.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { liberarDispositivos } from './dispositivos-liberar.core';
@@ -15,10 +16,10 @@ async function main() {
     options: { usuario: { type: 'string' }, dispositivo: { type: 'string' } },
   });
   if (!values.usuario || !isUUID(values.usuario)) {
-    throw new Error(`Falta --usuario <uuid>. ${USO}`);
+    throw new UsoError(`Falta --usuario <uuid>. ${USO}`);
   }
   if (values.dispositivo !== undefined && !isUUID(values.dispositivo)) {
-    throw new Error(`--dispositivo debe ser un uuid. ${USO}`);
+    throw new UsoError(`--dispositivo debe ser un uuid. ${USO}`);
   }
   const app = await NestFactory.createApplicationContext(AppModule, {
     logger: ['error'],
@@ -37,6 +38,6 @@ async function main() {
 }
 
 main().catch((e: unknown) => {
-  console.error(e instanceof Error ? e.message : 'Error');
+  console.error(mensajeDeError(e));
   process.exit(1);
 });

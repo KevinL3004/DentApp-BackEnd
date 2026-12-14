@@ -240,7 +240,11 @@ export class PushService {
     this.limite.consumir('sync-lotes', actor.id, 1, 30, 60_000);
     this.limite.consumir('sync-ops', actor.id, ops.length, 600, 3_600_000);
 
-    await this.dispositivos.exigirCupo(actor, lote.dispositivoId.toLowerCase());
+    // El cupo se decide (de forma atómica) antes de aplicar nada: un 422 nunca llega tras aplicar.
+    await this.dispositivos.asegurarDispositivo(
+      actor,
+      lote.dispositivoId.toLowerCase(),
+    );
     const disp = await this.dispositivos.leer(
       actor,
       lote.dispositivoId.toLowerCase(),
@@ -307,10 +311,10 @@ export class PushService {
         userAgent: ctx.userAgent,
       });
     }
-    await this.dispositivos.registrarContacto(
-      actor,
-      lote.dispositivoId.toLowerCase(),
-    );
+    // Mejor esfuerzo: el lote ya se aplicó; si el candado del cupo tarda, el próximo pull actualiza el contacto.
+    await this.dispositivos
+      .registrarContacto(actor, lote.dispositivoId.toLowerCase())
+      .catch(() => undefined);
     return {
       resultados,
       servidorAhora: new Date().toISOString(),

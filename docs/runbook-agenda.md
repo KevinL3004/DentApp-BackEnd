@@ -41,5 +41,5 @@ Para deshacer toda la agenda: lo anterior y, después, `DROP TRIGGER` de `*_camb
   npm run dispositivos:liberar -- --usuario <uuid> --dispositivo <uuid>   # uno solo
   # producción: node dist/cli/dispositivos-liberar.js --usuario ...
   ```
-  Borra las filas de `dispositivos_sync` (el teléfono vuelve a registrarse en su siguiente pull y hace carga inicial si pierde el cursor) y audita `SYNC_DISPOSITIVO_LIBERADO` con origen CLI y la cantidad, sin identificadores del dispositivo. No cierra la sesión del usuario: para eso, desactivarlo o cerrar sesiones desde administración.
+  Si falla, el comando imprime solo la clase y el código del error (nunca el mensaje, que puede traer datos); el detalle está en los registros del servidor. Borra las filas de `dispositivos_sync` (el teléfono vuelve a registrarse en su siguiente pull y hace carga inicial si pierde el cursor) y audita `SYNC_DISPOSITIVO_LIBERADO` con origen CLI y la cantidad, sin identificadores del dispositivo. No cierra la sesión del usuario: para eso, desactivarlo o cerrar sesiones desde administración.
 - `SYNC_TOKEN_SECRET` (obligatoria): clave HMAC del token de página de la carga inicial; generarla con `openssl rand -base64 32`. Rotarla invalida solo los tokens en vuelo.

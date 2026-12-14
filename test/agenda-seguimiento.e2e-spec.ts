@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { liberarDispositivos } from '../src/cli/dispositivos-liberar.core';
 import { AuditoriaService } from '../src/modules/auditoria/auditoria.service';
+import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  firmarToken,
+  verificarToken,
+} from '../src/modules/sincronizacion/token-pagina';
 import { Contexto, crearApp } from './helpers/app';
 import {
   api,
@@ -215,5 +220,190 @@ describe('Agenda: seguimiento (e2e)', () => {
         void motivos;
       },
     );
+  });
+
+  describe('token de página: dispositivo y caducidad', () => {
+    it('un token de otro dispositivo o caducado → 422 CURSOR_INVALIDO', async () => {
+      const secreto = process.env.SYNC_TOKEN_SECRET!;
+      const disp = randomUUID();
+      const primera = cuerpo(await pull('encargada', disp).expect(200));
+      const carga = verificarToken(
+        secreto,
+        primera.siguiente as string,
+      ) as Record<string, unknown>;
+      expect(carga.d).toBe(disp);
+      expect(carga.x as number).toBeGreaterThan(Date.now());
+      expect(carga.x as number).toBeLessThanOrEqual(Date.now() + 3_600_000);
+      await pull(
+        'encargada',
+        disp,
+        `/sync/inicial?pagina=${primera.siguiente}`,
+      ).expect(200);
+      // otro dispositivo del mismo usuario
+      const otro = await pull(
+        'encargada',
+        randomUUID(),
+        `/sync/inicial?pagina=${primera.siguiente}`,
+      ).expect(422);
+      expect(cuerpo(otro).codigo).toBe('CURSOR_INVALIDO');
+      // caducado (firmado con el secreto real pero con la caducidad vencida)
+      const vencido = firmarToken(secreto, { ...carga, x: Date.now() - 1 });
+      const r = await pull(
+        'encargada',
+        disp,
+        `/sync/inicial?pagina=${vencido}`,
+      ).expect(422);
+      expect(cuerpo(r).codigo).toBe('CURSOR_INVALIDO');
+    });
+  });
+
+  describe('el cupo de dispositivos se decide antes de aplicar el lote', () => {
+    it('un push desde un dispositivo nuevo sin cupo → 422 y ninguna operación se aplica', async () => {
+      const usuarioId = e.a.usuarios.asistente.id;
+      const ya = await ctx.prisma.dispositivoSync.count({
+        where: { usuarioId },
+      });
+      for (let i = ya; i < 10; i++)
+        await pull('asistente', randomUUID()).expect(200);
+      const cfg = cuerpo(await api(e, 'doctor').get('/agenda/configuracion'));
+      const origen = cfg.catalogos.ORIGEN_PACIENTE[1].id;
+      const pid = nuevoId();
+      const nuevoDisp = randomUUID();
+      const c = cuerpo(await pull('asistente', e.disp).expect(200))
+        .cursor as string;
+      const r = await api(e, 'asistente').post('/sync/operaciones', {
+        dispositivoId: nuevoDisp,
+        cursorBase: c,
+        operaciones: [
+          {
+            opId: nuevoId(),
+            tipo: 'PACIENTE_CREAR',
+            entidadId: pid,
+            sinRed: false,
+            datos: {
+              nombres: 'Sin',
+              apellidos: 'Cupo',
+              telefono: '+50255119999',
+              origenId: origen,
+            },
+          },
+        ],
+      });
+      expect(r.status).toBe(422);
+      expect(cuerpo(r).codigo).toBe('DEMASIADOS_DISPOSITIVOS');
+      expect(await ctx.prisma.paciente.count({ where: { id: pid } })).toBe(0);
+      expect(
+        await ctx.prisma.dispositivoSync.count({
+          where: { dispositivoId: nuevoDisp },
+        }),
+      ).toBe(0);
+    });
+
+    it('dos lotes simultáneos desde dispositivos nuevos con un solo cupo libre: uno se aplica y el otro recibe 422 sin aplicarse', async () => {
+      const usuarioId = e.a.usuarios.encargada.id;
+      await liberarDispositivos(
+        ctx.prisma,
+        ctx.app.get(AuditoriaService),
+        usuarioId,
+      );
+      const c = cuerpo(await pull('encargada', randomUUID()).expect(200))
+        .cursor as string;
+      for (let i = 0; i < 8; i++)
+        await pull('encargada', randomUUID()).expect(200); // 9 activos: queda un cupo
+      const cfg = cuerpo(await api(e, 'doctor').get('/agenda/configuracion'));
+      const origen = cfg.catalogos.ORIGEN_PACIENTE[2].id;
+      const lote = (pid: string, disp: string) =>
+        api(e, 'encargada').post('/sync/operaciones', {
+          dispositivoId: disp,
+          cursorBase: c,
+          operaciones: [
+            {
+              opId: nuevoId(),
+              tipo: 'PACIENTE_CREAR',
+              entidadId: pid,
+              sinRed: false,
+              datos: {
+                nombres: 'Carrera',
+                apellidos: 'Cupo',
+                telefono: `+5025511${Math.floor(Math.random() * 9000 + 1000)}`,
+                origenId: origen,
+              },
+            },
+          ],
+        });
+      const [p1, p2] = [nuevoId(), nuevoId()];
+      const rs = await Promise.all([
+        lote(p1, randomUUID()),
+        lote(p2, randomUUID()),
+      ]);
+      expect(rs.map((r) => r.status).sort()).toEqual([200, 422]);
+      const aplicados = await ctx.prisma.paciente.count({
+        where: { id: { in: [p1, p2] } },
+      });
+      expect(aplicados).toBe(1);
+      expect(
+        await ctx.prisma.dispositivoSync.count({ where: { usuarioId } }),
+      ).toBe(10);
+    });
+
+    it('un dispositivo ya registrado conserva su último contacto al empezar el lote (realizadaEn sigue acotado)', async () => {
+      const antes = await ctx.prisma.dispositivoSync.findFirstOrThrow({
+        where: { usuarioId: e.a.usuarios.asistente.id, dispositivoId: e.disp },
+      });
+      const c = cuerpo(await pull('asistente', e.disp).expect(200))
+        .cursor as string;
+      const t0 = Date.now();
+      await api(e, 'asistente')
+        .post('/sync/operaciones', {
+          dispositivoId: e.disp,
+          cursorBase: c,
+          operaciones: [
+            {
+              opId: nuevoId(),
+              tipo: 'CITA_ATENDER',
+              entidadId: nuevoId(),
+              versionEsperada: 1,
+              sinRed: false,
+              datos: {},
+            },
+          ],
+        })
+        .expect(200);
+      const despues = await ctx.prisma.dispositivoSync.findFirstOrThrow({
+        where: { id: antes.id },
+      });
+      expect(despues.ultimoContactoEn.getTime()).toBeGreaterThanOrEqual(
+        t0 - 5000,
+      );
+    });
+  });
+
+  describe('timeout del cupo de dispositivos → 503 REINTENTAR', () => {
+    it('si otra transacción retiene el candado del usuario, responde 503 con Retry-After en vez de un error genérico', async () => {
+      const usuarioId = e.a.usuarios.doctor.id;
+      const prisma = ctx.app.get(PrismaService);
+      let soltar!: () => void;
+      const compuerta = new Promise<void>((r) => (soltar = r));
+      let dentro!: () => void;
+      const adentro = new Promise<void>((r) => (dentro = r));
+      const reten = prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`dispositivos:${usuarioId}`}, 0))`;
+          dentro();
+          await compuerta;
+        },
+        { timeout: 30_000 },
+      );
+      await adentro;
+      try {
+        const r = await pull('doctor', randomUUID());
+        expect(r.status).toBe(503);
+        expect(cuerpo(r).codigo).toBe('REINTENTAR');
+        expect(r.headers['retry-after']).toBe('2');
+      } finally {
+        soltar();
+        await reten;
+      }
+    }, 60_000);
   });
 });
