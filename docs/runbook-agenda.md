@@ -35,4 +35,11 @@ Para deshacer toda la agenda: lo anterior y, después, `DROP TRIGGER` de `*_camb
 
 ## 3. Datos que crecen (pendiente)
 - `sync_operaciones` **no se purga** (un teléfono puede reenviar semanas después). El plazo mínimo de purga debe ser mayor que lo que un pendiente puede vivir en un teléfono; se decide con un ADR cuando el volumen lo pida (estimación: decenas de MB al año por clínica).
-- `dispositivos_sync`: máximo 10 dispositivos por usuario (422 `DEMASIADOS_DISPOSITIVOS`). Para liberar cupo (teléfono perdido): `UPDATE dispositivos_sync SET "borradoEn" = now() WHERE ...` no basta (el cupo cuenta filas); se borra la fila del dispositivo con un `DELETE` manual autorizado.
+- `dispositivos_sync`: máximo 10 dispositivos **activos** por usuario (422 `DEMASIADOS_DISPOSITIVOS`); uno sin contacto en 90 días no cuenta. Para liberar cupo antes (teléfono perdido o robado):
+  ```bash
+  npm run dispositivos:liberar -- --usuario <uuid>                    # todos los dispositivos del usuario
+  npm run dispositivos:liberar -- --usuario <uuid> --dispositivo <uuid>   # uno solo
+  # producción: node dist/cli/dispositivos-liberar.js --usuario ...
+  ```
+  Borra las filas de `dispositivos_sync` (el teléfono vuelve a registrarse en su siguiente pull y hace carga inicial si pierde el cursor) y audita `SYNC_DISPOSITIVO_LIBERADO` con origen CLI y la cantidad, sin identificadores del dispositivo. No cierra la sesión del usuario: para eso, desactivarlo o cerrar sesiones desde administración.
+- `SYNC_TOKEN_SECRET` (obligatoria): clave HMAC del token de página de la carga inicial; generarla con `openssl rand -base64 32`. Rotarla invalida solo los tokens en vuelo.
