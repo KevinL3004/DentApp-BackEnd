@@ -92,6 +92,10 @@ class EnvironmentVariables {
   @EsBase64DeBytes(32, false)
   JWT_SECRET!: string;
 
+  /** Clave HMAC del token de página de /sync/inicial: base64 de al menos 32 bytes. */
+  @EsBase64DeBytes(32, false)
+  SYNC_TOKEN_SECRET!: string;
+
   @IsInt()
   @Min(60)
   JWT_ACCESS_TTL_S: number = 900;
