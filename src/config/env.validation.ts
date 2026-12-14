@@ -132,6 +132,12 @@ class EnvironmentVariables {
   @Min(1)
   LOGIN_BLOQUEO_MIN: number = 15;
 
+  /** Peticiones por minuto y por IP a POST /auth/refresh (separado del límite del login). */
+  @IsInt()
+  @Min(1)
+  @Max(600)
+  REFRESH_LIMITE_POR_MIN: number = 30;
+
   /** Segundos de gracia para reenviar un refresh ya usado (respuesta perdida); 0 lo desactiva. */
   @IsInt()
   @Min(0)

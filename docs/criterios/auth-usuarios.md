@@ -36,7 +36,7 @@ Marcas: **[APROBADO]** = sale de requisitos.md o de una decisión previa · **(P
 ### HU-4 Bloqueo
 - **AU-15** 5 fallos seguidos (contraseña o MFA) → bloqueo 15 min, mensaje genérico, auditado (P10).
 - **AU-16** Desbloqueo manual por usuario autorizado (RN-07), auditado.
-- **AU-17** Límite de peticiones de login por IP (throttler).
+- **AU-17** Límite de peticiones de login (y de MFA) por IP (throttler): 10 por minuto. **`POST /auth/refresh` tiene su propio límite por IP, `REFRESH_LIMITE_POR_MIN` (30 por defecto, 1–600), separado del login**: la web hace un refresh en cada carga completa y con el tope del login (10/min) unas 10 recargas por minuto la dejaban «sin conexión» (429). El refresh sigue exigiendo un token opaco válido, así que no debilita la protección del login. Un 429 responde `{statusCode, codigo: 'DEMASIADOS_INTENTOS', mensaje}` con `Retry-After`.
 
 ### HU-5 Gestión de usuarios
 - **AU-18** Alta (nombre, correo, rol, colegiado si DOCTOR) en la misma clínica, con contraseña temporal o enlace (P6); primer ingreso obliga a cambiar contraseña y configurar MFA.

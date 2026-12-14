@@ -19,6 +19,7 @@ import { errorApi, noAutorizado } from '../../common/error-api';
 import {
   COOKIE_REFRESH,
   LIMITE_LOGIN,
+  LIMITE_REFRESH,
   ROLES_PERSONAL,
   RUTA_COOKIE_REFRESH,
 } from './auth.constants';
@@ -142,7 +143,7 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle(LIMITE_LOGIN)
+  @Throttle(LIMITE_REFRESH)
   @HttpCode(200)
   @Post('refresh')
   async refrescar(

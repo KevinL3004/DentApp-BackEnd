@@ -407,3 +407,46 @@ describe('Agenda: seguimiento (e2e)', () => {
     }, 60_000);
   });
 });
+
+describe('POST /auth/refresh: límite propio (REFRESH_LIMITE_POR_MIN)', () => {
+  let ctx: Contexto;
+  beforeAll(async () => {
+    ctx = await crearApp();
+  });
+  afterAll(() => ctx.app.close());
+
+  const refresh = (ip: string) =>
+    ctx
+      .http()
+      .post('/api/v1/auth/refresh')
+      .set('X-Forwarded-For', ip)
+      .send({ refreshToken: 'token-inexistente' });
+  const login = (ip: string) =>
+    ctx.http().post('/api/v1/auth/login').set('X-Forwarded-For', ip).send({
+      correo: 'nadie@prueba.gt',
+      password: 'x',
+      cliente: 'MOVIL',
+      dispositivoId: randomUUID(),
+    });
+
+  it('admite 30 refresh por minuto y por IP (no 10) y responde 429 al pasar; el login sigue en 10', async () => {
+    const ip = '10.77.1.1';
+    const estados: number[] = [];
+    for (let i = 0; i < 32; i++) estados.push((await refresh(ip)).status);
+    expect(estados.slice(0, 30).every((s) => s === 401)).toBe(true); // 401 por token inválido, no 429
+    expect(estados.slice(30).every((s) => s === 429)).toBe(true);
+    const lim = await refresh(ip);
+    expect(cuerpo(lim)).toMatchObject({
+      statusCode: 429,
+      codigo: 'DEMASIADOS_INTENTOS',
+    });
+    expect(lim.headers['retry-after']).toBeDefined();
+    // el contador del refresh no consume el del login (rutas separadas) y el login mantiene su tope de 10
+    const ip2 = '10.77.2.2';
+    const l: number[] = [];
+    for (let i = 0; i < 12; i++) l.push((await login(ip2)).status);
+    expect(l.slice(0, 10).every((s) => s !== 429)).toBe(true);
+    expect(l[10]).toBe(429);
+    expect((await refresh(ip2)).status).toBe(401);
+  });
+});
