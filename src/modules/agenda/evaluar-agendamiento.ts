@@ -250,6 +250,9 @@ export async function exigirCupoConflictos(
         creadoPorId: p.actor.id,
         conflicto: true,
         borradoEn: null,
+        // Los bloqueos importados de Google no cuentan: una importación con muchos choques no debe
+        // dejar sin cupo al usuario que la inició para sus propios conflictos sin red.
+        origen: { not: 'GOOGLE' },
       },
     }),
   ]);

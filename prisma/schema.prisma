@@ -29,28 +29,30 @@ enum Cliente {
 }
 
 model Clinica {
-  id               String    @id @default(uuid()) @db.Uuid
-  nombre           String
-  logoUrl          String?
-  direccion        String?
-  telefono         String?
-  moneda           String    @default("GTQ")
-  zonaHoraria      String    @default("America/Guatemala")
-  montoAnticipo    Decimal   @default(200) @db.Decimal(10, 2)
-  montoCancelacion Decimal   @default(100) @db.Decimal(10, 2)
+  id                 String    @id @default(uuid()) @db.Uuid
+  nombre             String
+  logoUrl            String?
+  direccion          String?
+  telefono           String?
+  moneda             String    @default("GTQ")
+  zonaHoraria        String    @default("America/Guatemala")
+  montoAnticipo      Decimal   @default(200) @db.Decimal(10, 2)
+  montoCancelacion   Decimal   @default(100) @db.Decimal(10, 2)
   /// AG-76: true hasta que se guarde por primera vez el horario de la clínica.
-  horarioProvisional Boolean @default(true)
-  creadoEn         DateTime  @default(now())
-  actualizadoEn    DateTime  @updatedAt
-  version          Int       @default(1)
-  borradoEn        DateTime?
+  horarioProvisional Boolean   @default(true)
+  creadoEn           DateTime  @default(now())
+  actualizadoEn      DateTime  @updatedAt
+  version            Int       @default(1)
+  borradoEn          DateTime?
 
-  usuarios     Usuario[]
-  auditoria    Auditoria[]
-  sesiones     Sesion[]
-  syncContador SyncContador?
-  pacientes    Paciente[]
-  citas        Cita[]
+  usuarios          Usuario[]
+  auditoria         Auditoria[]
+  sesiones          Sesion[]
+  syncContador      SyncContador?
+  pacientes         Paciente[]
+  citas             Cita[]
+  googleConexion    GoogleConexion?
+  googleImportacion GoogleImportacion?
 
   @@map("clinicas")
 }
@@ -77,15 +79,18 @@ model Usuario {
   mfaSecretoCifrado        String? // AES-256-GCM, ver src/modules/auth/cripto.ts
   mfaUltimoPaso            Int? // último paso TOTP aceptado (no se reutiliza)
   /// Cursor de sincronización (lo asigna un trigger solo si cambian nombre, rol o borradoEn).
-  cambioSeq Int @default(0)
+  cambioSeq                Int       @default(0)
 
-  clinica             Clinica              @relation(fields: [clinicaId], references: [id])
+  clinica             Clinica                  @relation(fields: [clinicaId], references: [id])
   sesiones            Sesion[]
   codigosRecuperacion CodigoRecuperacion[]
-  citasDoctor         Cita[]               @relation("CitaDoctor")
-  bloqueosDoctor      Bloqueo[]            @relation("BloqueoDoctor")
-  bloqueosCreados     Bloqueo[]            @relation("BloqueoCreador")
+  citasDoctor         Cita[]                   @relation("CitaDoctor")
+  bloqueosDoctor      Bloqueo[]                @relation("BloqueoDoctor")
+  bloqueosCreados     Bloqueo[]                @relation("BloqueoCreador")
   horariosDoctor      HorarioAtencion[]
+  googleConexiones    GoogleConexion[]
+  googleCalendarios   GoogleCalendarioDoctor[]
+  googleImportaciones GoogleImportacion[]
 
   @@unique([correo])
   @@unique([id, clinicaId])
@@ -344,51 +349,51 @@ model Paciente {
 }
 
 model Cita {
-  id                        String                @id @db.Uuid // lo genera el cliente
-  clinicaId                 String                @db.Uuid
-  pacienteId                String                @db.Uuid
-  doctorId                  String                @db.Uuid
-  sillonId                  String?               @db.Uuid
-  inicio                    DateTime // UTC, segundos = 0
-  fin                       DateTime // = inicio + duracionMin (CHECK)
-  duracionMin               Int // 15..240, múltiplo de 15 (CHECK)
-  motivo                    String?               @db.VarChar(120) // no clínico (P19)
-  estado                    EstadoCita            @default(AGENDADA)
-  estadoCambiadoEn          DateTime              @default(now())
-  estadoCambiadoPorId       String                @db.Uuid
-  canal                     CanalCita             @default(MOVIL)
-  creadoPorId               String                @db.Uuid
-  esPrimeraCita             Boolean // paciente nuevo al crearla (BI)
-  registroTardio            Boolean               @default(false)
-  fueraDeHorario            Boolean               @default(false)
-  sobrecupo                 Boolean               @default(false)
-  sobrecupoMotivo           String?               @db.VarChar(200)
-  conflicto                 ConflictoCita?
-  reprogramaciones          Int                   @default(0)
-  reprogramadaDesdeId       String?               @db.Uuid
-  confirmacionRespuesta     RespuestaConfirmacion @default(SIN_RESPUESTA)
-  confirmacionMedio         MedioContacto?
-  confirmacionEn            DateTime?
-  confirmacionPorId         String?               @db.Uuid
-  confirmacionJustificacion String?               @db.VarChar(300)
-  canceladaPor              CanceladaPor?
-  motivoCancelacionId       String?               @db.Uuid
-  motivoCancelacionTexto    String?               @db.VarChar(200)
-  anticipacionHoras         Int?
-  canceladaEn               DateTime?
-  noAsistioJustificacion    String?               @db.VarChar(300)
-  correccionMotivo          String?               @db.VarChar(200)
-  avisoEstado               EstadoAviso           @default(NO_REQUIERE)
-  avisoMotivo               MotivoAviso?
-  avisoMedio                MedioContacto?
-  avisoEn                   DateTime?
-  avisoPorId                String?               @db.Uuid
-  avisoSinConsentimientoWhatsapp Boolean          @default(false)
-  creadoEn                  DateTime              @default(now())
-  actualizadoEn             DateTime              @updatedAt
-  version                   Int                   @default(1)
-  borradoEn                 DateTime?
-  cambioSeq                 Int                   @default(0)
+  id                             String                @id @db.Uuid // lo genera el cliente
+  clinicaId                      String                @db.Uuid
+  pacienteId                     String                @db.Uuid
+  doctorId                       String                @db.Uuid
+  sillonId                       String?               @db.Uuid
+  inicio                         DateTime // UTC, segundos = 0
+  fin                            DateTime // = inicio + duracionMin (CHECK)
+  duracionMin                    Int // 15..240, múltiplo de 15 (CHECK)
+  motivo                         String?               @db.VarChar(120) // no clínico (P19)
+  estado                         EstadoCita            @default(AGENDADA)
+  estadoCambiadoEn               DateTime              @default(now())
+  estadoCambiadoPorId            String                @db.Uuid
+  canal                          CanalCita             @default(MOVIL)
+  creadoPorId                    String                @db.Uuid
+  esPrimeraCita                  Boolean // paciente nuevo al crearla (BI)
+  registroTardio                 Boolean               @default(false)
+  fueraDeHorario                 Boolean               @default(false)
+  sobrecupo                      Boolean               @default(false)
+  sobrecupoMotivo                String?               @db.VarChar(200)
+  conflicto                      ConflictoCita?
+  reprogramaciones               Int                   @default(0)
+  reprogramadaDesdeId            String?               @db.Uuid
+  confirmacionRespuesta          RespuestaConfirmacion @default(SIN_RESPUESTA)
+  confirmacionMedio              MedioContacto?
+  confirmacionEn                 DateTime?
+  confirmacionPorId              String?               @db.Uuid
+  confirmacionJustificacion      String?               @db.VarChar(300)
+  canceladaPor                   CanceladaPor?
+  motivoCancelacionId            String?               @db.Uuid
+  motivoCancelacionTexto         String?               @db.VarChar(200)
+  anticipacionHoras              Int?
+  canceladaEn                    DateTime?
+  noAsistioJustificacion         String?               @db.VarChar(300)
+  correccionMotivo               String?               @db.VarChar(200)
+  avisoEstado                    EstadoAviso           @default(NO_REQUIERE)
+  avisoMotivo                    MotivoAviso?
+  avisoMedio                     MedioContacto?
+  avisoEn                        DateTime?
+  avisoPorId                     String?               @db.Uuid
+  avisoSinConsentimientoWhatsapp Boolean               @default(false)
+  creadoEn                       DateTime              @default(now())
+  actualizadoEn                  DateTime              @updatedAt
+  version                        Int                   @default(1)
+  borradoEn                      DateTime?
+  cambioSeq                      Int                   @default(0)
 
   clinica           Clinica          @relation(fields: [clinicaId], references: [id])
   paciente          Paciente         @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
@@ -602,4 +607,105 @@ model DispositivoSync {
 
   @@unique([clinicaId, usuarioId, dispositivoId])
   @@map("dispositivos_sync")
+}
+
+// =====================================================================================
+// Google Calendar: SOLO importación única (Kevin, 2026-12-17). No hay espejo DentApp → Google.
+// Los tokens viven cifrados solo mientras dura la importación; al terminar con éxito se revoca el
+// permiso en Google y se borran (minimización de datos). Tablas técnicas: no se sincronizan con el
+// móvil, por lo que no llevan `cambioSeq` ni `borradoEn` (desconectar borra de verdad los tokens).
+// =====================================================================================
+
+enum EstadoConexionGoogle {
+  ACTIVA
+  REVOCADA // Google rechazó el refresh token (invalid_grant): hay que reconectar
+}
+
+enum ModoCalendarioGoogle {
+  POR_DOCTOR
+  CLINICA
+}
+
+enum EstadoImportacionGoogle {
+  PENDIENTE
+  EN_CURSO
+  TERMINADA
+  FALLIDA
+}
+
+/// Una conexión por clínica (RN-GC-1).
+model GoogleConexion {
+  id                      String               @id @default(uuid()) @db.Uuid
+  clinicaId               String               @unique @db.Uuid
+  cuentaCorreo            String               @db.VarChar(254)
+  /// AES-256-GCM con AAD `google:<clinicaId>:<id>`; ver src/modules/google/tokens.service.ts.
+  refreshTokenCifrado     String
+  llaveVersion            Int
+  scopes                  String               @db.VarChar(300)
+  estado                  EstadoConexionGoogle @default(ACTIVA)
+  modo                    ModoCalendarioGoogle @default(POR_DOCTOR)
+  calendarioClinicaId     String?              @db.VarChar(1024)
+  calendarioClinicaNombre String?              @db.VarChar(255)
+  conectadoEn             DateTime
+  conectadoPorId          String               @db.Uuid
+  creadoEn                DateTime             @default(now())
+  actualizadoEn           DateTime             @updatedAt
+  version                 Int                  @default(1)
+
+  clinica      Clinica                  @relation(fields: [clinicaId], references: [id])
+  conectadoPor Usuario                  @relation(fields: [conectadoPorId, clinicaId], references: [id, clinicaId])
+  calendarios  GoogleCalendarioDoctor[]
+
+  @@map("google_conexiones")
+}
+
+/// Calendario elegido para un doctor (solo con modo POR_DOCTOR).
+model GoogleCalendarioDoctor {
+  id               String   @id @default(uuid()) @db.Uuid
+  clinicaId        String   @db.Uuid
+  conexionId       String   @db.Uuid
+  doctorId         String   @db.Uuid
+  calendarioId     String   @db.VarChar(1024)
+  calendarioNombre String   @db.VarChar(255)
+  creadoEn         DateTime @default(now())
+  actualizadoEn    DateTime @updatedAt
+  version          Int      @default(1)
+
+  conexion GoogleConexion @relation(fields: [conexionId], references: [id], onDelete: Cascade)
+  doctor   Usuario        @relation(fields: [doctorId, clinicaId], references: [id, clinicaId])
+
+  @@unique([clinicaId, doctorId])
+  @@index([conexionId])
+  @@map("google_calendarios_doctor")
+}
+
+/// Una importación por clínica, para siempre (GC-06). No depende de la conexión: sobrevive a desconectar.
+model GoogleImportacion {
+  id             String                  @id @default(uuid()) @db.Uuid
+  clinicaId      String                  @unique @db.Uuid
+  estado         EstadoImportacionGoogle @default(PENDIENTE)
+  iniciadaPorId  String                  @db.Uuid
+  ventanaDesde   DateTime
+  ventanaHasta   DateTime
+  /// Foto de la configuración: [{ calendarioId, doctorId | null }].
+  calendarios    Json
+  indice         Int                     @default(0)
+  pageToken      String?                 @db.VarChar(2048)
+  importados     Int                     @default(0)
+  enConflicto    Int                     @default(0)
+  omitidos       Int                     @default(0)
+  intentos       Int                     @default(0)
+  proximoIntento DateTime                @default(now())
+  bloqueadoHasta DateTime?
+  errorCodigo    String?                 @db.VarChar(40)
+  terminadaEn    DateTime?
+  creadoEn       DateTime                @default(now())
+  actualizadoEn  DateTime                @updatedAt
+  version        Int                     @default(1)
+
+  clinica     Clinica @relation(fields: [clinicaId], references: [id])
+  iniciadaPor Usuario @relation(fields: [iniciadaPorId, clinicaId], references: [id, clinicaId])
+
+  @@index([estado, proximoIntento])
+  @@map("google_importaciones")
 }

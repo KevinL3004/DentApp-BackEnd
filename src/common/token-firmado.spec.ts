@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { firmarToken, verificarToken } from './token-pagina';
+import { firmarToken, verificarToken } from './token-firmado';
 
 const secreto = randomBytes(32).toString('base64');
 const carga = { c: 'x', h: '2026-12-01', s: 'citas', k: null, u: 'usuario-1' };
