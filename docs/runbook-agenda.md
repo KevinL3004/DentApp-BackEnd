@@ -43,3 +43,19 @@ Para deshacer toda la agenda: lo anterior y, después, `DROP TRIGGER` de `*_camb
   ```
   Si falla, el comando imprime solo la clase y el código del error (nunca el mensaje, que puede traer datos); el detalle está en los registros del servidor. Borra las filas de `dispositivos_sync` (el teléfono vuelve a registrarse en su siguiente pull y hace carga inicial si pierde el cursor) y audita `SYNC_DISPOSITIVO_LIBERADO` con origen CLI y la cantidad, sin identificadores del dispositivo. No cierra la sesión del usuario: para eso, desactivarlo o cerrar sesiones desde administración.
 - `SYNC_TOKEN_SECRET` (obligatoria): clave HMAC del token de página de la carga inicial; generarla con `openssl rand -base64 32`. Rotarla invalida solo los tokens en vuelo.
+
+## 4. Google Calendar (solo importación única)
+### 4.1 Configurar Google Cloud (acción de Kevin, modo «prueba»)
+1. En <https://console.cloud.google.com/> crea un proyecto «DentApp» y habilita **Google Calendar API**.
+2. «Pantalla de consentimiento de OAuth» (Google Auth Platform → «Público»): tipo **Externo**, estado **En prueba**; añade como usuarios de prueba los correos Gmail que vayan a conectar. En «Acceso a datos» añade exactamente los scopes `https://www.googleapis.com/auth/calendar.calendarlist.readonly` y `https://www.googleapis.com/auth/calendar.events.readonly` (solo lectura).
+3. «Clientes» → «Crear cliente» → **Aplicación web**. URI de redireccionamiento autorizado: la de `GOOGLE_REDIRECT_URI` (local: `http://localhost:3001/api/v1/agenda/google/callback`).
+4. Copia el ID y el secreto **directamente** al `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), nunca al chat ni a git. Genera `GOOGLE_TOKEN_KEY` con `openssl rand -base64 32`. Define `GOOGLE_REDIRECT_URI` y `GOOGLE_RETORNO_WEB` (su origen debe estar en `CORS_ORIGINS`).
+5. Al conectar, Google mostrará «Google no verificó esta app» → «Continuar» (normal en prueba). Como no se guarda acceso permanente (se revoca al terminar la importación), la caducidad de 7 días del modo prueba solo importa si la importación queda a medias.
+6. La cookie del nonce exige que la web y la API compartan *site* en producción (p. ej. `app.dentapp.gt` y `api.dentapp.gt`).
+
+### 4.2 Operación
+- **Estado**: `GET /api/v1/agenda/google` (gestores). La importación avanza sola en segundo plano; con `GOOGLE_WORKER_ACTIVO=false` no corre.
+- **Se quedó a medias o falló**: la web ofrece «Reintentar importación» (solo si está `FALLIDA`); no duplica (ids deterministas). Si el permiso caducó o lo revocaron (`REVOCADA`), basta reconectar la misma cuenta.
+- **Rotar `GOOGLE_TOKEN_KEY`**: sube `GOOGLE_TOKEN_KEY_VERSION`, pon la llave vieja en `GOOGLE_TOKEN_KEY_ANTERIOR` y la nueva en `GOOGLE_TOKEN_KEY`; los tokens se re-cifran al siguiente refresh. Como los tokens viven solo durante una importación, lo habitual es esperar a que no haya ninguna en curso.
+- **Rollback de la migración** `20261217000000_google_importacion` (los bloqueos importados, `origen = GOOGLE`, se quedan en `bloqueos`): `DROP TABLE google_calendarios_doctor, google_importaciones, google_conexiones;` `DROP TYPE "EstadoConexionGoogle", "ModoCalendarioGoogle", "EstadoImportacionGoogle";` y `DELETE FROM _prisma_migrations WHERE migration_name = '20261217000000_google_importacion';`.
+- **Respaldo**: ningún respaldo contiene tokens en claro (están cifrados y se borran al terminar); restaurar uno antiguo puede traer una conexión con un token ya revocado: se verá como `REVOCADA`.
