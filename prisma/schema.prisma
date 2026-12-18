@@ -40,6 +40,15 @@ model Clinica {
   montoCancelacion Decimal   @default(100) @db.Decimal(10, 2)
   /// AG-76: true hasta que se guarde por primera vez el horario de la clínica.
   horarioProvisional Boolean @default(true)
+  /// Lanzamiento (portal de pacientes). `portalSlug` forma el enlace/QR `/p/<slug>`; minúsculas, dígitos y guiones.
+  portalActivo     Boolean   @default(false)
+  portalSlug       String?   @unique @db.VarChar(40)
+  portalMediosPago String?   @db.VarChar(1000)
+  portalTelefono   String?   @db.VarChar(12)
+  montoReserva     Decimal   @default(200) @db.Decimal(10, 2)
+  portalAnticipacionMinHoras Int @default(2)
+  /// Sin FK a `archivos` (lo valida el servicio): el logo se incrusta en el PDF del plan.
+  logoArchivoId    String?   @db.Uuid
   creadoEn         DateTime  @default(now())
   actualizadoEn    DateTime  @updatedAt
   version          Int       @default(1)
@@ -51,6 +60,8 @@ model Clinica {
   syncContador SyncContador?
   pacientes    Paciente[]
   citas        Cita[]
+  archivos     Archivo[]
+  solicitudesPortal SolicitudPortal[]
 
   @@map("clinicas")
 }
@@ -64,6 +75,8 @@ model Usuario {
   rol           Rol
   colegiado     String? // número de colegiado (doctores)
   firmaUrl      String?
+  /// Lanzamiento: firma para el PDF del plan (archivo JPEG/PNG); sin FK, lo valida el servicio.
+  firmaArchivoId String?  @db.Uuid
   mfaActivo     Boolean   @default(false)
   creadoEn      DateTime  @default(now())
   actualizadoEn DateTime  @updatedAt
@@ -86,6 +99,8 @@ model Usuario {
   bloqueosDoctor      Bloqueo[]            @relation("BloqueoDoctor")
   bloqueosCreados     Bloqueo[]            @relation("BloqueoCreador")
   horariosDoctor      HorarioAtencion[]
+  notasEvolucion      NotaEvolucion[]    @relation("NotaAutor")
+  planesTratamiento   PlanTratamiento[]  @relation("PlanDoctor")
 
   @@unique([correo])
   @@unique([id, clinicaId])
@@ -160,6 +175,8 @@ model Auditoria {
   /// NULL solo en eventos sin clínica (login con correo inexistente). Única excepción a clinicaId obligatorio.
   clinicaId String?  @db.Uuid
   usuarioId String?  @db.Uuid
+  /// Lanzamiento: actor paciente del portal (usuarioId queda NULL). Sin FK: la bitácora sobrevive al borrado de la cuenta.
+  cuentaPacienteId String? @db.Uuid
   accion    String
   entidad   String
   entidadId String?
@@ -174,6 +191,7 @@ model Auditoria {
   @@index([clinicaId, entidad, entidadId])
   @@index([clinicaId, creadoEn])
   @@index([clinicaId, usuarioId, creadoEn])
+  @@index([cuentaPacienteId, creadoEn])
   @@map("auditoria")
 }
 
@@ -214,6 +232,7 @@ enum MedioContacto {
   LLAMADA
   WHATSAPP
   EN_PERSONA
+  PORTAL // lanzamiento: cita apartada por el paciente desde el portal
 }
 
 enum CanceladaPor {
@@ -250,11 +269,14 @@ enum OrigenRegistro {
 enum TipoCatalogo {
   ORIGEN_PACIENTE
   MOTIVO_CANCELACION
+  MOTIVO_RECHAZO_PLAN // lanzamiento: no viaja en la sincronización con el móvil
 }
 
 enum TipoCargo {
   ANTICIPO
   CANCELACION
+  TRATAMIENTO // lanzamiento: nace al realizar una línea de plan; no viaja en la sincronización
+  RESERVA // lanzamiento: reserva de cita apartada desde el portal (paciente existente)
 }
 
 enum OrigenCargo {
@@ -262,6 +284,8 @@ enum OrigenCargo {
   CANCELACION_PACIENTE
   NO_ASISTIO
   REPROGRAMACION_COMO_CANCELACION
+  PLAN_TRATAMIENTO
+  RESERVA_PORTAL
 }
 
 enum EstadoCargo {
@@ -321,7 +345,19 @@ model Paciente {
   aceptaWhatsappEn    DateTime?
   nota                String?   @db.VarChar(200)
   primeraAtencionEn   DateTime? // 1.ª cita ATENDIDA; null = paciente nuevo (RN-AG-17)
+  /// OBSOLETO (reservado de la agenda): el portal usa `enlaces_portal`. No se escribe; se eliminará con autorización.
   usuarioId           String?   @unique @db.Uuid // portal (RN-AG-39)
+  /// Lanzamiento (perfil). Nada de esto viaja al móvil en la sincronización.
+  /// HMAC-SHA256(DPI_HMAC_KEY, 13 dígitos): índice ciego para buscar y detectar duplicados.
+  dpiHmac             String?   @db.Char(64)
+  /// AES-256-GCM (DATOS_PERSONALES_KEY, AAD `paciente:<id>`); se descifra solo en el perfil.
+  dpiCifrado          String?
+  dpiFinal            String?   @db.Char(4)
+  correo              String?   @db.VarChar(254)
+  ocupacion           String?   @db.VarChar(80)
+  estadoCivil         EstadoCivil?
+  municipioCodigo     String?   @db.VarChar(4)
+  fotoArchivoId       String?   @db.Uuid
   creadoPorId         String    @db.Uuid
   creadoEn            DateTime  @default(now())
   actualizadoEn       DateTime  @updatedAt
@@ -331,11 +367,22 @@ model Paciente {
 
   clinica Clinica         @relation(fields: [clinicaId], references: [id])
   origen  CatalogoEntrada @relation("PacienteOrigen", fields: [origenId, clinicaId], references: [id, clinicaId])
+  foto    Archivo?        @relation("PacienteFoto", fields: [fotoArchivoId, clinicaId], references: [id, clinicaId])
   citas   Cita[]
   cargos  Cargo[]
   pagos   Pago[]
+  tutores TutorPaciente[]
+  archivos Archivo[]      @relation("ArchivoPaciente")
+  historia HistoriaClinica?
+  notas   NotaEvolucion[]
+  planes  PlanTratamiento[]
+  enlacesPortal EnlacePortal[]
+  solicitudesPortal SolicitudPortal[]
+  comprobantesPortal ComprobantePortal[]
 
   @@unique([id, clinicaId])
+  /// Un DPI por clínica (PE-03). El índice parcial lo declara Prisma y vive en la migración `perfil_archivos`.
+  @@unique([clinicaId, dpiHmac], where: raw("\"dpiHmac\" IS NOT NULL AND \"borradoEn\" IS NULL"), map: "paciente_dpi_unico")
   @@index([clinicaId, telefono])
   @@index([clinicaId, cambioSeq])
   // H-12: búsqueda por trigramas (la extensión pg_trgm se crea en la migración).
@@ -398,6 +445,8 @@ model Cita {
   reprogramadaDesde Cita?            @relation("CitaReprogramada", fields: [reprogramadaDesdeId, clinicaId], references: [id, clinicaId])
   reprogramadas     Cita[]           @relation("CitaReprogramada")
   cargos            Cargo[]
+  notasEvolucion    NotaEvolucion[]
+  comprobantesPortal ComprobantePortal[]
 
   @@unique([id, clinicaId])
   @@index([clinicaId, inicio])
@@ -406,7 +455,7 @@ model Cita {
   @@index([clinicaId, cambioSeq])
   @@index([clinicaId, conflicto], where: raw("\"conflicto\" IS NOT NULL"))
   // Consultas de solape y espacios: solo citas activas (B-I1 de la revisión de BD).
-  @@index([clinicaId, inicio], where: raw("(\"estado\" = 'AGENDADA' OR \"estado\" = 'CONFIRMADA') AND \"borradoEn\" IS NULL"), map: "citas_activas_inicio_idx")
+  @@index([clinicaId, inicio], where: raw("(\"estado\" = 'SOLICITADA' OR \"estado\" = 'AGENDADA' OR \"estado\" = 'CONFIRMADA') AND \"borradoEn\" IS NULL"), map: "citas_activas_inicio_idx")
   @@map("citas")
 }
 
@@ -489,6 +538,7 @@ model CatalogoEntrada {
 
   pacientes       Paciente[] @relation("PacienteOrigen")
   citasCanceladas Cita[]     @relation("CitaMotivoCancelacion")
+  planesRechazados PlanTratamiento[] @relation("PlanMotivoRechazo")
 
   @@unique([clinicaId, catalogo, codigo])
   @@unique([id, clinicaId])
@@ -513,19 +563,29 @@ model Cargo {
   anuladoMotivo   String?     @db.VarChar(200)
   anuladoEn       DateTime?
   generadoPorId   String      @db.Uuid
+  /// Lanzamiento: línea de plan que originó el cargo TRATAMIENTO (uno vigente por línea).
+  planLineaId     String?     @db.Uuid
+  /// Lanzamiento: se fija al atender una cita cuyo ANTICIPO/RESERVA tiene pagos (o si la clínica cancela
+  /// una reserva pagada): sus pagos pasan a contar como crédito (abono). Ver docs/api/lanzamiento.md §Saldo.
+  aplicadoComoAbonoEn DateTime?
   creadoEn        DateTime    @default(now())
   actualizadoEn   DateTime    @updatedAt
   version         Int         @default(1)
   borradoEn       DateTime?
   cambioSeq       Int         @default(0)
 
-  paciente Paciente @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
-  cita     Cita?    @relation(fields: [citaId, clinicaId], references: [id, clinicaId])
-  pagos    Pago[]
+  paciente  Paciente  @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  cita      Cita?     @relation(fields: [citaId, clinicaId], references: [id, clinicaId])
+  planLinea PlanLinea? @relation(fields: [planLineaId, clinicaId], references: [id, clinicaId])
+  pagos     Pago[]
+  comprobantesPortal ComprobantePortal[]
 
   @@unique([id, clinicaId])
   // Un solo anticipo vigente por paciente (P12). ANULADO y RETENIDO no cuentan (H-05).
   @@unique([pacienteId], where: raw("\"tipo\" = 'ANTICIPO' AND \"estado\" <> 'ANULADO' AND \"estado\" <> 'RETENIDO' AND \"borradoEn\" IS NULL"), map: "anticipo_unico_por_paciente")
+  // Lanzamiento: una sola RESERVA vigente por cita y un solo cargo vigente por línea de plan.
+  @@unique([citaId], where: raw("\"tipo\" = 'RESERVA' AND \"estado\" <> 'ANULADO' AND \"estado\" <> 'RETENIDO' AND \"borradoEn\" IS NULL"), map: "reserva_unica_por_cita")
+  @@unique([planLineaId], where: raw("\"estado\" <> 'ANULADO' AND \"borradoEn\" IS NULL"), map: "cargo_unico_por_linea")
   @@index([clinicaId, pacienteId, estado])
   @@index([clinicaId, citaId])
   @@index([clinicaId, cambioSeq])
@@ -536,8 +596,9 @@ model Cargo {
 model Pago {
   id                   String    @id @db.Uuid // UUID v4 del cliente
   clinicaId            String    @db.Uuid
-  cargoId              String    @db.Uuid
-  pacienteId           String    @db.Uuid // derivado por el servidor del cargo
+  /// NULL = abono a cuenta (lanzamiento): no pertenece a un cargo, cuenta como crédito del paciente.
+  cargoId              String?   @db.Uuid
+  pacienteId           String    @db.Uuid // derivado por el servidor del cargo (o indicado en un abono)
   monto                Decimal   @db.Decimal(10, 2)
   pagadoEn             DateTime
   medio                MedioPago
@@ -553,7 +614,7 @@ model Pago {
   borradoEn            DateTime?
   cambioSeq            Int       @default(0)
 
-  cargo    Cargo    @relation(fields: [cargoId, clinicaId], references: [id, clinicaId])
+  cargo    Cargo?   @relation(fields: [cargoId, clinicaId], references: [id, clinicaId])
   paciente Paciente @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
 
   @@unique([clinicaId, medio, referencia], where: raw("\"medio\" <> 'EFECTIVO' AND \"anuladoEn\" IS NULL AND \"borradoEn\" IS NULL"), map: "pago_referencia_unica")
@@ -602,4 +663,644 @@ model DispositivoSync {
 
   @@unique([clinicaId, usuarioId, dispositivoId])
   @@map("dispositivos_sync")
+}
+
+// =====================================================================================
+// Lanzamiento esencial (perfil, historia, plan y cuenta, portal de pacientes).
+// Contrato: docs/api/lanzamiento.md. Migraciones: perfil_archivos, historia_clinica,
+// plan_enums, plan_cuenta y portal (solo aditivas). Todo lo nuevo es solo en línea:
+// NO entra en la sincronización del móvil (sin `cambioSeq`), salvo `RESERVA` y SOLICITADA.
+// SQL manual (CHECK, solo-inserción, constraints de solape) vive en las migraciones.
+// =====================================================================================
+
+enum EstadoCivil {
+  SOLTERO
+  CASADO
+  UNIDO
+  DIVORCIADO
+  VIUDO
+  OTRO
+}
+
+enum Parentesco {
+  MADRE
+  PADRE
+  TUTOR_LEGAL
+  OTRO
+}
+
+enum PropositoArchivo {
+  FOTO_PACIENTE
+  COMPROBANTE
+  LOGO_CLINICA
+  FIRMA_USUARIO
+}
+
+enum EstadoArchivo {
+  PENDIENTE
+  LISTO
+}
+
+enum VisibilidadNota {
+  EQUIPO // por defecto (PE-12)
+  SOLO_DOCTORES
+  COMPARTIDA // solo por el comando explícito `compartir`; nunca por defecto
+}
+
+enum EstadoPlan {
+  PROPUESTO
+  ACEPTADO
+  RECHAZADO
+  VENCIDO
+  COMPLETADO
+}
+
+enum EstadoLinea {
+  PENDIENTE
+  REALIZADA
+  QUITADA
+}
+
+enum RelacionPortal {
+  TITULAR
+  TUTOR
+}
+
+/// Cerrado (decisión del CTO): llamada al celular DE LA FICHA, o en persona con DPI. Sin «otro».
+enum MetodoVerificacion {
+  LLAMADA_NUMERO_FICHA
+  PRESENCIAL_DPI
+}
+
+enum MotivoRevocacionEnlace {
+  BAJA_CUENTA
+  MAYORIA_EDAD
+  PERSONAL
+  TUTOR_REVOCADO
+  SUSPENDIDO_RESTABLECIMIENTO
+}
+
+enum EstadoSolicitudPortal {
+  PENDIENTE
+  APROBADA
+  DENEGADA
+  VENCIDA
+}
+
+enum EstadoSolicitudBorrado {
+  PENDIENTE
+  ATENDIDA
+  DESCARTADA
+}
+
+enum EstadoComprobante {
+  PENDIENTE
+  VALIDADO
+  RECHAZADO
+}
+
+enum MotivoRechazoComprobante {
+  ILEGIBLE
+  MONTO_INCORRECTO
+  DEPOSITO_NO_ENCONTRADO
+  OTRO
+}
+
+enum TipoNotificacionPaciente {
+  SOLICITUD_APROBADA
+  SOLICITUD_DENEGADA
+  CITA_APARTADA
+  COMPROBANTE_RECIBIDO
+  COMPROBANTE_RECHAZADO
+  CITA_CONFIRMADA
+  CITA_CANCELADA
+  TUTOR_ACCESO_POR_TERMINAR
+  NUEVO_INICIO_SESION
+  PASSWORD_CAMBIADA
+  PASSWORD_TEMPORAL_ASIGNADA
+}
+
+// ------------------------------------ Archivos (R2) ----------------------------------
+
+/// Metadatos de un objeto en Cloudflare R2 (bucket privado). Solo JPEG/PNG re-codificados, ≤ 5 MB.
+model Archivo {
+  id                 String           @id @db.Uuid
+  clinicaId          String           @db.Uuid
+  proposito          PropositoArchivo
+  pacienteId         String?          @db.Uuid
+  /// `<clinicaId>/<proposito>/<uuid>`: sin nombres ni datos personales.
+  claveObjeto        String           @unique @db.VarChar(200)
+  mime               String           @db.VarChar(20) // image/jpeg | image/png (CHECK)
+  bytes              Int
+  sha256             String           @db.Char(64)
+  subidoPorUsuarioId String?          @db.Uuid
+  /// Sin FK: borrar la cuenta del paciente no borra el comprobante (la clínica lo conserva).
+  subidoPorCuentaId  String?          @db.Uuid
+  estado             EstadoArchivo    @default(PENDIENTE)
+  creadoEn           DateTime         @default(now())
+  actualizadoEn      DateTime         @updatedAt
+  version            Int              @default(1)
+  borradoEn          DateTime?
+
+  clinica   Clinica   @relation(fields: [clinicaId], references: [id])
+  paciente  Paciente? @relation("ArchivoPaciente", fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  fotoDe    Paciente[] @relation("PacienteFoto")
+  comprobantesPortal ComprobantePortal[]
+
+  @@unique([id, clinicaId])
+  @@index([clinicaId, pacienteId])
+  @@index([estado, creadoEn])
+  @@map("archivos")
+}
+
+/// Tutor o responsable de un menor (PE-05). Solo en línea.
+model TutorPaciente {
+  id            String     @id @default(uuid()) @db.Uuid
+  clinicaId     String     @db.Uuid
+  pacienteId    String     @db.Uuid
+  nombre        String     @db.VarChar(120)
+  parentesco    Parentesco
+  celular       String     @db.VarChar(12)
+  dpiHmac       String?    @db.Char(64)
+  dpiCifrado    String?
+  creadoEn      DateTime   @default(now())
+  actualizadoEn DateTime   @updatedAt
+  version       Int        @default(1)
+  borradoEn     DateTime?
+
+  paciente Paciente @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+
+  @@index([clinicaId, pacienteId])
+  @@map("tutores_paciente")
+}
+
+// ------------------------------- Historia clínica y notas ----------------------------
+
+/// Una por paciente. `datos` lo valida el servidor con lista blanca estricta (HistoriaV1Dto).
+model HistoriaClinica {
+  id                String    @id @default(uuid()) @db.Uuid
+  clinicaId         String    @db.Uuid
+  pacienteId        String    @db.Uuid
+  formularioVersion Int       @default(1)
+  datos             Json
+  /// `[{ clave, origen: AUTO|MANUAL, visiblePaciente: bool }]`, materializada por el servidor en cada guardado.
+  alertas           Json      @default("[]")
+  actualizadoPorId  String    @db.Uuid
+  creadoEn          DateTime  @default(now())
+  actualizadoEn     DateTime  @updatedAt
+  version           Int       @default(1)
+  borradoEn         DateTime?
+
+  paciente  Paciente            @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  versiones HistoriaVersion[]
+
+  @@unique([pacienteId, clinicaId])
+  @@unique([id, clinicaId])
+  @@map("historias_clinicas")
+}
+
+/// Solo inserción (trigger): estado ANTERIOR en cada guardado (PE-09).
+model HistoriaVersion {
+  id                String   @id @default(uuid()) @db.Uuid
+  clinicaId         String   @db.Uuid
+  historiaId        String   @db.Uuid
+  version           Int
+  formularioVersion Int
+  datos             Json
+  alertas           Json
+  autorId           String   @db.Uuid
+  creadoEn          DateTime @default(now())
+
+  historia HistoriaClinica @relation(fields: [historiaId, clinicaId], references: [id, clinicaId])
+
+  @@unique([historiaId, version])
+  @@map("historias_versiones")
+}
+
+/// Nota de evolución. Sin DELETE. Texto editable solo 24 h (`editableHasta`); la visibilidad sigue las reglas de §2.7 M6.
+model NotaEvolucion {
+  id                String          @id @db.Uuid // lo genera el cliente
+  clinicaId         String          @db.Uuid
+  pacienteId        String          @db.Uuid
+  autorId           String          @db.Uuid
+  fechaAtencion     DateTime        @db.Date
+  citaId            String?         @db.Uuid
+  /// Piezas FDI válidas (lo valida el servidor).
+  piezas            Int[]           @db.SmallInt
+  presionSistolica  Int?            @db.SmallInt
+  presionDiastolica Int?            @db.SmallInt
+  pulso             Int?            @db.SmallInt
+  comentario        String          @db.VarChar(4000)
+  visibilidad       VisibilidadNota @default(EQUIPO)
+  compartidaEn      DateTime?
+  compartidaPorId   String?         @db.Uuid
+  editableHasta     DateTime
+  creadoEn          DateTime        @default(now())
+  actualizadoEn     DateTime        @updatedAt
+  version           Int             @default(1)
+  borradoEn         DateTime?
+
+  paciente  Paciente        @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  autor     Usuario         @relation("NotaAutor", fields: [autorId, clinicaId], references: [id, clinicaId])
+  cita      Cita?           @relation(fields: [citaId, clinicaId], references: [id, clinicaId])
+  versiones NotaVersion[]
+  adendas   NotaAdenda[]
+
+  @@unique([id, clinicaId])
+  @@index([clinicaId, pacienteId, fechaAtencion(sort: Desc)])
+  @@index([piezas], type: Gin)
+  @@map("notas_evolucion")
+}
+
+/// Solo inserción (trigger): estado anterior en cada edición o cambio de visibilidad (PE-13).
+model NotaVersion {
+  id          String          @id @default(uuid()) @db.Uuid
+  clinicaId   String          @db.Uuid
+  notaId      String          @db.Uuid
+  version     Int
+  piezas      Int[]           @db.SmallInt
+  comentario  String          @db.VarChar(4000)
+  visibilidad VisibilidadNota
+  autorId     String          @db.Uuid
+  creadoEn    DateTime        @default(now())
+
+  nota NotaEvolucion @relation(fields: [notaId, clinicaId], references: [id, clinicaId])
+
+  @@unique([notaId, version])
+  @@map("notas_versiones")
+}
+
+/// Aclaración posterior a una nota. Visibilidad PROPIA (nace EQUIPO); en el portal solo se ve si la nota también es COMPARTIDA.
+/// Solo inserción por trigger, salvo las columnas de visibilidad (compartir/dejar de compartir, auditado).
+model NotaAdenda {
+  id              String          @id @db.Uuid
+  clinicaId       String          @db.Uuid
+  notaId          String          @db.Uuid
+  autorId         String          @db.Uuid
+  texto           String          @db.VarChar(2000)
+  visibilidad     VisibilidadNota @default(EQUIPO)
+  compartidaEn    DateTime?
+  compartidaPorId String?         @db.Uuid
+  creadoEn        DateTime        @default(now())
+
+  nota NotaEvolucion @relation(fields: [notaId, clinicaId], references: [id, clinicaId])
+
+  @@unique([id, clinicaId])
+  @@index([clinicaId, notaId])
+  @@map("notas_adendas")
+}
+
+// ------------------------------------ Plan y cuenta ----------------------------------
+
+model CatalogoTratamiento {
+  id             String    @id @default(uuid()) @db.Uuid
+  clinicaId      String    @db.Uuid
+  nombre         String    @db.VarChar(80)
+  precioSugerido Decimal   @db.Decimal(10, 2)
+  activo         Boolean   @default(true)
+  creadoEn       DateTime  @default(now())
+  actualizadoEn  DateTime  @updatedAt
+  version        Int       @default(1)
+  borradoEn      DateTime? // nunca se borra si está usado
+
+  lineas PlanLinea[]
+
+  @@unique([id, clinicaId])
+  @@map("catalogo_tratamientos")
+}
+
+model PlanTratamiento {
+  id                 String      @id @db.Uuid // lo genera el cliente
+  clinicaId          String      @db.Uuid
+  pacienteId         String      @db.Uuid
+  doctorTratanteId   String      @db.Uuid
+  estado             EstadoPlan  @default(PROPUESTO)
+  aceptadoEn         DateTime?
+  aceptadoPorId      String?     @db.Uuid
+  aceptadoMedio      MedioContacto? // solo EN_PERSONA o LLAMADA (CHECK)
+  rechazoMotivoId    String?     @db.Uuid
+  rechazoMotivoTexto String?     @db.VarChar(200)
+  vencidoEn          DateTime?
+  reactivadoEn       DateTime?
+  reactivadoPorId    String?     @db.Uuid
+  creadoPorId        String      @db.Uuid
+  creadoEn           DateTime    @default(now())
+  actualizadoEn      DateTime    @updatedAt
+  version            Int         @default(1)
+  borradoEn          DateTime?
+
+  paciente      Paciente         @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  doctor        Usuario          @relation("PlanDoctor", fields: [doctorTratanteId, clinicaId], references: [id, clinicaId])
+  rechazoMotivo CatalogoEntrada? @relation("PlanMotivoRechazo", fields: [rechazoMotivoId, clinicaId], references: [id, clinicaId])
+  lineas        PlanLinea[]
+  versiones     PlanVersion[]
+
+  @@unique([id, clinicaId])
+  // PT-07: un plan PROPUESTO o ACEPTADO a la vez por doctor tratante y paciente.
+  @@unique([pacienteId, doctorTratanteId], where: raw("(\"estado\" = 'PROPUESTO' OR \"estado\" = 'ACEPTADO') AND \"borradoEn\" IS NULL"), map: "plan_activo_unico")
+  @@index([clinicaId, pacienteId, estado])
+  @@index([estado, clinicaId])
+  @@map("planes_tratamiento")
+}
+
+model PlanLinea {
+  id              String      @id @db.Uuid // lo genera el cliente
+  clinicaId       String      @db.Uuid
+  planId          String      @db.Uuid
+  catalogoId      String      @db.Uuid
+  nombre          String      @db.VarChar(80) // copia del catálogo
+  piezas          Int[]       @db.SmallInt
+  fechaProgramada DateTime?   @db.Date
+  precio          Decimal     @db.Decimal(10, 2) // copia (RN-PT-01)
+  descuento       Decimal     @default(0) @db.Decimal(10, 2)
+  montoCobrar     Decimal     @db.Decimal(10, 2) // = precio − descuento (CHECK)
+  precioMotivo    String?     @db.VarChar(200)
+  estado          EstadoLinea @default(PENDIENTE)
+  realizadaEn     DateTime?   @db.Date
+  realizadaPorId  String?     @db.Uuid
+  quitadaMotivo   String?     @db.VarChar(200)
+  orden           Int         @default(0)
+  creadoEn        DateTime    @default(now())
+  actualizadoEn   DateTime    @updatedAt
+  version         Int         @default(1)
+  borradoEn       DateTime?
+
+  plan     PlanTratamiento     @relation(fields: [planId, clinicaId], references: [id, clinicaId])
+  catalogo CatalogoTratamiento @relation(fields: [catalogoId, clinicaId], references: [id, clinicaId])
+  cargos   Cargo[]
+
+  @@unique([id, clinicaId])
+  @@index([clinicaId, planId])
+  @@map("planes_lineas")
+}
+
+/// Solo inserción (trigger): snapshot del plan y sus líneas en cada comando (PT-05).
+model PlanVersion {
+  id        String   @id @default(uuid()) @db.Uuid
+  clinicaId String   @db.Uuid
+  planId    String   @db.Uuid
+  version   Int
+  snapshot  Json
+  autorId   String?  @db.Uuid // NULL = sistema (vencimiento)
+  creadoEn  DateTime @default(now())
+
+  plan PlanTratamiento @relation(fields: [planId, clinicaId], references: [id, clinicaId])
+
+  @@unique([planId, version])
+  @@map("planes_versiones")
+}
+
+// ------------------------------------- Portal de pacientes ---------------------------
+
+/// Cuenta de persona (GLOBAL: sin clinicaId; excepción documentada, como `auditoria`). Los pacientes
+/// de cada clínica se ven a través de `enlaces_portal`. Borrar la cuenta ELIMINA la fila (Play Store).
+model CuentaPaciente {
+  id                       String    @id @default(uuid()) @db.Uuid
+  nombres                  String    @db.VarChar(80)
+  apellidos                String    @db.VarChar(80)
+  fechaNacimiento          DateTime  @db.Date
+  /// `+502` + 8 dígitos. Normalización única en `src/common/identificadores.ts`. Al menos uno de los dos (CHECK).
+  celularNormalizado       String?   @db.VarChar(12)
+  /// trim + minúsculas + NFC.
+  correoNormalizado        String?   @db.VarChar(254)
+  passwordHash             String
+  debeCambiarPassword      Boolean   @default(false)
+  passwordTemporalExpiraEn DateTime?
+  intentosFallidos         Int       @default(0)
+  bloqueadoHasta           DateTime?
+  /// Bloqueo progresivo (§2.7 M4): bloqueos en las últimas 24 h y nivel (0 = 15 min, 1 = 1 h, 2 = 24 h).
+  bloqueosEn24h            Int       @default(0)
+  bloqueoNivel             Int       @default(0)
+  bloqueosVentanaInicioEn  DateTime?
+  /// Cambios de celular/correo hoy (máx. 3 por día, M3).
+  cambiosIdentificadorHoy  Int       @default(0)
+  cambiosIdentificadorFecha DateTime? @db.Date
+  terminosVersion          String    @db.VarChar(20)
+  terminosAceptadosEn      DateTime
+  privacidadVersion        String    @db.VarChar(20)
+  privacidadAceptadaEn     DateTime
+  creadoEn                 DateTime  @default(now())
+  actualizadoEn            DateTime  @updatedAt
+  version                  Int       @default(1)
+  /// Reservado: el borrado de cuenta elimina la fila (no usa borradoEn).
+  borradoEn                DateTime?
+
+  enlaces        EnlacePortal[]
+  solicitudes    SolicitudPortal[]
+  sesiones       SesionPortal[]
+  notificaciones NotificacionPaciente[]
+  bloqueosIp     BloqueoIpPortal[]
+
+  @@unique([celularNormalizado], map: "cuenta_paciente_celular_unico")
+  @@unique([correoNormalizado], map: "cuenta_paciente_correo_unico")
+  @@map("cuentas_paciente")
+}
+
+/// Qué paciente de qué clínica ve una cuenta. Todo acceso del portal parte de un enlace vigente.
+model EnlacePortal {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  clinicaId           String                  @db.Uuid
+  cuentaPacienteId    String                  @db.Uuid
+  pacienteId          String                  @db.Uuid
+  relacion            RelacionPortal
+  solicitudId         String?                 @db.Uuid
+  aprobadoPorId       String                  @db.Uuid
+  metodoVerificacion  MetodoVerificacion
+  aprobadoEn          DateTime
+  revocadoEn          DateTime?
+  revocadoMotivo      MotivoRevocacionEnlace?
+  revocadoPorId       String?                 @db.Uuid // NULL = sistema
+  creadoEn            DateTime                @default(now())
+  actualizadoEn       DateTime                @updatedAt
+  version             Int                     @default(1)
+  borradoEn           DateTime?
+
+  cuenta         CuentaPaciente         @relation(fields: [cuentaPacienteId], references: [id], onDelete: Cascade)
+  paciente       Paciente               @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  solicitud      SolicitudPortal?       @relation(fields: [solicitudId], references: [id], onDelete: SetNull)
+  notificaciones NotificacionPaciente[]
+
+  @@unique([id, clinicaId])
+  // Un titular vigente por paciente; una cuenta no repite paciente; una persona = un expediente propio por clínica.
+  @@unique([pacienteId], where: raw("\"relacion\" = 'TITULAR' AND \"revocadoEn\" IS NULL"), map: "enlace_titular_unico")
+  @@unique([cuentaPacienteId, pacienteId], where: raw("\"revocadoEn\" IS NULL"), map: "enlace_cuenta_paciente_unico")
+  @@unique([cuentaPacienteId, clinicaId], where: raw("\"relacion\" = 'TITULAR' AND \"revocadoEn\" IS NULL"), map: "enlace_titular_por_clinica_unico")
+  @@index([clinicaId, pacienteId])
+  @@index([cuentaPacienteId, revocadoEn])
+  @@map("enlaces_portal")
+}
+
+model SolicitudPortal {
+  id                 String                @id @default(uuid()) @db.Uuid
+  clinicaId          String                @db.Uuid
+  /// NULL cuando el celular/correo ya pertenece a otra cuenta (`identificadorEnUso`): solo se puede denegar.
+  cuentaPacienteId   String?               @db.Uuid
+  tipo               RelacionPortal
+  /// Datos declarados (de la persona o del menor).
+  nombres            String                @db.VarChar(80)
+  apellidos          String                @db.VarChar(80)
+  fechaNacimiento    DateTime              @db.Date
+  celular            String?               @db.VarChar(12)
+  correo             String?               @db.VarChar(254)
+  dpiHmac            String?               @db.Char(64)
+  dpiCifrado         String?
+  identificadorEnUso Boolean               @default(false)
+  estado             EstadoSolicitudPortal @default(PENDIENTE)
+  resueltaPorId      String?               @db.Uuid
+  resueltaEn         DateTime?
+  metodoVerificacion MetodoVerificacion?
+  /// Interno: nunca va al paciente ni a la bitácora.
+  denegacionMotivo   String?               @db.VarChar(200)
+  pacienteId         String?               @db.Uuid // resultado
+  creadoEn           DateTime              @default(now())
+  actualizadoEn      DateTime              @updatedAt
+  version            Int                   @default(1)
+  borradoEn          DateTime?
+
+  clinica  Clinica         @relation(fields: [clinicaId], references: [id])
+  cuenta   CuentaPaciente? @relation(fields: [cuentaPacienteId], references: [id], onDelete: Cascade)
+  paciente Paciente?       @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  enlaces  EnlacePortal[]
+
+  @@index([clinicaId, estado, creadoEn])
+  // Una solicitud pendiente por celular y clínica (PP-05) y una por cuenta, clínica y tipo TITULAR.
+  @@unique([clinicaId, celular], where: raw("\"estado\" = 'PENDIENTE' AND \"tipo\" = 'TITULAR' AND \"celular\" IS NOT NULL"), map: "solicitud_pendiente_celular")
+  @@unique([cuentaPacienteId, clinicaId], where: raw("\"estado\" = 'PENDIENTE' AND \"tipo\" = 'TITULAR' AND \"cuentaPacienteId\" IS NOT NULL"), map: "solicitud_pendiente_cuenta")
+  @@map("solicitudes_portal")
+}
+
+/// Borrado de cuenta pedido SIN sesión (Play Store): crea un aviso al personal, que verifica identidad y ejecuta.
+model SolicitudBorradoPortal {
+  id                String                 @id @default(uuid()) @db.Uuid
+  clinicaId         String?                @db.Uuid // por slug; NULL si no se indicó clínica válida
+  /// HMAC (DPI_HMAC_KEY, dominio `borrado:`) del celular/correo normalizado: nunca en claro.
+  identificadorHmac String                 @db.Char(64)
+  estado            EstadoSolicitudBorrado @default(PENDIENTE)
+  atendidaPorId     String?                @db.Uuid
+  atendidaEn        DateTime?
+  creadoEn          DateTime               @default(now())
+  actualizadoEn     DateTime               @updatedAt
+  version           Int                    @default(1)
+  borradoEn         DateTime?
+
+  @@unique([identificadorHmac], where: raw("\"estado\" = 'PENDIENTE'"), map: "borrado_pendiente_identificador")
+  @@index([estado, clinicaId, creadoEn])
+  @@map("solicitudes_borrado_portal")
+}
+
+/// Sesión del paciente (una por dispositivo); sin clinicaId. Mismo esquema de rotación que `sesiones`.
+model SesionPortal {
+  id                String    @id @default(uuid()) @db.Uuid
+  cuentaPacienteId  String    @db.Uuid
+  cliente           Cliente
+  dispositivoId     String    @db.Uuid
+  dispositivoNombre String?   @db.VarChar(200)
+  ip                String?
+  /// Inactividad en el servidor: se actualiza en cada petición (máx. una escritura por minuto).
+  ultimaActividadEn DateTime  @default(now())
+  /// Vigencia actual (WEB: creación + 12 h fijo; MOVIL: ahora + 30 d deslizante).
+  expiraEn          DateTime
+  /// Tope absoluto (WEB: creación + 12 h; MOVIL: creación + 90 d).
+  expiraAbsolutoEn  DateTime
+  revocadaEn        DateTime?
+  motivoRevocacion  String?
+  creadoEn          DateTime  @default(now())
+  actualizadoEn     DateTime  @updatedAt
+  version           Int       @default(1)
+  borradoEn         DateTime?
+
+  cuenta CuentaPaciente        @relation(fields: [cuentaPacienteId], references: [id], onDelete: Cascade)
+  tokens RefreshTokenPortal[]
+
+  @@index([cuentaPacienteId, revocadaEn])
+  @@index([cuentaPacienteId, dispositivoId])
+  @@map("sesiones_portal")
+}
+
+model RefreshTokenPortal {
+  id            String    @id @default(uuid()) @db.Uuid
+  sesionId      String    @db.Uuid
+  tokenHash     String    @unique @db.Char(64) // SHA-256 hex
+  usadoEn       DateTime?
+  creadoEn      DateTime  @default(now())
+  actualizadoEn DateTime  @updatedAt
+  version       Int       @default(1)
+  borradoEn     DateTime?
+
+  sesion SesionPortal @relation(fields: [sesionId], references: [id], onDelete: Cascade)
+
+  @@index([sesionId])
+  @@map("refresh_tokens_portal")
+}
+
+/// Contador de fallos por (cuenta, IP) para el bloqueo del login (§2.7 M4). La IP se guarda como SHA-256.
+model BloqueoIpPortal {
+  id               String    @id @default(uuid()) @db.Uuid
+  cuentaPacienteId String    @db.Uuid
+  ipHash           String    @db.Char(64)
+  fallos           Int       @default(0)
+  ventanaInicioEn  DateTime  @default(now())
+  bloqueadoHasta   DateTime?
+  actualizadoEn    DateTime  @updatedAt
+
+  cuenta CuentaPaciente @relation(fields: [cuentaPacienteId], references: [id], onDelete: Cascade)
+
+  @@unique([cuentaPacienteId, ipHash])
+  @@map("bloqueos_ip_portal")
+}
+
+/// Comprobante de pago de una reserva/anticipo, subido por el paciente (solo imagen JPEG/PNG).
+/// Lo conserva la clínica aunque la cuenta se borre (`cuentaPacienteId` sin FK).
+model ComprobantePortal {
+  id               String                    @id @db.Uuid
+  clinicaId        String                    @db.Uuid
+  pacienteId       String                    @db.Uuid
+  citaId           String                    @db.Uuid
+  cargoId          String                    @db.Uuid
+  archivoId        String                    @db.Uuid
+  cuentaPacienteId String                    @db.Uuid
+  monto            Decimal                   @db.Decimal(10, 2)
+  pagadoEn         DateTime
+  medio            MedioPago // nunca EFECTIVO (CHECK)
+  referencia       String                    @db.VarChar(60)
+  estado           EstadoComprobante         @default(PENDIENTE)
+  rechazoMotivo    MotivoRechazoComprobante?
+  revisadoPorId    String?                   @db.Uuid
+  revisadoEn       DateTime?
+  pagoId           String?                   @db.Uuid
+  creadoEn         DateTime                  @default(now())
+  actualizadoEn    DateTime                  @updatedAt
+  version          Int                       @default(1)
+  borradoEn        DateTime?
+
+  paciente Paciente @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  cita     Cita     @relation(fields: [citaId, clinicaId], references: [id, clinicaId])
+  cargo    Cargo    @relation(fields: [cargoId, clinicaId], references: [id, clinicaId])
+  archivo  Archivo  @relation(fields: [archivoId, clinicaId], references: [id, clinicaId])
+
+  @@unique([citaId], where: raw("\"estado\" = 'PENDIENTE' AND \"borradoEn\" IS NULL"), map: "comprobante_pendiente_por_cita")
+  @@index([clinicaId, estado, creadoEn])
+  @@map("comprobantes_portal")
+}
+
+/// Aviso al paciente, escrito en la misma transacción del evento. SIN TEXTO: tipo + ids (RN-PP-06).
+model NotificacionPaciente {
+  id               String                   @id @default(uuid()) @db.Uuid
+  /// NULL en los avisos de cuenta (inicio de sesión, contraseña).
+  clinicaId        String?                  @db.Uuid
+  cuentaPacienteId String                   @db.Uuid
+  enlaceId         String?                  @db.Uuid
+  tipo             TipoNotificacionPaciente
+  sesionPortalId   String?                  @db.Uuid
+  citaId           String?                  @db.Uuid
+  leidaEn          DateTime?
+  /// p. ej. `CITA_CONFIRMADA:<citaId>:<version>`: hace idempotente la escritura.
+  claveDedupe      String                   @unique @db.VarChar(120)
+  creadoEn         DateTime                 @default(now())
+
+  cuenta CuentaPaciente @relation(fields: [cuentaPacienteId], references: [id], onDelete: Cascade)
+  enlace EnlacePortal?  @relation(fields: [enlaceId], references: [id], onDelete: Cascade)
+
+  @@index([cuentaPacienteId, leidaEn, creadoEn])
+  @@map("notificaciones_paciente")
 }

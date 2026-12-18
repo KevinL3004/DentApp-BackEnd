@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isUUID } from 'class-validator';
 import { Prisma } from '../../generated/prisma/client';
-import { Rol } from '../../generated/prisma/enums';
+import { Rol, TipoCatalogo } from '../../generated/prisma/enums';
 import { aUtc, esFechaValida, fechaLocal, sumarDias } from '../../common/zona';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
@@ -28,6 +28,11 @@ const LIM = 500;
 /** Vigencia del token de página: una carga inicial normal dura segundos. */
 const VIGENCIA_TOKEN_MS = 3_600_000;
 const ROLES_PERSONAL: Rol[] = ['DOCTOR', 'ASISTENTE_ENCARGADA', 'ASISTENTE'];
+/** Solo estos catálogos viajan al móvil; MOTIVO_RECHAZO_PLAN (plan de tratamiento) es solo en línea. */
+const CATALOGOS_SYNC: TipoCatalogo[] = [
+  'ORIGEN_PACIENTE',
+  'MOTIVO_CANCELACION',
+];
 const cursorInvalido = (detalle?: Record<string, unknown>) =>
   errorAgenda(
     409,
@@ -144,7 +149,11 @@ export class PullService {
             where: { clinicaId: actor.clinicaId, borradoEn: null },
           }),
           tx.catalogoEntrada.findMany({
-            where: { clinicaId: actor.clinicaId, borradoEn: null },
+            where: {
+              clinicaId: actor.clinicaId,
+              borradoEn: null,
+              catalogo: { in: CATALOGOS_SYNC },
+            },
           }),
         ]);
         salida.clinica = clinicaDto(clinica);
@@ -363,7 +372,10 @@ export class PullService {
         tx.horarioAtencion.findMany(op),
         tx.bloqueo.findMany(op),
         tx.sillon.findMany(op),
-        tx.catalogoEntrada.findMany(op),
+        tx.catalogoEntrada.findMany({
+          ...op,
+          where: { ...cs, catalogo: { in: CATALOGOS_SYNC } },
+        }),
         tx.paciente.findMany(op),
         tx.cita.findMany(op),
         tx.cargo.findMany(op),
