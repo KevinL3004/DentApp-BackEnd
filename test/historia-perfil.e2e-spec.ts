@@ -18,7 +18,7 @@ import {
   prepararEntorno,
 } from './helpers/agenda';
 import { AlmacenFalso } from './helpers/almacen-falso';
-import { bearer, Contexto } from './helpers/app';
+import { bearer, Contexto, crearApp } from './helpers/app';
 
 describe('B1: perfil, historia clínica, notas y archivos (e2e)', () => {
   let ctx: Contexto;
@@ -909,7 +909,7 @@ describe('B1: archivos con R2 sin configurar', () => {
   let e: Entorno;
   beforeAll(async () => {
     delete process.env.R2_ACCOUNT_ID;
-    ctx = await (await import('./helpers/app')).crearApp();
+    ctx = await crearApp();
     e = await prepararEntorno(ctx, 'b1x');
   });
   afterAll(() => ctx.app.close());
