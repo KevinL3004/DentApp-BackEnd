@@ -97,7 +97,7 @@ jobs:
           exit 1
       - name: Cabeceras de seguridad
         run: |
-          curl -sI http://localhost:3001/api/v1/health | grep -i "strict-transport-security: max-age=31536000"
+          curl -s -D - -o /dev/null http://localhost:3001/api/v1/health | grep -i "strict-transport-security: max-age=31536000"
       - name: Origen verificado (sin la cabecera de Cloudflare, 403; con ella, llega a la app)
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3001/api/v1/auth/login)" = "403"

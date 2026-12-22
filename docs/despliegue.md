@@ -256,7 +256,7 @@ Neon Free ($0, 6 h de historial, *scale to zero* obligatorio) no se recomienda p
 - [ ] **BLOQUEANTE**: `renderSubdomainPolicy: disabled` en API y web; `*.onrender.com` responde 404 y la ruta directa a la API nunca llega a la app (§5.2 punto 5).
 - [ ] `TRUST_PROXY` verificado con la prueba de IP y la de falsificación (§5.2).
 - [ ] Cookie `dentapp_rt` con `Secure; HttpOnly; SameSite=Strict` y login + refresh funcionando entre `app.` y `api.`.
-- [ ] Cabeceras: `curl -sI https://app.<DOMINIO>` (CSP, HSTS) y `curl -sI https://api.<DOMINIO>/api/v1/health`.
+- [ ] Cabeceras: `curl -sI https://app.<DOMINIO>` (CSP, HSTS) y `curl -s -D - -o /dev/null https://api.<DOMINIO>/api/v1/health`.
 - [ ] `init:doctor` ejecutado; MFA y cambio de contraseña del primer doctor completados.
 - [ ] Respaldos: primer *Run workflow* de `respaldo.yml` en verde, descifrado y restauración de prueba en `dev` hechos (RTO medido ≤ 4 h); alerta por correo activa.
 - [ ] Protección de la rama `main` (checks `build` y `docker` obligatorios).
