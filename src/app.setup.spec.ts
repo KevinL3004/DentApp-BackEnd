@@ -33,7 +33,11 @@ describe('configurarApp', () => {
   afterEach(() => aviso.mockRestore());
 
   it('avisa (sin bloquear) si en producción TRUST_PROXY=0', () => {
-    const { app } = appFalsa({ NODE_ENV: 'production', TRUST_PROXY: 0 });
+    const { app } = appFalsa({
+      NODE_ENV: 'production',
+      TRUST_PROXY: 0,
+      ORIGEN_SECRETO: 'x'.repeat(40),
+    });
     expect(() => configurarApp(app as never)).not.toThrow();
     expect(aviso).toHaveBeenCalledTimes(1);
     expect(argLlamada<string>(aviso as unknown as jest.Mock)).toContain(
@@ -69,8 +73,62 @@ describe('configurarApp', () => {
     );
   });
 
+  it('envía cabeceras de producción: HSTS de 1 año, CSP sin recursos y sin referrer', () => {
+    const { app, usados } = appFalsa({
+      NODE_ENV: 'production',
+      TRUST_PROXY: 1,
+      ORIGEN_SECRETO: 'x'.repeat(40),
+    });
+    configurarApp(app as never);
+    const cabeceras: Record<string, string> = {};
+    const res = {
+      setHeader: (k: string, v: string) => (cabeceras[k.toLowerCase()] = v),
+      removeHeader: jest.fn(),
+      getHeader: jest.fn(),
+    };
+    const req = {
+      method: 'GET',
+      path: '/api/v1/health',
+      headers: { 'x-origen-verificado': 'x'.repeat(40) },
+    };
+    for (const mw of usados as Array<(...a: unknown[]) => void>) {
+      if (typeof mw === 'function' && mw.length >= 3) {
+        mw(req, res, () => undefined);
+      }
+    }
+    expect(cabeceras['strict-transport-security']).toBe(
+      'max-age=31536000; includeSubDomains',
+    );
+    expect(cabeceras['content-security-policy']).toContain(
+      "default-src 'none'",
+    );
+    expect(cabeceras['content-security-policy']).toContain(
+      "frame-ancestors 'none'",
+    );
+    expect(cabeceras['referrer-policy']).toBe('no-referrer');
+  });
+
+  it('en producción registra el filtro de origen verificado; en desarrollo no', () => {
+    const prod = appFalsa({
+      NODE_ENV: 'production',
+      TRUST_PROXY: 1,
+      ORIGEN_SECRETO: 'x'.repeat(40),
+    });
+    configurarApp(prod.app as never);
+    const dev = appFalsa({ NODE_ENV: 'development', TRUST_PROXY: 0 });
+    configurarApp(dev.app as never);
+    expect(prod.usados.length).toBe(dev.usados.length + 1);
+  });
+
   it.each([
-    ['producción con proxy', { NODE_ENV: 'production', TRUST_PROXY: 1 }],
+    [
+      'producción con proxy',
+      {
+        NODE_ENV: 'production',
+        TRUST_PROXY: 1,
+        ORIGEN_SECRETO: 'x'.repeat(40),
+      },
+    ],
     ['desarrollo sin proxy', { NODE_ENV: 'development', TRUST_PROXY: 0 }],
   ])('no avisa en %s', (_, entorno) => {
     const { app } = appFalsa(entorno);
