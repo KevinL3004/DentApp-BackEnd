@@ -1,7 +1,12 @@
 import { createServer, IncomingMessage, Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ConfigService } from '@nestjs/config';
-import { clasificarRespuesta, ErrorGoogle, GoogleApiHttp } from './google-api';
+import {
+  clasificarRespuesta,
+  ErrorGoogle,
+  GoogleApiHttp,
+  MAX_RESPUESTA_BYTES,
+} from './google-api';
 
 interface Visto {
   metodo: string;
@@ -246,5 +251,13 @@ describe('clasificarRespuesta', () => {
   it('respeta Retry-After numérico', () => {
     expect(clasificarRespuesta(429, {}, '12').reintentarEnS).toBe(12);
     expect(clasificarRespuesta(429, {}, 'abc').reintentarEnS).toBeUndefined();
+  });
+
+  it('rechaza una respuesta que supera el tope de tamaño (declarado o transmitido)', async () => {
+    const grande = { items: [{ id: 'x'.repeat(MAX_RESPUESTA_BYTES + 10) }] };
+    respuesta = () => ({ estado: 200, cuerpo: grande });
+    await expect(api().listarCalendarios('AT')).rejects.toMatchObject({
+      tipo: 'PARAMETROS',
+    });
   });
 });

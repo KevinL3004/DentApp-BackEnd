@@ -84,6 +84,33 @@ export const URLS_GOOGLE: UrlsGoogle = {
   api: 'https://www.googleapis.com/calendar/v3',
 };
 const TIMEOUT_MS = 10_000;
+/** Tope del cuerpo de una respuesta de Google: protege la memoria de un servidor o un proxy hostil. */
+export const MAX_RESPUESTA_BYTES = 5 * 1024 * 1024;
+
+/** Lee el cuerpo como JSON sin pasar de `MAX_RESPUESTA_BYTES`; null si no es JSON. */
+async function leerJsonAcotado(res: Response): Promise<unknown> {
+  const declarado = Number(res.headers.get('content-length'));
+  if (declarado > MAX_RESPUESTA_BYTES) throw new ErrorGoogle('PARAMETROS');
+  if (!res.body) return null;
+  const lector = res.body.getReader();
+  const partes: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await lector.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RESPUESTA_BYTES) {
+      await lector.cancel().catch(() => undefined);
+      throw new ErrorGoogle('PARAMETROS');
+    }
+    partes.push(value);
+  }
+  try {
+    return JSON.parse(Buffer.concat(partes).toString('utf8'));
+  } catch {
+    return null;
+  }
+}
 
 /** Clasifica una respuesta de error de Google sin conservar su cuerpo. */
 export function clasificarRespuesta(
@@ -134,9 +161,10 @@ export class GoogleApiHttp implements GoogleApi {
     }
     let cuerpo: unknown = null;
     try {
-      cuerpo = await res.json();
-    } catch {
-      cuerpo = null;
+      cuerpo = await leerJsonAcotado(res);
+    } catch (e) {
+      if (e instanceof ErrorGoogle) throw e;
+      throw new ErrorGoogle('RED');
     }
     if (!res.ok)
       throw clasificarRespuesta(

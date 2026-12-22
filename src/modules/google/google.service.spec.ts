@@ -7,6 +7,7 @@ describe('GoogleService sin configurar', () => {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   );
 
   it('queda deshabilitado: iniciar la conexión responde 503 GOOGLE_NO_CONFIGURADO y el callback redirige con error', async () => {

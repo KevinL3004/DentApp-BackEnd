@@ -10,6 +10,7 @@ import {
 import { exigirDoctor } from '../agenda/referencias';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { SesionesService } from '../auth/sesiones.service';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
 import { ErrorGoogle, GOOGLE_API, type GoogleApi } from './google-api';
 import { GuardarCalendariosDto } from './google.dto';
@@ -22,6 +23,7 @@ import {
   verificadorDe,
 } from './oauth';
 import { GoogleTokens } from './tokens.service';
+import { INMEDIATO, bloquearConexion, OPCIONES_TX } from './transaccion';
 
 type Cliente = { ip?: string | null; userAgent?: string | null };
 /** Motivos de la redirección de error: lista cerrada (la web los valida). */
@@ -40,6 +42,7 @@ export class GoogleService {
     private readonly config: ConfigService,
     private readonly auditoria: AuditoriaService,
     private readonly tokens: GoogleTokens,
+    private readonly sesiones: SesionesService,
     @Inject(GOOGLE_API) private readonly api: GoogleApi,
   ) {}
 
@@ -187,22 +190,18 @@ export class GoogleService {
     const code = texto(q.code);
     if (!code) return this.error('GOOGLE_RECHAZO');
 
-    // La autorización se revalida en la BD (no se confía en el state): sesión viva, rol G y misma clínica.
-    const sesion = await this.prisma.sesion.findUnique({
-      where: { id: e.s },
-      include: { usuario: true },
-    });
-    const u = sesion?.usuario;
+    // La autorización se revalida en la BD con la misma función que el guard (sesión viva, inactividad
+    // WEB, cuenta activa) y además: misma clínica, rol G y sin cambio de contraseña pendiente.
+    let u: UsuarioAutenticado;
+    try {
+      u = await this.sesiones.autenticar(e.s, e.u);
+    } catch {
+      return this.error('SESION_INVALIDA');
+    }
     if (
-      !sesion ||
-      sesion.revocadaEn ||
-      sesion.borradoEn ||
-      sesion.expiraEn <= new Date() ||
-      !u ||
-      u.borradoEn ||
       u.id !== e.u ||
       u.clinicaId !== e.c ||
-      sesion.clinicaId !== e.c ||
+      u.debeCambiarPassword ||
       !GESTORES.includes(u.rol)
     ) {
       return this.error('SESION_INVALIDA');
@@ -238,63 +237,77 @@ export class GoogleService {
       return this.error('GOOGLE_NO_RESPONDE');
     }
 
-    const { otraCuenta, reconexion, tokenAnterior } =
-      await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM google_conexiones WHERE "clinicaId" = ${e.c}::uuid FOR UPDATE`;
-        const previa = await tx.googleConexion.findUnique({
-          where: { clinicaId: e.c },
-        });
-        const ahora = new Date();
-        const scopes = concedidos.join(' ').slice(0, 300);
-        if (!previa) {
-          const id = randomUUID();
-          await tx.googleConexion.create({
-            data: {
-              id,
-              clinicaId: e.c,
-              cuentaCorreo: cuenta,
-              ...this.tokens.cifrar(e.c, id, tokens.refreshToken!),
-              scopes,
-              conectadoEn: ahora,
-              conectadoPorId: e.u,
-            },
-          });
-          return { otraCuenta: false, reconexion: false, tokenAnterior: null };
-        }
-        const otra = previa.cuentaCorreo !== cuenta;
-        let anterior: string | null = null;
-        if (otra) {
-          try {
-            anterior = this.tokens.descifrar(previa);
-          } catch {
-            anterior = null;
-          }
-          await tx.googleCalendarioDoctor.deleteMany({
-            where: { conexionId: previa.id },
-          });
-        }
-        await tx.googleConexion.update({
-          where: { id: previa.id },
+    const guardada = await this.prisma.$transaction(async (tx) => {
+      // Orden único de candados: conexión → importación. Se repite la comprobación de «ya importado»
+      // bajo el candado: la importación pudo terminar mientras el usuario autorizaba en Google.
+      await bloquearConexion(tx, e.c);
+      const imp = await tx.$queryRaw<
+        { estado: string }[]
+      >`SELECT estado FROM google_importaciones WHERE "clinicaId" = ${e.c}::uuid FOR UPDATE`;
+      if (imp[0]?.estado === 'TERMINADA') return null;
+      const previa = await tx.googleConexion.findUnique({
+        where: { clinicaId: e.c },
+      });
+      const ahora = new Date();
+      const scopes = concedidos.join(' ').slice(0, 300);
+      if (!previa) {
+        const id = randomUUID();
+        await tx.googleConexion.create({
           data: {
+            id,
+            clinicaId: e.c,
             cuentaCorreo: cuenta,
-            ...this.tokens.cifrar(e.c, previa.id, tokens.refreshToken!),
+            ...this.tokens.cifrar(e.c, id, tokens.refreshToken!),
             scopes,
-            estado: 'ACTIVA',
             conectadoEn: ahora,
             conectadoPorId: e.u,
-            version: { increment: 1 },
-            ...(otra
-              ? {
-                  modo: 'POR_DOCTOR',
-                  calendarioClinicaId: null,
-                  calendarioClinicaNombre: null,
-                }
-              : {}),
           },
         });
-        this.tokens.olvidar(previa.id);
-        return { otraCuenta: otra, reconexion: true, tokenAnterior: anterior };
+        return {
+          otraCuenta: false,
+          reconexion: false,
+          tokenAnterior: null,
+        };
+      }
+      const otra = previa.cuentaCorreo !== cuenta;
+      let anterior: string | null = null;
+      if (otra) {
+        try {
+          anterior = this.tokens.descifrar(previa);
+        } catch {
+          anterior = null;
+        }
+        await tx.googleCalendarioDoctor.deleteMany({
+          where: { conexionId: previa.id },
+        });
+      }
+      await tx.googleConexion.update({
+        where: { id: previa.id },
+        data: {
+          cuentaCorreo: cuenta,
+          ...this.tokens.cifrar(e.c, previa.id, tokens.refreshToken!),
+          scopes,
+          estado: 'ACTIVA',
+          conectadoEn: ahora,
+          conectadoPorId: e.u,
+          version: { increment: 1 },
+          ...(otra
+            ? {
+                modo: 'POR_DOCTOR',
+                calendarioClinicaId: null,
+                calendarioClinicaNombre: null,
+              }
+            : {}),
+        },
       });
+      this.tokens.olvidar(previa.id);
+      return { otraCuenta: otra, reconexion: true, tokenAnterior: anterior };
+    }, OPCIONES_TX);
+    if (!guardada) {
+      await this.api.revocar(tokens.refreshToken);
+      return this.error('YA_IMPORTADO');
+    }
+    const { otraCuenta, reconexion, tokenAnterior } = guardada;
     if (tokenAnterior) await this.api.revocar(tokenAnterior);
     await this.auditoria.registrar({
       clinicaId: e.c,
@@ -418,10 +431,27 @@ export class GoogleService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM google_conexiones WHERE id = ${conexion.id}::uuid FOR UPDATE`;
+      // Orden único de candados: conexión → importación.
+      if ((await bloquearConexion(tx, actor.clinicaId)) !== conexion.id)
+        throw errorAgenda(
+          409,
+          'GOOGLE_SIN_CONEXION',
+          'No hay una cuenta de Google conectada',
+        );
       const actual = await tx.googleConexion.findUniqueOrThrow({
         where: { id: conexion.id },
       });
+      const vivo = await tx.$queryRaw<
+        { estado: string; lease: boolean }[]
+      >`SELECT estado, ("bloqueadoHasta" > now()) AS lease FROM google_importaciones WHERE "clinicaId" = ${actor.clinicaId}::uuid FOR UPDATE`;
+      if (vivo[0]?.estado === 'TERMINADA') throw this.yaImportado();
+      if (vivo[0] && (vivo[0].estado === 'EN_CURSO' || vivo[0].lease)) {
+        throw errorAgenda(
+          409,
+          'GOOGLE_IMPORTACION_EN_CURSO',
+          'La importación está en curso; espera a que termine o desconecta la cuenta',
+        );
+      }
       if (actual.version !== dto.versionEsperada)
         throw versionDesactualizada({ version: actual.version });
       for (const d of dto.doctores)
@@ -479,10 +509,11 @@ export class GoogleService {
             calendarios,
             indice: 0,
             pageToken: null,
+            paginas: 0,
             estado: 'PENDIENTE',
             intentos: 0,
             errorCodigo: null,
-            proximoIntento: ahora,
+            proximoIntento: INMEDIATO,
             bloqueadoHasta: null,
             version: { increment: 1 },
           },
@@ -508,7 +539,7 @@ export class GoogleService {
         },
         tx,
       );
-    });
+    }, OPCIONES_TX);
     return this.estado(actor);
   }
 
@@ -521,7 +552,7 @@ export class GoogleService {
         estado: 'PENDIENTE',
         intentos: 0,
         errorCodigo: null,
-        proximoIntento: new Date(),
+        proximoIntento: INMEDIATO,
         bloqueadoHasta: null,
       },
     });
@@ -548,7 +579,9 @@ export class GoogleService {
       token = null;
     }
     await this.prisma.$transaction(async (tx) => {
-      await tx.googleConexion.delete({ where: { id: c.id } });
+      // Orden único de candados: conexión → importación.
+      await bloquearConexion(tx, actor.clinicaId);
+      await tx.googleConexion.deleteMany({ where: { id: c.id } });
       await tx.googleImportacion.updateMany({
         where: {
           clinicaId: actor.clinicaId,
@@ -574,7 +607,7 @@ export class GoogleService {
         },
         tx,
       );
-    });
+    }, OPCIONES_TX);
     this.tokens.olvidar(c.id);
     const revocadoEnGoogle = token ? await this.api.revocar(token) : false;
     return { revocadoEnGoogle };

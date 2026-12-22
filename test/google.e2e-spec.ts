@@ -3,7 +3,10 @@ import { exigirCupoConflictos } from '../src/modules/agenda/evaluar-agendamiento
 import { ErrorGoogle, GOOGLE_API } from '../src/modules/google/google-api';
 import { GoogleWorker } from '../src/modules/google/google.worker';
 import { GoogleTokens } from '../src/modules/google/tokens.service';
-import { GoogleImportacionService } from '../src/modules/google/importacion.service';
+import {
+  GoogleImportacionService,
+  MAX_PAGINAS_CALENDARIO,
+} from '../src/modules/google/importacion.service';
 import {
   COOKIE_GOAUTH,
   crearEstado,
@@ -856,6 +859,194 @@ describe('Google Calendar: importación única (e2e, con Google simulada)', () =
       });
       expect(motivos.every((m) => m.motivoTexto === null)).toBe(true);
       void sesionDirecta;
+    });
+
+    describe('endurecimiento (revisión de seguridad)', () => {
+      const impDeClinica = () =>
+        ctx.prisma.googleImportacion.findUniqueOrThrow({
+          where: { clinicaId: e.a.clinicaId },
+        });
+
+      it('el cierre es atómico: la última página marca TERMINADA y borra los tokens en la misma transacción, aunque la revocación se caiga', async () => {
+        await reiniciar();
+        await configurar([timed('a', libre(1), 30)]);
+        await guardar().expect(200);
+        const refresh = [...fake.refresh.keys()].pop()!;
+        const espia = jest
+          .spyOn(fake, 'revocar')
+          .mockRejectedValueOnce(new Error('caída tras el commit'));
+        await ctx.app.get(GoogleImportacionService).paso();
+        espia.mockRestore();
+        expect(await conexion()).toBeNull();
+        expect(await impDeClinica()).toMatchObject({
+          estado: 'TERMINADA',
+          importados: 1,
+        });
+        expect(fake.revocados).not.toContain(refresh); // se cayó: el usuario puede revocar desde su cuenta de Google
+      });
+
+      it('el tick limpia una importación TERMINADA que aún conserva la conexión (revoca y borra los tokens)', async () => {
+        await reiniciar();
+        await configurar([]);
+        await guardar().expect(200);
+        const refresh = [...fake.refresh.keys()].pop()!;
+        await ctx.prisma.googleImportacion.update({
+          where: { clinicaId: e.a.clinicaId },
+          data: { estado: 'TERMINADA', terminadaEn: new Date() },
+        });
+        await tick();
+        expect(await conexion()).toBeNull();
+        expect(fake.revocados).toContain(refresh);
+        expect((await impDeClinica()).estado).toBe('TERMINADA');
+      });
+
+      it('el worker no tiene efecto si la configuración cambió durante la página (versión)', async () => {
+        await reiniciar();
+        await ctx.prisma.bloqueo.deleteMany({
+          where: { clinicaId: e.a.clinicaId, origen: 'GOOGLE' },
+        });
+        await configurar([timed('a', libre(1), 30), timed('b', libre(2), 30)]);
+        await guardar().expect(200);
+        const original = fake.listarEventos.bind(fake);
+        const espia = jest
+          .spyOn(fake, 'listarEventos')
+          .mockImplementationOnce(async (...args) => {
+            await ctx.prisma.googleImportacion.update({
+              where: { clinicaId: e.a.clinicaId },
+              data: { version: { increment: 1 } },
+            });
+            return original(...args);
+          });
+        await ctx.app.get(GoogleImportacionService).paso();
+        espia.mockRestore();
+        expect(
+          await ctx.prisma.bloqueo.count({
+            where: { clinicaId: e.a.clinicaId, origen: 'GOOGLE' },
+          }),
+        ).toBe(0);
+        expect(await impDeClinica()).toMatchObject({
+          estado: 'PENDIENTE',
+          importados: 0,
+        });
+        expect(await conexion()).not.toBeNull();
+      });
+
+      it('PUT /calendarios responde 409 mientras la importación está EN_CURSO', async () => {
+        await reiniciar();
+        fake.tamanoPagina = 1;
+        await configurar([timed('a', libre(1), 30), timed('b', libre(2), 30)]);
+        await guardar().expect(200);
+        await ctx.app.get(GoogleImportacionService).paso();
+        expect((await impDeClinica()).estado).toBe('EN_CURSO');
+        const c = (await conexion())!;
+        versionConexion = c.version;
+        expect(cuerpo(await guardar().expect(409)).codigo).toBe(
+          'GOOGLE_IMPORTACION_EN_CURSO',
+        );
+      });
+
+      it('callback: si la importación termina mientras se conecta, no se guarda la conexión y se revoca', async () => {
+        await reiniciar();
+        await ctx.prisma.googleImportacion.create({
+          data: {
+            clinicaId: e.a.clinicaId,
+            iniciadaPorId: d1,
+            ventanaDesde: new Date(),
+            ventanaHasta: new Date(Date.now() + 86_400_000),
+            calendarios: [],
+          },
+        });
+        fake.cuenta(CORREO);
+        const i = await iniciar('doctor', CORREO);
+        const original = fake.listarCalendarios.bind(fake);
+        const espia = jest
+          .spyOn(fake, 'listarCalendarios')
+          .mockImplementationOnce(async (t) => {
+            await ctx.prisma.googleImportacion.update({
+              where: { clinicaId: e.a.clinicaId },
+              data: { estado: 'TERMINADA', terminadaEn: new Date() },
+            });
+            return original(t);
+          });
+        const r = resultado(
+          await volver({ state: i.state, nonce: i.nonce, code: i.code }),
+        );
+        espia.mockRestore();
+        expect(r).toMatchObject({ resultado: 'error', motivo: 'YA_IMPORTADO' });
+        expect(await conexion()).toBeNull();
+        expect(fake.revocados.length).toBeGreaterThan(0);
+      });
+
+      it('callback: un usuario que debe cambiar su contraseña ya no es válido (misma validación que el guard)', async () => {
+        await reiniciar();
+        const i = await iniciar('doctor', CORREO);
+        await ctx.prisma.usuario.update({
+          where: { id: d1 },
+          data: { debeCambiarPassword: true },
+        });
+        try {
+          expect(
+            resultado(
+              await volver({ state: i.state, nonce: i.nonce, code: i.code }),
+            ),
+          ).toMatchObject({ resultado: 'error', motivo: 'SESION_INVALIDA' });
+        } finally {
+          await ctx.prisma.usuario.update({
+            where: { id: d1 },
+            data: { debeCambiarPassword: false },
+          });
+        }
+        expect(await conexion()).toBeNull();
+      });
+
+      it('un evento que hace fallar el mapeo cuenta como omitido y no detiene la importación; importados cuenta los insertados', async () => {
+        await reiniciar();
+        await ctx.prisma.bloqueo.deleteMany({
+          where: { clinicaId: e.a.clinicaId, origen: 'GOOGLE' },
+        });
+        await configurar([
+          timed('ok', libre(1), 30),
+          { id: 'roto', status: 'confirmed', start: null, end: null },
+          {
+            id: 'roto2',
+            status: 'confirmed',
+            start: { date: 'xx' },
+            end: { date: 'yy' },
+          },
+        ]);
+        await guardar().expect(200);
+        await tick();
+        expect(await impDeClinica()).toMatchObject({
+          estado: 'TERMINADA',
+          importados: 1,
+          omitidos: 2,
+        });
+      });
+
+      it('tope de páginas por calendario: una paginación sin fin se corta como TRUNCADA', async () => {
+        await reiniciar();
+        await configurar([]);
+        await guardar().expect(200);
+        // Restos de otras ejecuciones (otras clínicas) no deben contar como páginas de esta.
+        await ctx.prisma.googleConexion.deleteMany({
+          where: { clinicaId: { not: e.a.clinicaId } },
+        });
+        const espia = jest
+          .spyOn(fake, 'listarEventos')
+          .mockResolvedValue({ eventos: [], siguiente: 'sin-fin' });
+        const importacion = ctx.app.get(GoogleImportacionService);
+        let vueltas = 0;
+        while (await importacion.paso()) {
+          if (++vueltas > MAX_PAGINAS_CALENDARIO + 5) break;
+        }
+        espia.mockRestore();
+        expect(vueltas).toBe(MAX_PAGINAS_CALENDARIO);
+        expect(await impDeClinica()).toMatchObject({
+          estado: 'TERMINADA',
+          errorCodigo: 'TRUNCADA',
+        });
+        expect(await conexion()).toBeNull();
+      });
     });
   });
 });

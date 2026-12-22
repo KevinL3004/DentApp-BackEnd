@@ -691,6 +691,8 @@ model GoogleImportacion {
   calendarios    Json
   indice         Int                     @default(0)
   pageToken      String?                 @db.VarChar(2048)
+  /// Páginas ya leídas del calendario en curso (tope contra una paginación sin fin).
+  paginas        Int                     @default(0)
   importados     Int                     @default(0)
   enConflicto    Int                     @default(0)
   omitidos       Int                     @default(0)
