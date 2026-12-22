@@ -695,7 +695,8 @@ describe('Google Calendar: importación única (e2e, con Google simulada)', () =
       expect(await importacion.paso()).toBe(false); // todavía no toca
       await ctx.prisma.googleImportacion.update({
         where: { id: imp.id },
-        data: { proximoIntento: new Date() },
+        // Un minuto atrás: el reloj de la BD (Docker) puede ir unos segundos por detrás del de la máquina.
+        data: { proximoIntento: new Date(Date.now() - 60_000) },
       });
       await tick();
       imp = await ctx.prisma.googleImportacion.findUniqueOrThrow({
