@@ -36,6 +36,8 @@ export function configurarApp(app: NestExpressApplication) {
     const ruta = req.path;
     if (
       ruta.startsWith('/api/v1/auth') ||
+      // Portal de pacientes y su gestión: nunca se cachea nada, tampoco errores ni PDF (§2.7 B2).
+      /^\/api\/v1\/(portal|admin-portal)(\/|$)/.test(ruta) ||
       ruta.endsWith('/password-temporal') ||
       (req.method === 'POST' && /^\/api\/v1\/usuarios\/?$/.test(ruta))
     ) {
