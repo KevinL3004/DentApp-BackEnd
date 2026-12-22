@@ -1,53 +1,52 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { Rol } from '../../generated/prisma/enums';
 import { errorApi, noAutorizado } from '../../common/error-api';
-import {
-  CLAVE_PASSWORD_TEMPORAL,
-  CLAVE_PUBLICO,
-  CLAVE_ROLES,
-} from './decoradores';
-import { RequestAutenticada } from './auth.tipos';
+import { RequestAutenticada, RequestPortal } from './auth.tipos';
+import { marcasDeRuta, permitidoConPasswordTemporal } from './decoradores';
+
+const accesoDenegado = () =>
+  errorApi(403, 'ACCESO_DENEGADO', 'Acceso denegado');
+const cambioRequerido = () =>
+  errorApi(
+    403,
+    'CAMBIO_PASSWORD_REQUERIDO',
+    'Debes cambiar tu contraseña temporal antes de continuar',
+  );
 
 /**
- * Autorización por rol con "denegar por defecto" (AU-34): una ruta no pública sin
- * `@Roles` responde 403. Aplica también la regla de contraseña temporal (AU-27).
+ * Autorización con "denegar por defecto" (AU-34): una ruta sin marca responde 403. `@Roles` exige
+ * el rol del personal; `@Portal` exige una cuenta de paciente. Aplica la regla de contraseña
+ * temporal (AU-27, §2.7 A2) a ambas superficies.
  */
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const objetivos = [context.getHandler(), context.getClass()];
-    if (this.reflector.getAllAndOverride<boolean>(CLAVE_PUBLICO, objetivos)) {
+    const handler = context.getHandler();
+    const clase = context.getClass();
+    const marcas = marcasDeRuta(this.reflector, handler, clase);
+    if (marcas.cantidad !== 1) throw accesoDenegado();
+    if (marcas.publico) return true;
+
+    const req = context.switchToHttp().getRequest<RequestAutenticada>();
+    const permitido = permitidoConPasswordTemporal(
+      this.reflector,
+      handler,
+      clase,
+    );
+
+    if (marcas.portal) {
+      const { cuenta } = req as unknown as RequestPortal;
+      if (!cuenta) throw noAutorizado();
+      if (cuenta.debeCambiarPassword && !permitido) throw cambioRequerido();
       return true;
     }
 
-    const roles = this.reflector.getAllAndOverride<Rol[]>(
-      CLAVE_ROLES,
-      objetivos,
-    );
-    if (!roles || roles.length === 0) {
-      throw errorApi(403, 'ACCESO_DENEGADO', 'Acceso denegado');
-    }
-
-    const { usuario } = context.switchToHttp().getRequest<RequestAutenticada>();
+    const { usuario } = req;
     if (!usuario) throw noAutorizado();
-    if (!roles.includes(usuario.rol)) {
-      throw errorApi(403, 'ACCESO_DENEGADO', 'Acceso denegado');
-    }
-
-    const permitido = this.reflector.getAllAndOverride<boolean>(
-      CLAVE_PASSWORD_TEMPORAL,
-      objetivos,
-    );
-    if (usuario.debeCambiarPassword && !permitido) {
-      throw errorApi(
-        403,
-        'CAMBIO_PASSWORD_REQUERIDO',
-        'Debes cambiar tu contraseña temporal antes de continuar',
-      );
-    }
+    if (!marcas.roles?.includes(usuario.rol)) throw accesoDenegado();
+    if (usuario.debeCambiarPassword && !permitido) throw cambioRequerido();
     return true;
   }
 }

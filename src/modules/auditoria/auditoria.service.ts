@@ -34,6 +34,8 @@ export interface EventoAuditoria {
   /** Solo es null en eventos sin clínica (login con correo inexistente). */
   clinicaId?: string | null;
   usuarioId?: string | null;
+  /** Actor paciente del portal (sin FK: la bitácora sobrevive al borrado de la cuenta). */
+  cuentaPacienteId?: string | null;
   accion: AccionAuditoria;
   entidad: string;
   entidadId?: string | null;
@@ -59,6 +61,7 @@ export class AuditoriaService {
       data: {
         clinicaId: evento.clinicaId ?? null,
         usuarioId: evento.usuarioId ?? null,
+        cuentaPacienteId: evento.cuentaPacienteId ?? null,
         accion: evento.accion,
         entidad: evento.entidad,
         entidadId: evento.entidadId ?? null,
