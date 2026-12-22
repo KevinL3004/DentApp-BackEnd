@@ -35,7 +35,7 @@ npm run start:dev             # http://localhost:3001/api/v1/health
 ## Variables de entorno de autenticación
 Ver `.env.example` (solo marcadores). Genera las claves con `openssl rand -base64 32`:
 - `SYNC_TOKEN_SECRET` (obligatoria, `openssl rand -base64 32`): firma el token de página de la carga inicial de sincronización.
-- `JWT_SECRET` y `MFA_ENCRYPTION_KEY` son obligatorias (la app no arranca sin ellas). Perder `MFA_ENCRYPTION_KEY` invalida todos los MFA: guárdala en el gestor de secretos con copia.
+- `JWT_SECRET`, `JWT_PORTAL_SECRET` (distinta de la anterior), `MFA_ENCRYPTION_KEY`, `DPI_HMAC_KEY` y `DATOS_PERSONALES_KEY` son obligatorias (la app no arranca sin ellas). Perder `DATOS_PERSONALES_KEY` deja ilegible el DPI guardado y perder `DPI_HMAC_KEY` impide buscar por DPI: guárdalas en el gestor de secretos con copia. R2 (`R2_*`) y correo (`CORREO_SMTP_URL`) son opcionales. Perder `MFA_ENCRYPTION_KEY` invalida todos los MFA: guárdala en el gestor de secretos con copia.
 - `COOKIE_SECURE` debe ser `true` en producción (la web y la API deben ser *same-site*).
 - `TRUST_PROXY` = saltos de proxy de confianza para `req.ip` (límite de peticiones y auditoría). Local sin proxy: `0`. Detrás de un balanceador o proxy inverso (producción): `1` por cada salto (p. ej. `1` con un solo proxy). En producción con `0` la API arranca pero registra un aviso, porque `req.ip` sería el del proxy.
 - `PAGO_MONTO_MAXIMO` (20000) y `AGENDA_MAX_CONFLICTOS` (20): topes de la agenda (monto máximo en quetzales por pago y por cargo; citas o bloqueos en conflicto sin resolver por usuario).

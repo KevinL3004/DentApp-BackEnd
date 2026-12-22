@@ -1499,6 +1499,175 @@
      }
     ]
    }
+  },
+  {
+   "nombre": "P cita SOLICITADA (portal) ocupa el horario igual que AGENDADA; canceladas y no asistidas siguen sin contar",
+   "entrada": {
+    "fecha": "2026-12-10",
+    "zona": "America/Guatemala",
+    "ahora": "2026-12-01T12:00:00Z",
+    "duracionMin": null,
+    "doctores": [
+     "d1"
+    ],
+    "horarioClinica": "H1",
+    "horariosDoctor": {},
+    "bloqueos": [],
+    "citas": [
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T15:00:00Z",
+      "fin": "2026-12-10T15:45:00Z",
+      "estado": "SOLICITADA"
+     },
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T16:00:00Z",
+      "fin": "2026-12-10T16:30:00Z",
+      "estado": "CANCELADA"
+     },
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T17:00:00Z",
+      "fin": "2026-12-10T17:30:00Z",
+      "estado": "NO_ASISTIO"
+     },
+     {
+      "doctorId": "d1",
+      "inicio": "2026-12-10T20:00:00Z",
+      "fin": "2026-12-10T20:30:00Z",
+      "estado": "ATENDIDA"
+     }
+    ]
+   },
+   "esperado": {
+    "dia": {
+     "cerrado": false,
+     "citasActivas": 1,
+     "hayLibres": true,
+     "bloqueos": []
+    },
+    "porDoctor": {
+     "d1": {
+      "huecos": [
+       [
+        "2026-12-10T14:00:00Z",
+        "2026-12-10T15:00:00Z"
+       ],
+       [
+        "2026-12-10T15:45:00Z",
+        "2026-12-10T18:00:00Z"
+       ],
+       [
+        "2026-12-10T19:00:00Z",
+        "2026-12-10T23:00:00Z"
+       ]
+      ],
+      "tramos": [
+       "2026-12-10T14:00:00Z",
+       "2026-12-10T14:30:00Z",
+       "2026-12-10T15:45:00Z",
+       "2026-12-10T16:15:00Z",
+       "2026-12-10T16:45:00Z",
+       "2026-12-10T17:15:00Z",
+       "2026-12-10T19:00:00Z",
+       "2026-12-10T19:30:00Z",
+       "2026-12-10T20:00:00Z",
+       "2026-12-10T20:30:00Z",
+       "2026-12-10T21:00:00Z",
+       "2026-12-10T21:30:00Z",
+       "2026-12-10T22:00:00Z",
+       "2026-12-10T22:30:00Z"
+      ]
+     }
+    },
+    "todos": [
+     {
+      "inicio": "2026-12-10T14:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T14:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T15:45:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:15:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T16:45:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T17:15:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T19:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T19:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T20:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T21:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:00:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     },
+     {
+      "inicio": "2026-12-10T22:30:00Z",
+      "doctorIds": [
+       "d1"
+      ]
+     }
+    ]
+   }
   }
  ],
  "fueraDeHorario": [

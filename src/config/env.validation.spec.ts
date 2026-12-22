@@ -8,6 +8,9 @@ const base = () => ({
   JWT_SECRET: b64(32),
   MFA_ENCRYPTION_KEY: b64(32),
   SYNC_TOKEN_SECRET: b64(32),
+  JWT_PORTAL_SECRET: b64(32),
+  DPI_HMAC_KEY: b64(32),
+  DATOS_PERSONALES_KEY: b64(32),
 });
 
 describe('validateEnv', () => {
@@ -113,6 +116,9 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
       JWT_SECRET: b64(32),
       MFA_ENCRYPTION_KEY: b64(32),
       SYNC_TOKEN_SECRET: '',
+      JWT_PORTAL_SECRET: b64(32),
+      DPI_HMAC_KEY: b64(32),
+      DATOS_PERSONALES_KEY: b64(32),
     };
     void _omitida;
     expect(() => validateEnv(sin)).toThrow('SYNC_TOKEN_SECRET');
@@ -122,5 +128,47 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     expect(
       validateEnv({ ...sin, SYNC_TOKEN_SECRET: b64(32) }).SYNC_TOKEN_SECRET,
     ).toBeDefined();
+  });
+
+  it('lanzamiento: JWT_PORTAL_SECRET es obligatoria y distinta de JWT_SECRET', () => {
+    const { JWT_PORTAL_SECRET: _omitida, ...sin } = base();
+    void _omitida;
+    expect(() => validateEnv(sin)).toThrow('JWT_PORTAL_SECRET');
+    const b = base();
+    expect(() =>
+      validateEnv({ ...b, JWT_PORTAL_SECRET: b.JWT_SECRET }),
+    ).toThrow('distinta de JWT_SECRET');
+  });
+
+  it('lanzamiento: DPI_HMAC_KEY y DATOS_PERSONALES_KEY son obligatorias; los topes y el worker tienen valor por defecto', () => {
+    const { DPI_HMAC_KEY: _a, ...sinHmac } = base();
+    void _a;
+    expect(() => validateEnv(sinHmac)).toThrow('DPI_HMAC_KEY');
+    const { DATOS_PERSONALES_KEY: _b, ...sinAes } = base();
+    void _b;
+    expect(() => validateEnv(sinAes)).toThrow('DATOS_PERSONALES_KEY');
+    const env = validateEnv(base());
+    expect(env.CARGO_TRATAMIENTO_MAXIMO).toBe(150000);
+    expect(env.PORTAL_MOVIL_TOPE_DIAS).toBe(90);
+    expect(env.TAREAS_WORKER_ACTIVO).toBe(true);
+    expect(env.ARCHIVOS_URL_TTL_S).toBe(300);
+  });
+
+  it('lanzamiento: R2 y SMTP son opcionales; R2 es todo o nada', () => {
+    const env = validateEnv(base());
+    expect(env.R2_BUCKET).toBeUndefined();
+    expect(env.CORREO_SMTP_URL).toBeUndefined();
+    expect(() => validateEnv({ ...base(), R2_BUCKET: 'dentapp' })).toThrow(
+      'R2_*',
+    );
+    expect(() =>
+      validateEnv({
+        ...base(),
+        R2_ACCOUNT_ID: 'a',
+        R2_ACCESS_KEY_ID: 'b',
+        R2_SECRET_ACCESS_KEY: 'c',
+        R2_BUCKET: 'd',
+      }),
+    ).not.toThrow();
   });
 });

@@ -4,6 +4,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Max,
   Min,
@@ -168,6 +169,104 @@ class EnvironmentVariables {
   @IsInt()
   @Min(0)
   TRUST_PROXY: number = 0;
+
+  // --- Lanzamiento: portal de pacientes, perfil, archivos ---
+  /** Clave HMAC del portal (access token del paciente): base64 de al menos 32 bytes y DISTINTA de JWT_SECRET. */
+  @EsBase64DeBytes(32, false)
+  JWT_PORTAL_SECRET!: string;
+
+  /** Clave HMAC del índice ciego del DPI (y de los identificadores de borrado): base64 de al menos 32 bytes. */
+  @EsBase64DeBytes(32, false)
+  DPI_HMAC_KEY!: string;
+
+  /** Clave AES-256-GCM de datos personales (DPI cifrado): base64 de exactamente 32 bytes. */
+  @EsBase64DeBytes(32, true)
+  DATOS_PERSONALES_KEY!: string;
+
+  /** Tope en quetzales de un cargo TRATAMIENTO (los pagos siguen con PAGO_MONTO_MAXIMO). */
+  @IsInt()
+  @Min(1)
+  CARGO_TRATAMIENTO_MAXIMO: number = 150000;
+
+  @IsString()
+  @IsNotEmpty()
+  PORTAL_TERMINOS_VERSION: string = '1';
+
+  @IsString()
+  @IsNotEmpty()
+  PORTAL_PRIVACIDAD_VERSION: string = '1';
+
+  /** Inactividad del portal web, comprobada en el servidor (minutos). */
+  @IsInt()
+  @Min(1)
+  PORTAL_WEB_INACTIVIDAD_MIN: number = 30;
+
+  @IsInt()
+  @Min(1)
+  PORTAL_WEB_SESION_MAX_H: number = 12;
+
+  @IsInt()
+  @Min(1)
+  PORTAL_MOVIL_REFRESH_DIAS: number = 30;
+
+  /** Tope absoluto de una sesión móvil del paciente (días), aunque se use cada día. */
+  @IsInt()
+  @Min(1)
+  PORTAL_MOVIL_TOPE_DIAS: number = 90;
+
+  /** Cálculos Argon2 simultáneos permitidos (login, registro, cambio de contraseña del portal). */
+  @IsInt()
+  @Min(1)
+  @Max(16)
+  ARGON2_MAX_CONCURRENTES: number = 3;
+
+  // Cloudflare R2 (opcionales: sin ellas la API arranca pero los endpoints de archivos responden 503).
+  // Si se define una, deben definirse las cuatro.
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_ACCOUNT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_ACCESS_KEY_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_SECRET_ACCESS_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_BUCKET?: string;
+
+  /** Vigencia de las URL prefirmadas de archivos (segundos). */
+  @IsInt()
+  @Min(30)
+  @Max(900)
+  ARCHIVOS_URL_TTL_S: number = 300;
+
+  /** Correo opcional (adaptador nulo si falta): `smtp(s)://usuario:clave@host:puerto`. */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  CORREO_SMTP_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  CORREO_REMITENTE?: string;
+
+  /** Worker de tareas (vencimientos, avisos, purga de archivos). Desactivable en pruebas. */
+  @Transform(aBooleano)
+  @IsBoolean()
+  TAREAS_WORKER_ACTIVO: boolean = true;
+
+  @IsInt()
+  @Min(1000)
+  TAREAS_INTERVALO_MS: number = 300000;
 }
 
 export function validateEnv(config: Record<string, unknown>) {
@@ -188,6 +287,18 @@ export function validateEnv(config: Record<string, unknown>) {
     if (validated[clave].split(',').some((v) => v.trim() === '*')) {
       propiedades.push(`${clave} (no admite comodín)`);
     }
+  }
+  if (validated.JWT_PORTAL_SECRET === validated.JWT_SECRET) {
+    propiedades.push('JWT_PORTAL_SECRET (debe ser distinta de JWT_SECRET)');
+  }
+  const r2 = [
+    validated.R2_ACCOUNT_ID,
+    validated.R2_ACCESS_KEY_ID,
+    validated.R2_SECRET_ACCESS_KEY,
+    validated.R2_BUCKET,
+  ];
+  if (r2.some(Boolean) && !r2.every(Boolean)) {
+    propiedades.push('R2_* (definir las cuatro o ninguna)');
   }
   if (propiedades.length > 0) {
     // Solo nombres de variables: nunca se imprimen los valores (pueden ser secretos).
