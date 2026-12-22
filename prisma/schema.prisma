@@ -47,7 +47,8 @@ model Clinica {
   portalTelefono   String?   @db.VarChar(12)
   montoReserva     Decimal   @default(200) @db.Decimal(10, 2)
   portalAnticipacionMinHoras Int @default(2)
-  /// Logo para el PDF del plan: FK compuesta (logoArchivoId, id) -> archivos(id, clinicaId); el archivo es de esta clínica.
+  /// Logo para el PDF del plan. FK simple a archivos(id) (Prisma no admite una FK compuesta que use la PK propia: al crear la clínica
+  /// anularía `id`); que el archivo sea de ESTA clínica y de propósito LOGO_CLINICA lo fuerza el trigger `clinicas_logo_coherente`.
   logoArchivoId    String?   @db.Uuid
   creadoEn         DateTime  @default(now())
   actualizadoEn    DateTime  @updatedAt
@@ -61,7 +62,7 @@ model Clinica {
   pacientes    Paciente[]
   citas        Cita[]
   archivos     Archivo[]
-  logo         Archivo?  @relation("ClinicaLogo", fields: [logoArchivoId, id], references: [id, clinicaId])
+  logo         Archivo?  @relation("ClinicaLogo", fields: [logoArchivoId], references: [id])
   solicitudesPortal SolicitudPortal[]
 
   @@map("clinicas")

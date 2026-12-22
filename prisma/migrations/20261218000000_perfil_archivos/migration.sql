@@ -97,7 +97,7 @@ CREATE UNIQUE INDEX "clinicas_portalSlug_key" ON "clinicas"("portalSlug");
 CREATE UNIQUE INDEX "paciente_dpi_unico" ON "pacientes"("clinicaId", "dpiHmac") WHERE ("dpiHmac" IS NOT NULL AND "borradoEn" IS NULL);
 
 -- AddForeignKey
-ALTER TABLE "clinicas" ADD CONSTRAINT "clinicas_logoArchivoId_id_fkey" FOREIGN KEY ("logoArchivoId", "id") REFERENCES "archivos"("id", "clinicaId") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "clinicas" ADD CONSTRAINT "clinicas_logoArchivoId_fkey" FOREIGN KEY ("logoArchivoId") REFERENCES "archivos"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "usuarios" ADD CONSTRAINT "usuarios_firmaArchivoId_clinicaId_fkey" FOREIGN KEY ("firmaArchivoId", "clinicaId") REFERENCES "archivos"("id", "clinicaId") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -144,3 +144,16 @@ ALTER TABLE archivos ADD CONSTRAINT archivos_proposito_autor_ck CHECK (
 -- Tutores: celular E.164 de Guatemala (como el del paciente).
 ALTER TABLE tutores_paciente ADD CONSTRAINT tutores_celular_ck CHECK ("celular" ~ '^\+502[0-9]{8}$');
 ALTER TABLE tutores_paciente ADD CONSTRAINT tutores_dpi_ck CHECK (("dpiHmac" IS NULL) = ("dpiCifrado" IS NULL));
+
+-- El logo de una clínica debe ser un archivo LOGO_CLINICA de la MISMA clínica (la FK es simple: ver schema.prisma).
+CREATE FUNCTION clinicas_logo_coherente() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW."logoArchivoId" IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM archivos WHERE id = NEW."logoArchivoId" AND "clinicaId" = NEW.id AND "proposito" = 'LOGO_CLINICA'
+  ) THEN
+    RAISE EXCEPTION 'El logo debe ser un archivo LOGO_CLINICA de la misma clinica';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER clinicas_logo_coherente BEFORE INSERT OR UPDATE OF "logoArchivoId" ON clinicas
+  FOR EACH ROW EXECUTE FUNCTION clinicas_logo_coherente();
