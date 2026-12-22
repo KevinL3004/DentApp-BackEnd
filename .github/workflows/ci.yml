@@ -30,8 +30,8 @@ jobs:
       DATABASE_URL: postgresql://dentapp:dentapp_ci@localhost:5432/dentapp?schema=public
       PGPASSWORD: dentapp_ci
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -71,18 +71,20 @@ jobs:
     env:
       # Credenciales efímeras del servicio de CI; no son secretos reales.
       DATABASE_URL: postgresql://dentapp:dentapp_ci@localhost:5432/dentapp?schema=public
+      ORIGEN_CI: ci-origen-secreto-efimero-0123456789abcdef
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: docker build -t dentapp-api:ci .
       - name: La imagen no corre como root
         run: test "$(docker run --rm dentapp-api:ci id -u)" != "0"
-      - name: Migraciones con la imagen (como el preDeployCommand de Render)
+      - name: Migraciones con la imagen (la misma orden que usa el workflow migrar-y-desplegar)
         run: docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" dentapp-api:ci npx prisma migrate deploy
       - name: Arranque en producción y health check
         run: |
           docker run -d --name api --network host \
             -e NODE_ENV=production -e PORT=3001 -e DATABASE_URL="$DATABASE_URL" \
             -e CORS_ORIGINS=https://app.ejemplo.test -e TRUST_PROXY=2 -e COOKIE_SECURE=true \
+            -e ORIGEN_SECRETO="$ORIGEN_CI" \
             -e JWT_SECRET="$(openssl rand -base64 32)" \
             -e MFA_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
             -e SYNC_TOKEN_SECRET="$(openssl rand -base64 32)" \
@@ -94,4 +96,9 @@ jobs:
           docker logs api
           exit 1
       - name: Cabeceras de seguridad
-        run: curl -sI http://localhost:3001/api/v1/health | grep -i "strict-transport-security: max-age=31536000"
+        run: |
+          curl -sI http://localhost:3001/api/v1/health | grep -i "strict-transport-security: max-age=31536000"
+      - name: Origen verificado (sin la cabecera de Cloudflare, 403; con ella, llega a la app)
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3001/api/v1/auth/login)" = "403"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Origen-Verificado: $ORIGEN_CI" -H 'Content-Type: application/json' -d '{}' http://localhost:3001/api/v1/auth/login)" != "403"

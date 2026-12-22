@@ -1,9 +1,10 @@
 # DentApp API — imagen de producción (Render). Multi-etapa, Node 22, usuario no root.
 # Uso local: docker build -t dentapp-api .
-ARG NODE_VERSION=22.24.0
+# Imagen base fijada por versión Y digest (reproducible). Para subirla: docker buildx imagetools inspect node:<versión>-bookworm-slim
+ARG NODE_IMAGE=node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
 # ---- Etapa 1: dependencias + cliente de Prisma + compilación ----
-FROM node:${NODE_VERSION}-bookworm-slim AS build
+FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 # El postinstall (prisma generate) necesita el esquema y la configuración
 COPY package.json package-lock.json prisma.config.ts ./
@@ -11,12 +12,14 @@ COPY prisma ./prisma
 RUN npm ci
 COPY tsconfig.json tsconfig.build.json nest-cli.json ./
 COPY src ./src
-RUN npx prisma generate && npm run build
+RUN npx prisma generate && npm run build \
+  && npm prune --omit=dev
 
 # ---- Etapa 2: runtime ----
-# Se conservan las devDependencies a propósito: `prisma migrate deploy` (preDeployCommand de
-# Render) necesita la CLI de Prisma dentro de la imagen. Ver docs/despliegue.md.
-FROM node:${NODE_VERSION}-bookworm-slim AS runtime
+# node_modules ya sin devDependencies (npm prune). `prisma` es dependencia de producción: la imagen
+# lleva la CLI para `migrate deploy` (probado en el CI; las migraciones reales corren en el workflow
+# migrar-y-desplegar, no en Render). Ver docs/despliegue.md.
+FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 # openssl: lo necesita el motor de esquema de Prisma (migrate deploy) en Debian slim

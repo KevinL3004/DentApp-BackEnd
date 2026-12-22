@@ -113,4 +113,5 @@ Autenticación (Argon2id + MFA TOTP + refresh token rotado con detección de reu
 
 Definidos en `overrides` de `package.json`:
 - `cross-spawn ^7.1.2`: corrige GHSA-ghv9-86vm-4v8m (transitiva vía prisma → @prisma/dev → foreground-child, y eslint/jest). Retirar cuando `npm ls cross-spawn` muestre que esos paquetes ya piden >=7.1.0 por sí mismos.
+- `mysql2 ^3.27.0`: corrige GHSA-f763-mv98-7rv9 (transitiva vía prisma → @prisma/dev). `prisma` está en `dependencies` para que la imagen de producción lleve la CLI (`migrate deploy` probado en el CI con la imagen y disponible en la Shell de Render para emergencias). Retirar cuando `npm ls mysql2` muestre que prisma ya pide una versión corregida por sí mismo.
 - `effect ^3.22.5`: ya estaba forzado antes (motivo previo, ver historial de git).

@@ -9,15 +9,14 @@ services:
     # Más cerca de Guatemala entre las regiones de Render; no se puede cambiar después de crear el servicio.
     # Neon debe estar en AWS us-east-1 (N. Virginia) para minimizar la latencia API <-> base.
     region: virginia
-    plan: starter # preDeployCommand exige un plan de pago
+    plan: starter # el plan gratuito se duerme y no ofrece Shell
     healthCheckPath: /api/v1/health
-    # Despliega solo cuando el CI de GitHub de la rama está en verde.
-    autoDeployTrigger: checksPass
+    # El despliegue lo dispara el workflow `migrar-y-desplegar` (GitHub Actions, environment
+    # `production` con aprobación manual): primero migra con el rol propietario de Neon y luego llama
+    # al deploy hook de este servicio con el commit exacto que pasó el CI. El rol propietario NO existe
+    # en Render. Sin preDeployCommand a propósito.
+    autoDeployTrigger: "off"
     branch: main
-    # Migraciones ANTES de levantar la versión nueva, con la URL DIRECTA de Neon (sin pooler).
-    # Si falla, Render no despliega la versión nueva y la anterior sigue sirviendo.
-    # Nunca `migrate reset`: `migrate deploy` solo aplica migraciones pendientes.
-    preDeployCommand: DATABASE_URL="$DATABASE_URL_DIRECT" npx prisma migrate deploy
     # Cuando exista el dominio propio (api.<DOMINIO> verificado en Render), descomentar para que
     # api...onrender.com responda 404 y nadie salte el proxy de Cloudflare (ver docs/despliegue.md §5).
     # renderSubdomainPolicy: disabled
@@ -38,11 +37,12 @@ services:
       # https://app.<DOMINIO>  (un solo origen, sin barra final)
       - key: CORS_ORIGINS
         sync: false
-      # Neon, cadena POOLED (host con -pooler): la usa la API en ejecución
+      # Neon, cadena POOLED (host con -pooler), rol dentapp_app (sin DDL): la usa la API en ejecución
       - key: DATABASE_URL
         sync: false
-      # Neon, cadena DIRECTA (sin -pooler), rol de migraciones: solo para preDeployCommand
-      - key: DATABASE_URL_DIRECT
+      # Secreto que Cloudflare añade en X-Origen-Verificado; la API da 403 a lo que no lo traiga
+      # (varios valores separados por coma para rotar). openssl rand -base64 32
+      - key: ORIGEN_SECRETO
         sync: false
       # --- Secretos (openssl rand -base64 32; guardar copia en el gestor de contraseñas) ---
       - key: JWT_SECRET

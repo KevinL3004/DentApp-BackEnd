@@ -5,10 +5,20 @@ import cookieParser from 'cookie-parser';
 import { json } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
+import { exigirOrigenVerificado } from './common/origen-verificado.middleware';
 
 /** Configuración HTTP común a la API real y a las pruebas e2e. */
 export function configurarApp(app: NestExpressApplication) {
   const config = app.get(ConfigService);
+
+  // Producción: solo peticiones que pasaron por Cloudflare (cabecera secreta de origen)
+  if (config.get<string>('NODE_ENV') === 'production') {
+    app.use(
+      exigirOrigenVerificado(
+        config.getOrThrow<string>('ORIGEN_SECRETO').split(','),
+      ),
+    );
+  }
 
   // IP real detrás de un proxy (límite de peticiones y auditoría)
   app.set('trust proxy', config.get<number>('TRUST_PROXY', 0));

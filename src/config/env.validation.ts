@@ -164,6 +164,14 @@ class EnvironmentVariables {
   @Min(1)
   AGENDA_MAX_CONFLICTOS: number = 20;
 
+  /**
+   * Secreto que Cloudflare añade en `X-Origen-Verificado`; la API rechaza con 403 lo que no lo
+   * traiga. Obligatorio en producción (mínimo 32 caracteres), opcional en desarrollo. Admite varios
+   * valores separados por coma (rotación sin corte).
+   */
+  @IsString()
+  ORIGEN_SECRETO: string = '';
+
   /** Número de saltos de proxy de confianza (para `req.ip`). */
   @IsInt()
   @Min(0)
@@ -178,6 +186,14 @@ export function validateEnv(config: Record<string, unknown>) {
   const propiedades = errors.map((e) => e.property);
   if (validated.NODE_ENV === 'production' && validated.COOKIE_SECURE !== true) {
     propiedades.push('COOKIE_SECURE (debe ser true en producción)');
+  }
+  if (
+    validated.NODE_ENV === 'production' &&
+    validated.ORIGEN_SECRETO.split(',').every((v) => v.trim().length < 32)
+  ) {
+    propiedades.push(
+      'ORIGEN_SECRETO (obligatorio en producción, mín. 32 caracteres)',
+    );
   }
   // Con credenciales el comodín no vale (y el navegador lo rechaza): se exige lista explícita.
   for (const clave of [
