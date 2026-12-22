@@ -1,0 +1,55 @@
+# Blueprint de Render para la API de DentApp. Guía completa: docs/despliegue.md
+# Nada de secretos aquí: las variables con `sync: false` se piden en el Dashboard al crear el Blueprint.
+# <DOMINIO> = el dominio que Kevin elija (la API vivirá en api.<DOMINIO> y la web en app.<DOMINIO>).
+services:
+  - type: web
+    name: dentapp-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    # Más cerca de Guatemala entre las regiones de Render; no se puede cambiar después de crear el servicio.
+    # Neon debe estar en AWS us-east-1 (N. Virginia) para minimizar la latencia API <-> base.
+    region: virginia
+    plan: starter # preDeployCommand exige un plan de pago
+    healthCheckPath: /api/v1/health
+    # Despliega solo cuando el CI de GitHub de la rama está en verde.
+    autoDeployTrigger: checksPass
+    branch: main
+    # Migraciones ANTES de levantar la versión nueva, con la URL DIRECTA de Neon (sin pooler).
+    # Si falla, Render no despliega la versión nueva y la anterior sigue sirviendo.
+    # Nunca `migrate reset`: `migrate deploy` solo aplica migraciones pendientes.
+    preDeployCommand: DATABASE_URL="$DATABASE_URL_DIRECT" npx prisma migrate deploy
+    # Cuando exista el dominio propio (api.<DOMINIO> verificado en Render), descomentar para que
+    # api...onrender.com responda 404 y nadie salte el proxy de Cloudflare (ver docs/despliegue.md §5).
+    # renderSubdomainPolicy: disabled
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      # Saltos de proxy de confianza para req.ip: Cloudflare + balanceador de Render.
+      # Valor inicial; DEBE verificarse tras el primer despliegue (docs/despliegue.md §5.2).
+      - key: TRUST_PROXY
+        value: "2"
+      - key: CORS_METHODS
+        value: GET,POST,PUT,PATCH,DELETE,OPTIONS
+      - key: CORS_HEADERS
+        value: Content-Type,Authorization,X-Dispositivo-Id
+      # --- Dependen del dominio y de Neon (sin valor aquí) ---
+      # https://app.<DOMINIO>  (un solo origen, sin barra final)
+      - key: CORS_ORIGINS
+        sync: false
+      # Neon, cadena POOLED (host con -pooler): la usa la API en ejecución
+      - key: DATABASE_URL
+        sync: false
+      # Neon, cadena DIRECTA (sin -pooler), rol de migraciones: solo para preDeployCommand
+      - key: DATABASE_URL_DIRECT
+        sync: false
+      # --- Secretos (openssl rand -base64 32; guardar copia en el gestor de contraseñas) ---
+      - key: JWT_SECRET
+        sync: false
+      - key: MFA_ENCRYPTION_KEY
+        sync: false
+      - key: SYNC_TOKEN_SECRET
+        sync: false
+      # Variables de la integración con Google: se declaran aquí (sync: false) cuando esa
+      # funcionalidad se fusione a main, junto con su entrada en .env.example y env.validation.ts.

@@ -69,6 +69,36 @@ describe('configurarApp', () => {
     );
   });
 
+  it('envía cabeceras de producción: HSTS de 1 año, CSP sin recursos y sin referrer', () => {
+    const { app, usados } = appFalsa({
+      NODE_ENV: 'production',
+      TRUST_PROXY: 1,
+    });
+    configurarApp(app as never);
+    const cabeceras: Record<string, string> = {};
+    const res = {
+      setHeader: (k: string, v: string) => (cabeceras[k.toLowerCase()] = v),
+      removeHeader: jest.fn(),
+      getHeader: jest.fn(),
+    };
+    const req = { method: 'GET', path: '/api/v1/health', headers: {} };
+    for (const mw of usados as Array<(...a: unknown[]) => void>) {
+      if (typeof mw === 'function' && mw.length >= 3) {
+        mw(req, res, () => undefined);
+      }
+    }
+    expect(cabeceras['strict-transport-security']).toBe(
+      'max-age=31536000; includeSubDomains',
+    );
+    expect(cabeceras['content-security-policy']).toContain(
+      "default-src 'none'",
+    );
+    expect(cabeceras['content-security-policy']).toContain(
+      "frame-ancestors 'none'",
+    );
+    expect(cabeceras['referrer-policy']).toBe('no-referrer');
+  });
+
   it.each([
     ['producción con proxy', { NODE_ENV: 'production', TRUST_PROXY: 1 }],
     ['desarrollo sin proxy', { NODE_ENV: 'development', TRUST_PROXY: 0 }],

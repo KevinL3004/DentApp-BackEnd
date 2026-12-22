@@ -48,3 +48,50 @@ jobs:
           echo "SYNC_TOKEN_SECRET=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
           psql -h localhost -U dentapp -d dentapp -c 'CREATE DATABASE dentapp_test'
       - run: npm run test:e2e
+
+  # Construye la imagen de producción y la prueba como lo hará Render: migraciones (migrate deploy)
+  # y arranque con la API en modo producción. Render solo despliega `main` si este CI está en verde.
+  docker:
+    runs-on: ubuntu-latest
+    needs: build
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dentapp
+          POSTGRES_PASSWORD: dentapp_ci
+          POSTGRES_DB: dentapp
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dentapp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Credenciales efímeras del servicio de CI; no son secretos reales.
+      DATABASE_URL: postgresql://dentapp:dentapp_ci@localhost:5432/dentapp?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t dentapp-api:ci .
+      - name: La imagen no corre como root
+        run: test "$(docker run --rm dentapp-api:ci id -u)" != "0"
+      - name: Migraciones con la imagen (como el preDeployCommand de Render)
+        run: docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" dentapp-api:ci npx prisma migrate deploy
+      - name: Arranque en producción y health check
+        run: |
+          docker run -d --name api --network host \
+            -e NODE_ENV=production -e PORT=3001 -e DATABASE_URL="$DATABASE_URL" \
+            -e CORS_ORIGINS=https://app.ejemplo.test -e TRUST_PROXY=2 -e COOKIE_SECURE=true \
+            -e JWT_SECRET="$(openssl rand -base64 32)" \
+            -e MFA_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+            -e SYNC_TOKEN_SECRET="$(openssl rand -base64 32)" \
+            dentapp-api:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:3001/api/v1/health && exit 0
+            sleep 2
+          done
+          docker logs api
+          exit 1
+      - name: Cabeceras de seguridad
+        run: curl -sI http://localhost:3001/api/v1/health | grep -i "strict-transport-security: max-age=31536000"

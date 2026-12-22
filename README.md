@@ -61,6 +61,9 @@ Si el único doctor dejó vencer su contraseña temporal (`PASSWORD_TEMPORAL_HOR
 npm run desbloquear:usuario -- --correo doctor@clinica.gt --reasignar-password
 ```
 
+## Despliegue
+Producción en Neon + Render + Cloudflare: `Dockerfile`, `render.yaml` y la guía [`docs/despliegue.md`](docs/despliegue.md). Imagen local: `docker build -t dentapp-api .`
+
 ## Pruebas e2e
 Usan una base aparte de la misma instancia: créala una vez con `CREATE DATABASE dentapp_test;` (p. ej. `docker compose exec db psql -U dentapp -d postgres -c 'CREATE DATABASE dentapp_test'`). El `globalSetup` aplica las migraciones (`migrate deploy`) y las pruebas usan correos con sufijo aleatorio. En CI se ejecutan con un servicio PostgreSQL 16 y claves de prueba generadas en el job.
 

@@ -44,8 +44,22 @@ export function configurarApp(app: NestExpressApplication) {
     next();
   });
 
-  // OWASP A05: cabeceras seguras (CSP, HSTS, etc.)
-  app.use(helmet());
+  // OWASP A05: cabeceras seguras. La API solo devuelve JSON: CSP sin recursos ni marcos y HSTS de
+  // 1 año (Cloudflare/Render sirven HTTPS; el navegador ignora HSTS sobre HTTP en local).
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+      },
+      strictTransportSecurity: {
+        maxAge: 31_536_000,
+        includeSubDomains: true,
+      },
+      referrerPolicy: { policy: 'no-referrer' },
+      // La web (app.<dominio>) llama a la API por CORS; same-site permite sus recursos
+      crossOriginResourcePolicy: { policy: 'same-site' },
+    }),
+  );
 
   // Solo los orígenes declarados en CORS_ORIGINS pueden llamar a la API
   const origins = config

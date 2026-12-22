@@ -80,6 +80,9 @@ La migración `agenda` lleva SQL que Prisma no modela: exclusion constraints (`b
 - **Rangos de consulta**: parámetro ausente → 400; presente pero mal formado o rango inválido → 422 `RANGO_INVALIDO` (`src/modules/agenda/rangos.ts`).
 - `POST /auth/borrado-confirmado` (opcional en el diseño) no se implementó.
 
+## Despliegue (decidido por Kevin el 2026-12-17)
+Neon (PostgreSQL) + Render (API Docker y web Static Site) + Cloudflare (DNS/proxy/HTTPS); `<DOMINIO>` pendiente: `api.<DOMINIO>` y `app.<DOMINIO>` (deben ser same-site por la cookie `dentapp_rt`; `*.onrender.com` no sirve para probar auth). `Dockerfile` (Node 22.24.0 fijada, usuario `node`, conserva devDependencies porque `prisma migrate deploy` corre en la imagen) y `render.yaml` (`preDeployCommand` con `DATABASE_URL_DIRECT`, runtime con la URL pooled; secretos `sync: false`). Guía paso a paso y checklist: `docs/despliegue.md`. Helmet en producción: HSTS 1 año, CSP `default-src 'none'`. `TRUST_PROXY` inicial 2 detrás de Cloudflare + Render: verificar tras el primer login (§5.2 de la guía). CI: job `docker` construye la imagen, migra y arranca; Render despliega con `autoDeployTrigger: checksPass`. Nunca `prisma migrate reset`.
+
 ## Mantener el contexto
 Cuando se tome una decisión de producto o arquitectura (nuevo módulo, cambio de stack, regla de negocio, versión fijada), actualiza este `CLAUDE.md` en el mismo commit que la implementa. Si la decisión afecta a la web o al móvil, actualiza también el `CLAUDE.md` de ese repo. Mantenlo corto: lo que se deduce del código no va aquí.
 
