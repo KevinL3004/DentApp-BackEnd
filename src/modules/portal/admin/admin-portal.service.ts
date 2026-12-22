@@ -190,13 +190,36 @@ export class AdminPortalService {
               },
             }
           : {}),
-        identificadorEnUso: s.identificadorEnUso,
+        identificadorEnUso: await this.identificadorEnUso(s),
         creadoEn: s.creadoEn,
         sugerencias:
           s.estado === 'PENDIENTE' ? await this.sugerencias(s, zona) : [],
       });
     }
     return salida;
+  }
+
+  /**
+   * Se resuelve AL LEER (no hay unicidad por celular): la solicitud no tiene cuenta propia o su
+   * celular/correo ya pertenece a otra cuenta distinta de la solicitante.
+   */
+  private async identificadorEnUso(s: {
+    cuentaPacienteId: string | null;
+    celular: string | null;
+    correo: string | null;
+    identificadorEnUso: boolean;
+  }): Promise<boolean> {
+    if (s.identificadorEnUso || !s.cuentaPacienteId) return true;
+    const claves = [
+      ...(s.celular ? [{ celularNormalizado: s.celular }] : []),
+      ...(s.correo ? [{ correoNormalizado: s.correo }] : []),
+    ];
+    if (claves.length === 0) return false;
+    const otra = await this.prisma.cuentaPaciente.findFirst({
+      where: { id: { not: s.cuentaPacienteId }, OR: claves },
+      select: { id: true },
+    });
+    return !!otra;
   }
 
   private async zonaDe(clinicaId: string): Promise<string> {
@@ -323,7 +346,7 @@ export class AdminPortalService {
     if (s.version !== dto.versionEsperada) throw versionDesactualizada();
     const cuenta = s.cuentaPacienteId
       ? await tx.cuentaPaciente.findFirst({
-          where: { id: s.cuentaPacienteId, borradoEn: null },
+          where: { id: s.cuentaPacienteId },
         })
       : null;
     if (!cuenta) {
@@ -900,7 +923,7 @@ export class AdminPortalService {
       await this.conLimite(actor, ctx, async (tx) => {
         await tx.$queryRaw`SELECT id FROM cuentas_paciente WHERE id = ${cuentaId}::uuid FOR UPDATE`;
         const cuenta = await tx.cuentaPaciente.findFirst({
-          where: { id: cuentaId, borradoEn: null },
+          where: { id: cuentaId },
         });
         if (!cuenta) throw noEncontrado();
         const identificadorCambiado =
@@ -1051,7 +1074,6 @@ export class AdminPortalService {
       const cuenta = await tx.cuentaPaciente.findFirst({
         where: {
           id: dto.cuentaId,
-          borradoEn: null,
           enlaces: { some: { clinicaId: actor.clinicaId, borradoEn: null } },
         },
       });

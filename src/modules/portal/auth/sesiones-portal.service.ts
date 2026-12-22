@@ -373,7 +373,7 @@ export class SesionesPortalService {
       where: { id: sesionId },
       include: {
         cuenta: {
-          select: { id: true, debeCambiarPassword: true, borradoEn: true },
+          select: { id: true, debeCambiarPassword: true },
         },
       },
     });
@@ -383,8 +383,7 @@ export class SesionesPortalService {
       sesion.revocadaEn ||
       sesion.borradoEn ||
       sesion.expiraEn <= ahora ||
-      sesion.expiraAbsolutoEn <= ahora ||
-      sesion.cuenta.borradoEn
+      sesion.expiraAbsolutoEn <= ahora
     ) {
       throw noAutorizado();
     }

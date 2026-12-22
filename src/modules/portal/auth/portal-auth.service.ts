@@ -91,7 +91,6 @@ export class PortalAuthService {
     const cuenta = ident
       ? await this.prisma.cuentaPaciente.findFirst({
           where: {
-            borradoEn: null,
             ...(ident.tipo === 'CORREO'
               ? { correoNormalizado: ident.valor }
               : { celularNormalizado: ident.valor }),
@@ -352,7 +351,7 @@ export class PortalAuthService {
     ctx: ContextoClientePortal,
   ) {
     const cuenta = await this.prisma.cuentaPaciente.findFirst({
-      where: { id: cuentaId, borradoEn: null },
+      where: { id: cuentaId },
     });
     if (!cuenta) throw errorApi(401, 'SESION_INVALIDA', 'Sesión no válida');
     const ok = await this.argon.verificar(cuenta.passwordHash, password);

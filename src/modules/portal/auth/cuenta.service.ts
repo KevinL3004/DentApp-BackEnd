@@ -28,7 +28,7 @@ export class CuentaService {
   /** `CuentaDto`: lista blanca; solo lo suyo (nunca motivos internos ni datos de otras cuentas). */
   async obtener(cuentaId: string) {
     const cuenta = await this.prisma.cuentaPaciente.findFirst({
-      where: { id: cuentaId, borradoEn: null },
+      where: { id: cuentaId },
     });
     if (!cuenta) throw errorApi(401, 'SESION_INVALIDA', 'Sesión no válida');
     const enlaces = await this.prisma.enlacePortal.findMany({

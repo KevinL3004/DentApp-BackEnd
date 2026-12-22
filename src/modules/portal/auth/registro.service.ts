@@ -198,7 +198,6 @@ export class RegistroService {
     const { dto, celular, correo } = a;
     const enUso = await this.prisma.cuentaPaciente.findFirst({
       where: {
-        borradoEn: null,
         OR: [
           ...(celular ? [{ celularNormalizado: celular }] : []),
           ...(correo ? [{ correoNormalizado: correo }] : []),
@@ -282,7 +281,7 @@ export class RegistroService {
   ): Promise<RespuestaRevision> {
     this.limite.consumir('portal-solicitudes', cuentaId, 1, 5, MS_DIA);
     const cuenta = await this.prisma.cuentaPaciente.findFirst({
-      where: { id: cuentaId, borradoEn: null },
+      where: { id: cuentaId },
     });
     if (!cuenta) throw errorApi(401, 'SESION_INVALIDA', 'Sesión no válida');
 
