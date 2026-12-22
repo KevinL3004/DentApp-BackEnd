@@ -1,0 +1,200 @@
+# Contrato REST — Lanzamiento esencial (perfil, historia, plan, portal)
+
+Fuente única: `DentApp-BackEnd/docs/api/lanzamiento.md` (se copia a web y móvil). Prefijo `/api/v1`.
+Complementa `docs/api/agenda.md` (§1 convenciones: errores `{statusCode, codigo, mensaje, detalle?}`, 404 uniforme,
+dinero como string `"200.00"`, `versionEsperada`, `opId` UUID en comandos que escriben entidades de negocio,
+lista blanca estricta de campos, instantes UTC ISO-8601 con `Z`, fechas `YYYY-MM-DD` en la zona de la clínica).
+Estado: **contrato de B0**; las rutas las implementan B1–B5 (ver «Propietarios»). Lo no listado aquí no existe.
+
+Roles: **P** = personal (DOCTOR, ASISTENTE_ENCARGADA, ASISTENTE) · **G** = DOCTOR + ENCARGADA · **D** = DOCTOR ·
+**PAC** = cuenta de paciente (`@Portal`, token del portal). Una ruta lleva exactamente una marca (personal o `@Portal`);
+un token del portal en una ruta del personal (o al revés) responde 403 `ACCESO_DENEGADO`.
+
+## 0. Decisiones vigentes (diseño §2.7 y §10; prevalecen)
+
+1. Reserva/anticipo **pagado** y la cita se cancela, no asiste o se reprograma como cancelación → el cargo `RETENIDO`
+   **reemplaza** el `CANCELACION` (no se genera). Aplica a `RESERVA` **y** al `ANTICIPO` de paciente nuevo. Sin pago vigente → se anula y se genera `CANCELACION` como hoy.
+2. La **clínica** cancela una cita con reserva/anticipo pagado → el pago queda como saldo a favor (`aplicadoComoAbonoEn`).
+3. El autor cambia la visibilidad de su nota después de 24 h (a `EQUIPO`/`SOLO_DOCTORES`; auditado). `COMPARTIDA` solo con el comando explícito.
+4. Tope de pago Q 20,000 **por pago** (`PAGO_MONTO_MAXIMO`); cargos `TRATAMIENTO` tope propio `CARGO_TRATAMIENTO_MAXIMO` (Q 150,000).
+5. Correo opcional con adaptador nulo (`CORREO_SMTP_URL` vacío); nada depende de él.
+6. `JWT_PORTAL_SECRET` obligatoria y distinta de `JWT_SECRET`. MP-1…MP-11 aprobadas.
+7. Sin SMS/WhatsApp: **toda cuenta de paciente la aprueba el personal G**; `metodoVerificacion` ∈ `LLAMADA_NUMERO_FICHA | PRESENCIAL_DPI`.
+   Aprobar, denegar, reactivar enlaces y emitir contraseña temporal: solo G (la ASISTENTE ve la bandeja).
+
+## 1. Modelo de datos (resumen; ver `prisma/schema.prisma`)
+
+Tablas nuevas (todas con `id uuid`, `creadoEn`, `actualizadoEn`, `version`, `borradoEn`; las clínicas llevan `clinicaId`):
+`archivos`, `tutores_paciente`, `historias_clinicas`, `historias_versiones`*, `notas_evolucion`, `notas_versiones`*,
+`notas_adendas`, `catalogo_tratamientos`, `planes_tratamiento`, `planes_lineas`, `planes_versiones`*,
+`cuentas_paciente` (global, sin `clinicaId`), `enlaces_portal`, `solicitudes_portal`, `solicitudes_borrado_portal`,
+`sesiones_portal`, `refresh_tokens_portal`, `bloqueos_ip_portal`, `comprobantes_portal`, `notificaciones_paciente`.
+(* solo inserción, con trigger.) Ninguna lleva `cambioSeq`: **no entran en la sincronización**.
+
+Columnas nuevas: `pacientes` (`dpiHmac`, `dpiCifrado`, `dpiFinal`, `correo`, `ocupacion`, `estadoCivil`, `municipioCodigo`, `fotoArchivoId`),
+`clinicas` (`portalActivo`, `portalSlug`, `portalMediosPago`, `portalTelefono`, `montoReserva` = 200, `portalAnticipacionMinHoras` = 2, `logoArchivoId`),
+`usuarios.firmaArchivoId`, `cargos` (`planLineaId`, `aplicadoComoAbonoEn`), `pagos.cargoId` ahora **nullable** (abono a cuenta),
+`auditoria.cuentaPacienteId`. Enums ampliados: `TipoCargo` +`TRATAMIENTO`,`RESERVA`; `OrigenCargo` +`PLAN_TRATAMIENTO`,`RESERVA_PORTAL`;
+`TipoCatalogo` +`MOTIVO_RECHAZO_PLAN`; `MedioContacto` +`PORTAL`.
+
+Invariantes en la base (CHECK/únicos/triggers): un DPI por clínica (`paciente_dpi_unico`); una `RESERVA` vigente por cita; un cargo vigente por línea de plan;
+un plan PROPUESTO/ACEPTADO por (paciente, doctor); un titular vigente por paciente; una solicitud pendiente por (clínica, celular); un comprobante PENDIENTE por cita;
+`piezas` FDI válidas; `montoCobrar = precio − descuento`; archivos solo `image/jpeg|png` ≤ 5 MB; versiones y notas sin UPDATE/DELETE; adendas solo cambian visibilidad;
+`solape` de doctor y sillón cuenta `SOLICITADA`.
+
+## 2. Convenciones del lanzamiento
+
+- **Sin sincronización**: perfil, historia, notas, planes, cargos `TRATAMIENTO`, abonos, catálogo `MOTIVO_RECHAZO_PLAN` y todo el portal son **solo en línea**.
+  El pull/push de sync ignora `MOTIVO_RECHAZO_PLAN` (ya filtrado en `pull.service.ts`); B4 debe excluir también cargos `TRATAMIENTO`, abonos (`cargoId` null) y sus pagos.
+  `RESERVA` y citas `SOLICITADA` **sí** viajan (son de la agenda).
+- `Cache-Control: no-store` en todas las respuestas `/portal/*` y `/admin-portal/*` (incluidos errores y PDF); `Referrer-Policy: no-referrer`.
+- **404 uniforme** para cualquier recurso de otra clínica, de otro paciente o de un enlace revocado. Los DTO del portal son de lista blanca propia (sin motivos internos, sin `creadoPorId`, sin notas no compartidas).
+- Auditoría de lecturas: una fila por petición (`HISTORIA_LEIDA`, `NOTAS_LEIDAS`, `PLAN_LEIDO`, `ESTADO_CUENTA_LEIDO`, `PACIENTE_PERFIL_LEIDO`, `ARCHIVO_URL_EMITIDA`), actor `usuarioId` o `cuentaPacienteId`. Sin texto clínico.
+- Todo `opId`/`id` de entidad nueva lo genera el cliente (UUID v4); reenviar el mismo `opId` devuelve el resultado original.
+
+## 3. Pacientes (perfil) — B1
+
+| Ruta | Rol | Cuerpo / respuesta |
+|---|---|---|
+| `GET /pacientes/:id/perfil` | P | `PerfilDto { paciente { …, dpi (completo), correo, ocupacion, estadoCivil, municipioCodigo, fotoArchivoId, edad, esMenor }, tutores[], alertas[] (claves), resumen { saldo, planesActivos } }` · auditado |
+| `PATCH /pacientes/:id` (amplía el actual) | P | + `dpi?` (13 dígitos; `null` lo quita), `correo?`, `ocupacion?`, `estadoCivil?`, `municipioCodigo?` · 409 `DPI_DUPLICADO` (`detalle.paciente {id, nombres, apellidos}`) · 422 `DPI_INVALIDO`, `MUNICIPIO_INVALIDO`, `TUTOR_REQUERIDO` |
+| `PUT /pacientes/:id/tutores` | P | `{ versionEsperada, tutores: [{ id?, nombre, parentesco: MADRE\|PADRE\|TUTOR_LEGAL\|OTRO, celular, dpi? }] }` (≤ 3) |
+| `POST /pacientes/:id/foto` | P | multipart `archivo` (JPEG/PNG ≤ 5 MB) → `{ archivoId, version }` · 422 `ARCHIVO_TIPO_NO_PERMITIDO`, 413 `ARCHIVO_MUY_GRANDE`, 429 (cola de imágenes llena), 503 si R2 no está configurado |
+| `GET /archivos/:id/url` | P | `{ url, expiraEn }` (prefirmada 5 min; auditado) |
+| `GET /catalogos/municipios` | P (y público para el portal) | lista fija de municipios de Guatemala |
+
+La ficha de la agenda (`PacienteDto` de sync) **no cambia**: DPI, correo y foto no viajan al móvil.
+
+## 4. Historia clínica y notas — B1
+
+| Ruta | Rol | Notas |
+|---|---|---|
+| `GET /pacientes/:id/historia` | P | `{ formularioVersion, datos, alertas, version, actualizadoEn, actualizadoPor }` o `null` · auditado |
+| `PUT /pacientes/:id/historia` | D | `{ versionEsperada (0 si no existe), formularioVersion: 1, datos: HistoriaV1, alertasManuales: { agregar: [{ clave, visiblePaciente }], quitar: [clave] } }` · 403 ENCARGADA/ASISTENTE · 409 `VERSION_DESACTUALIZADA` · 422 `FORMULARIO_INVALIDO`. `alertas` = `[{ clave, origen: AUTO\|MANUAL, visiblePaciente }]` calculado por el servidor |
+| `GET /pacientes/:id/historia/versiones` · `/:v` | D | lista y snapshot |
+| `GET /pacientes/:id/notas?pieza&doctorId&cursor` | P | páginas de 20; `SOLO_DOCTORES` solo para D; `[{ nota, adendas[] }]` · auditado |
+| `POST /pacientes/:id/notas` | D | `{ id, fechaAtencion, citaId?, piezas?, presion?{sistolica,diastolica}, pulso?, comentario, visibilidad?: EQUIPO\|SOLO_DOCTORES }` (defecto `EQUIPO`; `COMPARTIDA` → 422 `VISIBILIDAD_INVALIDA`) · 422 `PIEZA_INVALIDA`, `CITA_NO_VALIDA` |
+| `PATCH /notas/:id` | D (autor) | `{ versionEsperada, comentario?, piezas?, visibilidad?: EQUIPO\|SOLO_DOCTORES }` · el texto y las piezas solo ≤ 24 h (`editableHasta`): después 409 `NOTA_NO_EDITABLE`; **la visibilidad sí se cambia siempre** (auditado `NOTA_VISIBILIDAD_CAMBIADA`) |
+| `POST /notas/:id/compartir` · `/dejar-de-compartir` | D (autor) | `{ versionEsperada, confirmado: true }` · auditado `NOTA_COMPARTIDA` / `NOTA_DESCOMPARTIDA` |
+| `POST /notas/:id/adendas` | D | `{ id, texto, visibilidad?: EQUIPO\|SOLO_DOCTORES }` |
+| `POST /adendas/:id/compartir` · `/dejar-de-compartir` | D | como las notas; en el portal solo se ve si la nota también es `COMPARTIDA` |
+
+## 5. Plan de tratamiento, cargos y estado de cuenta — B2
+
+| Ruta | Rol | Notas |
+|---|---|---|
+| `GET/POST /tratamientos` · `PATCH /tratamientos/:id` | G (GET: P) | `{ nombre, precioSugerido, activo }` · 409 `NOMBRE_DUPLICADO` |
+| `GET/POST /agenda/catalogos/MOTIVO_RECHAZO_PLAN` (y `orden`, `PATCH` de entradas) | G | mismo mecanismo AG-82; siembra: PRECIO, LO_PENSARA, SEGUNDA_OPINION, OTRO |
+| `GET /pacientes/:id/planes` | P | lista con totales |
+| `GET /planes/:id` | P | `PlanDto { estado, doctorTratante, lineas[], totales { total, descuento, realizado, pendientePorRealizar, pagado, saldo }, venceEn }` · auditado |
+| `POST /pacientes/:id/planes` | P | `{ opId, id, doctorTratanteId, lineas: LineaIn[] }` · 409 `PLAN_ACTIVO_EXISTE` |
+| `POST /planes/:id/lineas` · `PATCH …/lineas/:lineaId` · `POST …/lineas/:lineaId/quitar` | P (precio ≠ catálogo o descuento: G) | `LineaIn { catalogoId, piezas?, fechaProgramada?, precio?, descuento?, montoCobrar?, precioMotivo? }` · 403 `ACCION_NO_PERMITIDA` · 409 `LINEA_NO_EDITABLE` |
+| `POST /planes/:id/aceptar` | P | `{ opId, versionEsperada, medio: EN_PERSONA\|LLAMADA }` |
+| `POST /planes/:id/rechazar` | P | `{ opId, versionEsperada, motivoId, motivoTexto? }` |
+| `POST /planes/:id/reactivar` | G | VENCIDO → PROPUESTO |
+| `POST /planes/:id/lineas/:lineaId/realizar` | P | `{ opId, versionEsperada, realizadaEn, realizadaPorId? }` → cargo `TRATAMIENTO` (`id = uuidv5(opId,"cargo")`, tope `CARGO_TRATAMIENTO_MAXIMO`); si todas realizadas → COMPLETADO |
+| `POST /planes/:id/lineas/:lineaId/corregir` | G | `{ opId, versionEsperada, motivo, realizadaEn?, montoCobrar? }` · 409 `CARGO_CON_PAGOS` |
+| `GET /planes/:id/pdf` | P | `application/pdf` generado al vuelo, tema claro, `no-store` |
+| `POST /pacientes/:id/abonos` | P | `{ opId, id, monto, pagadoEn, medio, referencia? }` → `Pago` con `cargoId` null (tope `PAGO_MONTO_MAXIMO` por pago) |
+| `GET /pacientes/:id/estado-cuenta` | P | `{ movimientos [{ fecha, tipo: CARGO\|PAGO\|ABONO, cargoTipo?, estado, monto, cubiertoPorAbono?, saldoAcumulado, motivos? (solo G) }], saldo, retenido? (G) }` · auditado |
+| `POST /pagos/:id/comprobante` | P | multipart JPEG/PNG; adjunta comprobante a un pago existente |
+
+**Vencimiento**: `base = max(última cita ATENDIDA, plan.creadoEn)`; a los 6 meses con líneas PENDIENTES → `VENCIDO` (worker, actor sistema).
+
+**Saldo (única fórmula, `src/modules/pagos/saldo.ts`)**
+```
+vigente(c)   = c.estado ∈ {PENDIENTE, PAGADO} y c.aplicadoComoAbonoEn = null
+creditoLibre = Σ pagos vigentes con cargoId null
+             + Σ pagos vigentes de cargos con aplicadoComoAbonoEn ≠ null y estado ∈ {PENDIENTE, PAGADO}
+saldo        = Σ_{vigente(c)} (c.monto − pagos vigentes de c) − creditoLibre
+```
+`aplicarCreditosFifo` reparte el crédito del más antiguo al más nuevo (`cubiertoPorAbono`). `RETENIDO` nunca es abono. `ficha.saldo == estadoCuenta.saldo` (prueba de propiedad).
+`aplicadoComoAbonoEn` se fija al ATENDER una cita con `ANTICIPO`/`RESERVA` con pagos, o cuando la **clínica** cancela una cita con reserva/anticipo pagado; se limpia si `corregir-estado` saca la cita de ese estado.
+
+## 6. Agenda: SOLICITADA, reserva y cancelación — B4
+
+- `SOLICITADA` **ocupa horario** (doctor y sillón): constraints y espacios la cuentan como activa. Casos compartidos: `docs/agenda/espacios-casos.json` (caso P). El móvil debe sumar `SOLICITADA` a `activa` en `espacios.dart`.
+- Transiciones: `(portal) → SOLICITADA`; `SOLICITADA → CONFIRMADA` (validar comprobante o aceptar sin pago); `SOLICITADA → CANCELADA` (clínica, sin cobro). Desde SOLICITADA: `atender`, `no-asistio`, `confirmar`, `reprogramar` → 409 `TRANSICION_INVALIDA`; `PATCH` de sillón/doctor/motivo sí. **Nunca cambia sola** (ni por pasar la hora).
+- `canal = PORTAL`; `creadoPorId = estadoCambiadoPorId = cuentaPacienteId` (sin FK; la UI distingue por `canal`).
+- **Cobro al apartar**: paciente nuevo sin anticipo vigente → `ANTICIPO/PACIENTE_NUEVO` por `montoAnticipo`; nuevo con anticipo vigente → nada; existente → `RESERVA/RESERVA_PORTAL` por `montoReserva` (copia). Monto 0 → sin cargo.
+- **Cancelación** (regla única de agenda, usada por REST y push; el móvil debe reproducirla igual):
+
+| Cargo ANTICIPO/RESERVA de la cita | Paciente cancela / NO_ASISTIO / reprogramar-como-cancelación | Clínica cancela |
+|---|---|---|
+| Sin pagos vigentes | → `ANULADO` y se genera `CANCELACION` normal (`sinCobro` solo G) | → `ANULADO`, sin cargo |
+| Con pago vigente | → `RETENIDO` y **no** se genera `CANCELACION` | → `aplicadoComoAbonoEn` (saldo a favor) |
+
+  Corregir el estado saliendo de CANCELADA/NO_ASISTIO: el cargo `RETENIDO` vuelve a `PAGADO`/`PENDIENTE`; no hay `CANCELACION` que anular.
+- Comandos solo REST (no van al push): `POST /agenda/citas/:id/aceptar-sin-pago` `{ opId, versionEsperada }` (SOLICITADA → CONFIRMADA, reserva PENDIENTE) y `POST /agenda/citas/:id/rechazar-solicitud` `{ opId, versionEsperada, motivoCancelacionId }` (P; SOLICITADA → CANCELADA por CLINICA, sin cobro; reserva sin pago → ANULADO). Roles P.
+- Pendiente de B4: `evaluar-agendamiento.ts`, `horario-contexto.ts`, `bloqueos.service.ts`, `configuracion.service.ts` y `pacientes.service.ts` filtran `estado IN ('AGENDADA','CONFIRMADA')`: deben incluir `SOLICITADA`.
+
+## 7. Portal — gestión por el personal (`/admin-portal`) — B3/B4/B5
+
+| Ruta | Rol | Notas |
+|---|---|---|
+| `GET/PUT /admin-portal/configuracion` | G | `{ versionEsperada, portalActivo, portalSlug, portalMediosPago, portalTelefono, montoReserva, portalAnticipacionMinHoras }` · 409 `SLUG_EN_USO` |
+| `GET /admin-portal/solicitudes?estado` | P (lectura) | `[{ id, tipo, declarado { nombres, apellidos, fechaNacimiento, dpiFinal, celularParcial }, identificadorEnUso, creadoEn, sugerencias [{ pacienteId, ficha {…}, coincidePor: DPI\|CELULAR\|AMBOS, coincideFechaNacimiento }] }]` |
+| `POST /admin-portal/solicitudes/:id/aprobar` | **G** | `{ versionEsperada, pacienteId?, crearPaciente?{ opId, id, origenId, … }, metodoVerificacion: LLAMADA_NUMERO_FICHA\|PRESENCIAL_DPI, dpiFicha? }` · enlazar a paciente existente exige DPI y fecha de nacimiento coincidentes · 409 `PACIENTE_YA_ENLAZADO`, `SOLICITUD_RESUELTA` · 422 `IDENTIDAD_NO_COINCIDE`, `TUTOR_NO_REGISTRADO`, `CUENTA_NO_DISPONIBLE` · 429 (5 acciones/h por actor) |
+| `POST /admin-portal/solicitudes/:id/denegar` | **G** | `{ versionEsperada, motivo }` (motivo interno; nunca al paciente) |
+| `GET /admin-portal/pacientes/:id/accesos` | P | `[{ enlaceId, relacion, cuenta { nombres, celularParcial }, aprobadoEn, suspendido }]` (solo de esta clínica) |
+| `POST /admin-portal/enlaces/:id/revocar` · `/reactivar` | G | `{ motivo }` (PERSONAL\|TUTOR_REVOCADO) / `{ metodoVerificacion }` · reactivar → 409 `CAMBIO_PASSWORD_PENDIENTE` |
+| `POST /admin-portal/cuentas/:cuentaId/password-temporal` | **G** | `{ metodoVerificacion, celular?, correo? }` → `{ passwordTemporal (generada por el servidor, 14 caracteres CSPRNG), expiraEn }` (`no-store`); cierra todas las sesiones y **suspende los enlaces de las demás clínicas**; 404 si la cuenta no tiene enlace vigente en la clínica del actor · 429 |
+| `GET /admin-portal/solicitudes-borrado` · `POST …/:id/ejecutar` · `/descartar` | G | borrado pedido por la web pública; `ejecutar` `{ cuentaId, metodoVerificacion }` |
+| `GET /admin-portal/comprobantes?estado=PENDIENTE` | P | `[{ id, cita {id, inicio, doctorId}, paciente {id, nombres, apellidos}, monto, pagadoEn, medio, referencia, archivoId }]` |
+| `POST /admin-portal/comprobantes/:id/validar` | P | `{ opId, versionEsperada, monto, pagadoEn, medio, referencia }` → `Pago` con `comprobanteArchivoId` + cita CONFIRMADA + notificación · 409 `REFERENCIA_DUPLICADA` |
+| `POST /admin-portal/comprobantes/:id/rechazar` | P | `{ versionEsperada, motivo: ILEGIBLE\|MONTO_INCORRECTO\|DEPOSITO_NO_ENCONTRADO\|OTRO }` → la cita sigue SOLICITADA |
+| `GET /avisos` | P | calculado en vivo: `solicitudesPortal` (pendientes; `vencida72h`), `comprobantesPorValidar`, `citasSinPago` (SOLICITADA con `inicio − now ≤ 24 h`, incluidas las pasadas), `planesVencidos` (últimos 7 días), `solicitudesBorrado`, `reactivacionesPendientes`, `cambiosDeCredenciales`, `accesosFallidosRepetidos` (cuenta bloqueada ≥ 3 veces/24 h), `actividadInusual` (solo DOCTOR). Sin «leído»: desaparecen al resolverse |
+
+## 8. Portal — paciente (`/portal`, `@Portal`) — B3/B4
+
+Públicas (sin token): `GET /portal/clinicas/:slug`, `POST /portal/registro`, `POST /portal/solicitar-borrado`, `POST /portal/auth/login`, `/refresh`.
+
+| Ruta | Notas |
+|---|---|
+| `GET /portal/clinicas/:slug` | `{ nombre, logoUrl? }` o 404 uniforme (inactivo o inexistente) |
+| `POST /portal/registro` | `{ clinicaSlug, nombres, apellidos, fechaNacimiento, celular?, correo?, dpi?, password, terminosVersion, privacidadVersion }` → **siempre 202** `{ estado: "EN_REVISION" }` (cuota superada, slug inexistente, identificador en uso, duplicado). 422 solo de forma: `MENOR_DE_EDAD`, `PASSWORD_DEBIL`, `TERMINOS_DESACTUALIZADOS`. 429 solo por el semáforo de Argon2 (`DEMASIADOS_INTENTOS`). Cuota: 5/h por IP; 3/día por (celular, IP) |
+| `POST /portal/solicitar-borrado` | `{ clinicaSlug, identificador }` → 202 siempre; crea `solicitudes_borrado_portal` y un aviso al personal |
+| `POST /portal/auth/login` | `{ identificador (celular +502… u 8 dígitos, o correo), password, dispositivoId, cliente: WEB\|MOVIL }` → `{ accessToken, refreshToken? (MOVIL), debeCambiarPassword }`. Todo fallo: 401 `CREDENCIALES_INVALIDAS` (nunca «bloqueada»). 5 fallos → 15 min; progresivo desde el 3.er bloqueo en 24 h: 1 h, luego 24 h; límites 10/min por IP e identificador |
+| `POST /portal/auth/refresh` · `/logout` | igual que el personal (rotación, reuso, gracia). Web: cookie `dentapp_prt` (HttpOnly, Secure, SameSite=Strict, `Path=/api/v1/portal/auth`). Móvil: en el cuerpo. 401 `SESION_INVALIDA` también por inactividad (30 min web, servidor) o tope absoluto (móvil 90 d) |
+| `POST /portal/auth/password` | `{ passwordActual, passwordNueva }`; revoca las demás sesiones; avisa al personal y a las clínicas suspendidas |
+| `GET/PATCH/DELETE /portal/cuenta` | `CuentaDto { nombres, apellidos, celular, correo, enlaces [{ enlaceId, clinica{nombre, telefono}, relacion, paciente{nombres}, suspendido }], solicitudes [{ clinicaNombre, estado }] }` · PATCH `{ passwordActual, celular?, correo? }` (3/día) · DELETE `{ password }` elimina cuenta, enlaces, sesiones, notificaciones y solicitudes; la clínica conserva el expediente. Con contraseña temporal → 403 `CAMBIO_PASSWORD_REQUERIDO` (solo `/portal/auth/password` y logout) |
+| `GET /portal/auth/sesiones` · `DELETE /portal/auth/sesiones/:id` | sesiones propias; cerrar una o todas |
+| `POST /portal/solicitudes` | `{ clinicaSlug, tipo: TITULAR\|TUTOR, menor? }` → 202 (5/día) |
+| `GET /portal/enlaces/:e/configuracion` | `{ montoReserva, esNuevo, montoAnticipo, mediosPago, telefono, anticipacionMinHoras }` |
+| `GET /portal/enlaces/:e/doctores` | `[{ id, nombre }]` |
+| `GET /portal/enlaces/:e/espacios?desde&hasta&doctorId?` | ≤ 30 días, desde `now + anticipación`; `{ dias [{ fecha, tramos [{ inicio, doctorIds }] }] }`, sin datos de pacientes |
+| `GET /portal/enlaces/:e/citas` | `[{ id, inicio, fin, doctor, estado, estadoPortal: APARTADA_PAGO_PENDIENTE\|APARTADA_EN_REVISION\|CONFIRMADA\|…, cobroPendiente? }]` |
+| `POST /portal/enlaces/:e/citas` | `{ opId, id, inicio, doctorId? (null = cualquiera), motivo? }` → `{ cita, cargo? }` · 409 `HORARIO_NO_DISPONIBLE` (un solo código para solape/bloqueo/fuera de horario/anticipación), `LIMITE_CITAS` · 5/h por cuenta |
+| `POST /portal/enlaces/:e/citas/:id/comprobantes` | multipart `archivo` (**solo JPEG/PNG**) + `monto, pagadoEn, medio, referencia` · 409 `COMPROBANTE_EN_REVISION`, `CITA_NO_ADMITE_COMPROBANTE` · 10/h |
+| `GET /portal/enlaces/:e/perfil` | datos personales con `dpiFinal` |
+| `GET /portal/enlaces/:e/historia` | antecedentes, alergias, medicamentos y alertas con `visiblePaciente` |
+| `GET /portal/enlaces/:e/notas` | solo `COMPARTIDA` (+ adendas compartidas): `{ fechaAtencion, doctor, piezas, comentario }` |
+| `GET /portal/enlaces/:e/planes` · `/planes/:id` · `/planes/:id/pdf` | sin `precioMotivo` ni motivos internos |
+| `GET /portal/enlaces/:e/estado-cuenta` | sin motivos |
+| `GET /portal/enlaces/:e/archivos/:id/url` | solo comprobantes propios y su foto |
+| `GET /portal/notificaciones` · `POST /portal/notificaciones/leidas` | `[{ id, tipo, clinicaId?, enlaceId?, citaId?, sesionPortalId?, creadoEn, leidaEn? }]` (sin texto; el cliente lo compone) · `{ ids[] }` |
+
+`:e` = `enlaceId` activo (el servidor lo revalida en cada petición con `contextoPortal`; revocado, de otra cuenta o tutor de un menor ya adulto → 404). Tipos de notificación: `SOLICITUD_APROBADA`, `SOLICITUD_DENEGADA`, `CITA_APARTADA`, `COMPROBANTE_RECIBIDO`, `COMPROBANTE_RECHAZADO`, `CITA_CONFIRMADA`, `CITA_CANCELADA`, `TUTOR_ACCESO_POR_TERMINAR`, `NUEVO_INICIO_SESION`, `PASSWORD_CAMBIADA`, `PASSWORD_TEMPORAL_ASIGNADA`.
+
+## 9. Errores nuevos (lista cerrada)
+
+`DPI_DUPLICADO`, `DPI_INVALIDO`, `MUNICIPIO_INVALIDO`, `TUTOR_REQUERIDO`, `TUTOR_NO_REGISTRADO`, `FORMULARIO_INVALIDO`, `PIEZA_INVALIDA`, `CITA_NO_VALIDA`, `NOTA_NO_EDITABLE`, `VISIBILIDAD_INVALIDA`, `PLAN_ACTIVO_EXISTE`, `LINEA_NO_EDITABLE`, `CARGO_CON_PAGOS`, `SLUG_EN_USO`, `PACIENTE_YA_ENLAZADO`, `SOLICITUD_RESUELTA`, `CUENTA_NO_DISPONIBLE`, `IDENTIDAD_NO_COINCIDE`, `MENOR_DE_EDAD`, `PASSWORD_DEBIL`, `TERMINOS_DESACTUALIZADOS`, `IDENTIFICADOR_NO_DISPONIBLE`, `CAMBIO_PASSWORD_PENDIENTE`, `HORARIO_NO_DISPONIBLE`, `LIMITE_CITAS`, `COMPROBANTE_EN_REVISION`, `CITA_NO_ADMITE_COMPROBANTE`, `REFERENCIA_DUPLICADA`, `ARCHIVO_TIPO_NO_PERMITIDO` (422), `ARCHIVO_MUY_GRANDE` (413). Se reutilizan: `CREDENCIALES_INVALIDAS`, `SESION_INVALIDA`, `CAMBIO_PASSWORD_REQUERIDO` (403), `DEMASIADOS_INTENTOS` (429), `VERSION_DESACTUALIZADA`, `ACCESO_DENEGADO`, `TRANSICION_INVALIDA`.
+
+## 10. Variables de entorno nuevas
+
+Obligatorias: `JWT_PORTAL_SECRET` (≠ `JWT_SECRET`), `DPI_HMAC_KEY`, `DATOS_PERSONALES_KEY` (AES-256: 32 bytes exactos). Con defecto: `CARGO_TRATAMIENTO_MAXIMO=150000`, `PORTAL_TERMINOS_VERSION`, `PORTAL_PRIVACIDAD_VERSION`, `PORTAL_WEB_INACTIVIDAD_MIN=30`, `PORTAL_WEB_SESION_MAX_H=12`, `PORTAL_MOVIL_REFRESH_DIAS=30`, `PORTAL_MOVIL_TOPE_DIAS=90`, `ARGON2_MAX_CONCURRENTES=3`, `TAREAS_WORKER_ACTIVO`, `TAREAS_INTERVALO_MS`, `ARCHIVOS_URL_TTL_S=300`. Opcionales: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (todas o ninguna), `CORREO_SMTP_URL`, `CORREO_REMITENTE`.
+
+## 11. Cambios que afectan a la agenda móvil existente
+
+1. Citas `SOLICITADA` pueden llegar por pull: son **activas** (ocupan espacio; `espacios.dart` debe incluirlas) y no admiten atender/no-asistió/confirmar/reprogramar.
+2. `RESERVA` aparece como cargo (`tipo`, `origen = RESERVA_PORTAL`): `cobros.dart` la trata como `ANTICIPO` y debe conocer los enums nuevos de `TipoCargo`/`OrigenCargo`/`MedioContacto` sin fallar con valores desconocidos.
+3. Cargos con `aplicadoComoAbonoEn` (y sus pagos) se ignoran en el saldo local de agenda («Cobros de agenda»); el saldo total es en línea.
+4. Regla de cancelación (sección 6): la reserva **o el anticipo** pagados ya **no** generan `CANCELACION` al cancelar el paciente, no asistir o reprogramar como cancelación (cambia la regla actual del anticipo). Casos compartidos nuevos en B4.
+5. `pagos.cargoId` puede ser null (abono): no viaja por pull; el modelo móvil no debe asumirlo no nulo si lo recibiera.
+6. El catálogo `MOTIVO_RECHAZO_PLAN` no viaja (filtrado en pull); `TipoCatalogo` en el móvil debe ignorar valores desconocidos.
+7. `espacios-casos.json` suma el caso `P` (SOLICITADA ocupa): el móvil debe copiarlo y pasar la prueba Dart.
+8. `X-Dispositivo-Id` en CORS sin cambios; el móvil de paciente usa tokens del portal (otra audiencia) y nunca abre sync.
+
+## 12. Propietarios
+
+B1 perfil, historia, archivos · B2 plan, pagos, PDF · B3 auth del portal y guards (`jwt-auth.guard.ts`, `roles.guard.ts`, marca `@Portal()`) · B4 agenda SOLICITADA, citas y comprobantes del portal, lecturas · B5 `/avisos` y `TareasWorker`. `AuditoriaService.registrar` debe aceptar `cuentaPacienteId` y `clinicaId` nulo para eventos de cuenta (B3).
