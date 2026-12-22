@@ -140,6 +140,31 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     ).toThrow('distinta de JWT_SECRET');
   });
 
+  it('lanzamiento: todas las claves criptográficas son distintas entre sí (por bytes decodificados)', () => {
+    const claves = [
+      'JWT_SECRET',
+      'JWT_PORTAL_SECRET',
+      'MFA_ENCRYPTION_KEY',
+      'SYNC_TOKEN_SECRET',
+      'DPI_HMAC_KEY',
+      'DATOS_PERSONALES_KEY',
+    ] as const;
+    for (const a of claves) {
+      for (const b of claves) {
+        if (a >= b) continue;
+        const e = base();
+        e[a] = e[b];
+        expect(() => validateEnv(e)).toThrow('debe ser distinta');
+      }
+    }
+    // mismos bytes con otro texto base64 (relleno distinto de 32 bytes + 0 bytes extra): también se detecta
+    const e = base();
+    const bytes = Buffer.from(e.JWT_SECRET, 'base64');
+    e.JWT_PORTAL_SECRET =
+      Buffer.concat([bytes]).toString('base64').replace(/=+$/, '') + '=';
+    expect(() => validateEnv(e)).toThrow('debe ser distinta');
+  });
+
   it('lanzamiento: DPI_HMAC_KEY y DATOS_PERSONALES_KEY son obligatorias; los topes y el worker tienen valor por defecto', () => {
     const { DPI_HMAC_KEY: _a, ...sinHmac } = base();
     void _a;

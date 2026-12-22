@@ -2,6 +2,20 @@
 -- y recreación de las exclusion constraints de solape para que SOLICITADA ocupe horario.
 -- Rollback manual: prisma/rollback/20261218000400_portal.down.sql.
 
+-- Antes de cualquier DDL: guard, tiempo máximo de espera y bloqueo de escrituras de `citas`
+-- (todo es una sola transacción; así no hay DDL a medias si el guard falla o el candado no se obtiene).
+-- Hoy nadie crea citas SOLICITADA: si existiera alguna, se aborta con un mensaje claro.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM citas WHERE "estado" = 'SOLICITADA') THEN
+    RAISE EXCEPTION 'Existen citas SOLICITADA antes de activar el portal: revisar antes de recrear las constraints de solape';
+  END IF;
+END $$;
+
+-- Sin ventana sin protección: se bloquean las escrituras de `citas` durante el cambio (todo es una sola transacción).
+SET LOCAL lock_timeout = '10s';
+LOCK TABLE citas IN SHARE ROW EXCLUSIVE MODE;
+
+
 -- CreateEnum
 CREATE TYPE "RelacionPortal" AS ENUM ('TITULAR', 'TUTOR');
 
@@ -54,7 +68,6 @@ CREATE TABLE "cuentas_paciente" (
     "creadoEn" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "actualizadoEn" TIMESTAMP(3) NOT NULL,
     "version" INTEGER NOT NULL DEFAULT 1,
-    "borradoEn" TIMESTAMP(3),
 
     CONSTRAINT "cuentas_paciente_pkey" PRIMARY KEY ("id")
 );
@@ -243,7 +256,7 @@ CREATE UNIQUE INDEX "enlace_titular_por_clinica_unico" ON "enlaces_portal"("cuen
 CREATE INDEX "solicitudes_portal_clinicaId_estado_creadoEn_idx" ON "solicitudes_portal"("clinicaId", "estado", "creadoEn");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "solicitud_pendiente_celular" ON "solicitudes_portal"("clinicaId", "celular") WHERE ("estado" = 'PENDIENTE' AND "tipo" = 'TITULAR' AND "celular" IS NOT NULL);
+CREATE UNIQUE INDEX "solicitudes_portal_id_clinicaId_key" ON "solicitudes_portal"("id", "clinicaId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "solicitud_pendiente_cuenta" ON "solicitudes_portal"("cuentaPacienteId", "clinicaId") WHERE ("estado" = 'PENDIENTE' AND "tipo" = 'TITULAR' AND "cuentaPacienteId" IS NOT NULL);
@@ -291,7 +304,7 @@ ALTER TABLE "enlaces_portal" ADD CONSTRAINT "enlaces_portal_cuentaPacienteId_fke
 ALTER TABLE "enlaces_portal" ADD CONSTRAINT "enlaces_portal_pacienteId_clinicaId_fkey" FOREIGN KEY ("pacienteId", "clinicaId") REFERENCES "pacientes"("id", "clinicaId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "enlaces_portal" ADD CONSTRAINT "enlaces_portal_solicitudId_fkey" FOREIGN KEY ("solicitudId") REFERENCES "solicitudes_portal"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "enlaces_portal" ADD CONSTRAINT "enlaces_portal_solicitudId_clinicaId_fkey" FOREIGN KEY ("solicitudId", "clinicaId") REFERENCES "solicitudes_portal"("id", "clinicaId") ON DELETE NO ACTION ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "solicitudes_portal" ADD CONSTRAINT "solicitudes_portal_clinicaId_fkey" FOREIGN KEY ("clinicaId") REFERENCES "clinicas"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -359,18 +372,7 @@ ALTER TABLE comprobantes_portal ADD CONSTRAINT comprobantes_resolucion_ck CHECK 
   ("estado" <> 'RECHAZADO' OR ("rechazoMotivo" IS NOT NULL AND "revisadoPorId" IS NOT NULL))
   AND ("estado" <> 'VALIDADO' OR ("pagoId" IS NOT NULL AND "revisadoPorId" IS NOT NULL)));
 
--- ---- SOLICITADA ocupa horario (RN-PP-18) -------------------------------------------------
--- Hoy nadie crea citas SOLICITADA: si existiera alguna, se aborta con un mensaje claro.
-DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM citas WHERE "estado" = 'SOLICITADA') THEN
-    RAISE EXCEPTION 'Existen citas SOLICITADA antes de activar el portal: revisar antes de recrear las constraints de solape';
-  END IF;
-END $$;
-
--- Sin ventana sin protección: se bloquean las escrituras de `citas` durante el cambio (todo es una sola transacción).
-SET LOCAL lock_timeout = '10s';
-LOCK TABLE citas IN SHARE ROW EXCLUSIVE MODE;
-
+-- ---- SOLICITADA ocupa horario (RN-PP-18): el guard y el LOCK están al inicio de esta migración ----
 ALTER TABLE citas DROP CONSTRAINT citas_sin_solape_doctor;
 ALTER TABLE citas DROP CONSTRAINT citas_sin_solape_sillon;
 

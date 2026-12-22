@@ -288,8 +288,29 @@ export function validateEnv(config: Record<string, unknown>) {
       propiedades.push(`${clave} (no admite comodín)`);
     }
   }
-  if (validated.JWT_PORTAL_SECRET === validated.JWT_SECRET) {
-    propiedades.push('JWT_PORTAL_SECRET (debe ser distinta de JWT_SECRET)');
+  // Claves criptográficas: todas distintas entre sí, comparadas por los BYTES decodificados (dos textos base64
+  // distintos pueden decodificar a lo mismo). Una clave reutilizada rompe el aislamiento de dominios
+  // (p. ej. un token del portal no debe validar con la clave del personal). Cubre también las claves de
+  // integraciones que existan (GOOGLE_*), si están definidas.
+  const claves: Record<string, string | undefined> = {
+    JWT_SECRET: validated.JWT_SECRET,
+    JWT_PORTAL_SECRET: validated.JWT_PORTAL_SECRET,
+    MFA_ENCRYPTION_KEY: validated.MFA_ENCRYPTION_KEY,
+    SYNC_TOKEN_SECRET: validated.SYNC_TOKEN_SECRET,
+    DPI_HMAC_KEY: validated.DPI_HMAC_KEY,
+    DATOS_PERSONALES_KEY: validated.DATOS_PERSONALES_KEY,
+  };
+  for (const [nombre, valor] of Object.entries(config)) {
+    if (/^GOOGLE_.*(KEY|SECRET)$/.test(nombre) && typeof valor === 'string')
+      claves[nombre] = valor;
+  }
+  const vistas = new Map<string, string>();
+  for (const [nombre, valor] of Object.entries(claves)) {
+    if (!valor || !/^[A-Za-z0-9+/]+={0,2}$/.test(valor)) continue;
+    const bytes = Buffer.from(valor, 'base64').toString('hex');
+    const otra = vistas.get(bytes);
+    if (otra) propiedades.push(`${nombre} (debe ser distinta de ${otra})`);
+    else vistas.set(bytes, nombre);
   }
   const r2 = [
     validated.R2_ACCOUNT_ID,

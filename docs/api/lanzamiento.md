@@ -38,9 +38,12 @@ Columnas nuevas: `pacientes` (`dpiHmac`, `dpiCifrado`, `dpiFinal`, `correo`, `oc
 `TipoCatalogo` +`MOTIVO_RECHAZO_PLAN`; `MedioContacto` +`PORTAL`.
 
 Invariantes en la base (CHECK/únicos/triggers): un DPI por clínica (`paciente_dpi_unico`); una `RESERVA` vigente por cita; un cargo vigente por línea de plan;
-un plan PROPUESTO/ACEPTADO por (paciente, doctor); un titular vigente por paciente; una solicitud pendiente por (clínica, celular); un comprobante PENDIENTE por cita;
+un plan PROPUESTO/ACEPTADO por (paciente, doctor); un titular vigente por paciente; una solicitud TITULAR pendiente por (clínica, cuenta) — **no hay unicidad por celular**: que el celular/correo ya pertenezca a otra cuenta (`identificadorEnUso`) se calcula **al leer** la bandeja, para que nadie bloquee un celular ajeno registrándolo; un comprobante PENDIENTE por cita;
 `piezas` FDI válidas; `montoCobrar = precio − descuento`; archivos solo `image/jpeg|png` ≤ 5 MB; versiones y notas sin UPDATE/DELETE; adendas solo cambian visibilidad;
 `solape` de doctor y sillón cuenta `SOLICITADA`.
+Archivos: `clinicas.logoArchivoId`, `usuarios.firmaArchivoId`, `pacientes.fotoArchivoId`, `pagos.comprobanteArchivoId` y `comprobantes_portal.archivoId` son **FK compuestas** a `archivos(id, clinicaId)`: el archivo es siempre de la misma clínica. Propósito coherente: FOTO/COMPROBANTE llevan `pacienteId`; LOGO/FIRMA no lo llevan y los sube solo el personal. `enlaces_portal.solicitudId` es FK compuesta `(solicitudId, clinicaId)`.
+`cuentas_paciente` no tiene `borradoEn`: borrar la cuenta **elimina la fila** (cascada a enlaces, sesiones, notificaciones y solicitudes; comprobantes, archivos y auditoría conservan el id sin FK).
+Privacidad de red: `sesiones_portal.ip` guarda la IP **truncada** (/24 IPv4, /48 IPv6) y `bloqueos_ip_portal.ipHash` = `HMAC-SHA256(DPI_HMAC_KEY, "ip:" + IP)` en hex (nunca la IP ni un hash sin clave).
 
 ## 2. Convenciones del lanzamiento
 
@@ -133,7 +136,7 @@ saldo        = Σ_{vigente(c)} (c.monto − pagos vigentes de c) − creditoLibr
 | Ruta | Rol | Notas |
 |---|---|---|
 | `GET/PUT /admin-portal/configuracion` | G | `{ versionEsperada, portalActivo, portalSlug, portalMediosPago, portalTelefono, montoReserva, portalAnticipacionMinHoras }` · 409 `SLUG_EN_USO` |
-| `GET /admin-portal/solicitudes?estado` | P (lectura) | `[{ id, tipo, declarado { nombres, apellidos, fechaNacimiento, dpiFinal, celularParcial }, identificadorEnUso, creadoEn, sugerencias [{ pacienteId, ficha {…}, coincidePor: DPI\|CELULAR\|AMBOS, coincideFechaNacimiento }] }]` |
+| `GET /admin-portal/solicitudes?estado` | P (lectura) | `[{ id, tipo, declarado { nombres, apellidos, fechaNacimiento, dpiFinal, celularParcial }, identificadorEnUso (calculado al leer: el celular/correo ya pertenece a otra cuenta), creadoEn, sugerencias [{ pacienteId, ficha {…}, coincidePor: DPI\|CELULAR\|AMBOS, coincideFechaNacimiento }] }]` |
 | `POST /admin-portal/solicitudes/:id/aprobar` | **G** | `{ versionEsperada, pacienteId?, crearPaciente?{ opId, id, origenId, … }, metodoVerificacion: LLAMADA_NUMERO_FICHA\|PRESENCIAL_DPI, dpiFicha? }` · enlazar a paciente existente exige DPI y fecha de nacimiento coincidentes · 409 `PACIENTE_YA_ENLAZADO`, `SOLICITUD_RESUELTA` · 422 `IDENTIDAD_NO_COINCIDE`, `TUTOR_NO_REGISTRADO`, `CUENTA_NO_DISPONIBLE` · 429 (5 acciones/h por actor) |
 | `POST /admin-portal/solicitudes/:id/denegar` | **G** | `{ versionEsperada, motivo }` (motivo interno; nunca al paciente) |
 | `GET /admin-portal/pacientes/:id/accesos` | P | `[{ enlaceId, relacion, cuenta { nombres, celularParcial }, aprobadoEn, suspendido }]` (solo de esta clínica) |
@@ -195,6 +198,13 @@ Obligatorias: `JWT_PORTAL_SECRET` (≠ `JWT_SECRET`), `DPI_HMAC_KEY`, `DATOS_PER
 7. `espacios-casos.json` suma el caso `P` (SOLICITADA ocupa): el móvil debe copiarlo y pasar la prueba Dart.
 8. `X-Dispositivo-Id` en CORS sin cambios; el móvil de paciente usa tokens del portal (otra audiencia) y nunca abre sync.
 
-## 12. Propietarios
+## 12. Validaciones obligatorias de B4 (la base no las puede expresar)
+
+La coherencia entre filas la fuerza el servicio, siempre con `clinicaId` y `pacienteId` del contexto del enlace:
+- `comprobantes_portal`: la `cita`, el `cargo` (de esa cita, tipo `ANTICIPO`/`RESERVA`), el `archivo` (`COMPROBANTE`, `subidoPorCuentaId` = la cuenta) y el `paciente` son **del mismo paciente y clínica**; la cita está `SOLICITADA`.
+- `notas_evolucion.citaId`: cita `ATENDIDA` del mismo paciente. `planes_lineas`/`cargos.planLineaId`: línea del mismo paciente. `pagos.comprobanteArchivoId`: archivo de la misma clínica y del mismo paciente.
+- Todo subrecurso se busca con `WHERE id = :id AND clinicaId = ctx.clinicaId AND pacienteId = ctx.pacienteId` (404 uniforme).
+
+## 13. Propietarios
 
 B1 perfil, historia, archivos · B2 plan, pagos, PDF · B3 auth del portal y guards (`jwt-auth.guard.ts`, `roles.guard.ts`, marca `@Portal()`) · B4 agenda SOLICITADA, citas y comprobantes del portal, lecturas · B5 `/avisos` y `TareasWorker`. `AuditoriaService.registrar` debe aceptar `cuentaPacienteId` y `clinicaId` nulo para eventos de cuenta (B3).

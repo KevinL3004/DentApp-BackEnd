@@ -127,6 +127,9 @@ CREATE UNIQUE INDEX "cargo_unico_por_linea" ON "cargos"("planLineaId") WHERE ("e
 ALTER TABLE "cargos" ADD CONSTRAINT "cargos_planLineaId_clinicaId_fkey" FOREIGN KEY ("planLineaId", "clinicaId") REFERENCES "planes_lineas"("id", "clinicaId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "pagos" ADD CONSTRAINT "pagos_comprobanteArchivoId_clinicaId_fkey" FOREIGN KEY ("comprobanteArchivoId", "clinicaId") REFERENCES "archivos"("id", "clinicaId") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "planes_tratamiento" ADD CONSTRAINT "planes_tratamiento_pacienteId_clinicaId_fkey" FOREIGN KEY ("pacienteId", "clinicaId") REFERENCES "pacientes"("id", "clinicaId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey

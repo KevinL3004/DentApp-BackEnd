@@ -3,6 +3,8 @@
 -- Los objetos en R2 no se borran con este script.
 BEGIN;
 ALTER TABLE pacientes DROP CONSTRAINT IF EXISTS "pacientes_fotoArchivoId_clinicaId_fkey";
+ALTER TABLE clinicas DROP CONSTRAINT IF EXISTS "clinicas_logoArchivoId_id_fkey";
+ALTER TABLE usuarios DROP CONSTRAINT IF EXISTS "usuarios_firmaArchivoId_clinicaId_fkey";
 DROP INDEX IF EXISTS paciente_dpi_unico;
 ALTER TABLE pacientes DROP CONSTRAINT IF EXISTS pacientes_dpi_ck;
 ALTER TABLE pacientes DROP COLUMN "dpiHmac", DROP COLUMN "dpiCifrado", DROP COLUMN "dpiFinal", DROP COLUMN "correo",

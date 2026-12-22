@@ -97,6 +97,12 @@ CREATE UNIQUE INDEX "clinicas_portalSlug_key" ON "clinicas"("portalSlug");
 CREATE UNIQUE INDEX "paciente_dpi_unico" ON "pacientes"("clinicaId", "dpiHmac") WHERE ("dpiHmac" IS NOT NULL AND "borradoEn" IS NULL);
 
 -- AddForeignKey
+ALTER TABLE "clinicas" ADD CONSTRAINT "clinicas_logoArchivoId_id_fkey" FOREIGN KEY ("logoArchivoId", "id") REFERENCES "archivos"("id", "clinicaId") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "usuarios" ADD CONSTRAINT "usuarios_firmaArchivoId_clinicaId_fkey" FOREIGN KEY ("firmaArchivoId", "clinicaId") REFERENCES "archivos"("id", "clinicaId") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "pacientes" ADD CONSTRAINT "pacientes_fotoArchivoId_clinicaId_fkey" FOREIGN KEY ("fotoArchivoId", "clinicaId") REFERENCES "archivos"("id", "clinicaId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -130,7 +136,10 @@ ALTER TABLE archivos ADD CONSTRAINT archivos_mime_ck CHECK ("mime" IN ('image/jp
 ALTER TABLE archivos ADD CONSTRAINT archivos_bytes_ck CHECK ("bytes" BETWEEN 1 AND 5242880);
 ALTER TABLE archivos ADD CONSTRAINT archivos_sha256_ck CHECK ("sha256" ~ '^[0-9a-f]{64}$');
 ALTER TABLE archivos ADD CONSTRAINT archivos_autor_ck CHECK ("subidoPorUsuarioId" IS NOT NULL OR "subidoPorCuentaId" IS NOT NULL);
-ALTER TABLE archivos ADD CONSTRAINT archivos_paciente_ck CHECK ("proposito" NOT IN ('FOTO_PACIENTE', 'COMPROBANTE') OR "pacienteId" IS NOT NULL);
+-- Coherencia del propósito: foto y comprobante pertenecen a un paciente; logo y firma no, y los sube solo el personal.
+ALTER TABLE archivos ADD CONSTRAINT archivos_paciente_ck CHECK (("proposito" IN ('FOTO_PACIENTE', 'COMPROBANTE')) = ("pacienteId" IS NOT NULL));
+ALTER TABLE archivos ADD CONSTRAINT archivos_proposito_autor_ck CHECK (
+  "proposito" NOT IN ('LOGO_CLINICA', 'FIRMA_USUARIO') OR ("subidoPorUsuarioId" IS NOT NULL AND "subidoPorCuentaId" IS NULL));
 
 -- Tutores: celular E.164 de Guatemala (como el del paciente).
 ALTER TABLE tutores_paciente ADD CONSTRAINT tutores_celular_ck CHECK ("celular" ~ '^\+502[0-9]{8}$');

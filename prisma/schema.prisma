@@ -47,7 +47,7 @@ model Clinica {
   portalTelefono   String?   @db.VarChar(12)
   montoReserva     Decimal   @default(200) @db.Decimal(10, 2)
   portalAnticipacionMinHoras Int @default(2)
-  /// Sin FK a `archivos` (lo valida el servicio): el logo se incrusta en el PDF del plan.
+  /// Logo para el PDF del plan: FK compuesta (logoArchivoId, id) -> archivos(id, clinicaId); el archivo es de esta clínica.
   logoArchivoId    String?   @db.Uuid
   creadoEn         DateTime  @default(now())
   actualizadoEn    DateTime  @updatedAt
@@ -61,6 +61,7 @@ model Clinica {
   pacientes    Paciente[]
   citas        Cita[]
   archivos     Archivo[]
+  logo         Archivo?  @relation("ClinicaLogo", fields: [logoArchivoId, id], references: [id, clinicaId])
   solicitudesPortal SolicitudPortal[]
 
   @@map("clinicas")
@@ -75,7 +76,7 @@ model Usuario {
   rol           Rol
   colegiado     String? // número de colegiado (doctores)
   firmaUrl      String?
-  /// Lanzamiento: firma para el PDF del plan (archivo JPEG/PNG); sin FK, lo valida el servicio.
+  /// Lanzamiento: firma para el PDF del plan (archivo JPEG/PNG de la misma clínica; FK compuesta).
   firmaArchivoId String?  @db.Uuid
   mfaActivo     Boolean   @default(false)
   creadoEn      DateTime  @default(now())
@@ -93,6 +94,7 @@ model Usuario {
   cambioSeq Int @default(0)
 
   clinica             Clinica              @relation(fields: [clinicaId], references: [id])
+  firma               Archivo?             @relation("UsuarioFirma", fields: [firmaArchivoId, clinicaId], references: [id, clinicaId])
   sesiones            Sesion[]
   codigosRecuperacion CodigoRecuperacion[]
   citasDoctor         Cita[]               @relation("CitaDoctor")
@@ -616,6 +618,7 @@ model Pago {
 
   cargo    Cargo?   @relation(fields: [cargoId, clinicaId], references: [id, clinicaId])
   paciente Paciente @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  comprobante Archivo? @relation("PagoComprobante", fields: [comprobanteArchivoId, clinicaId], references: [id, clinicaId])
 
   @@unique([clinicaId, medio, referencia], where: raw("\"medio\" <> 'EFECTIVO' AND \"anuladoEn\" IS NULL AND \"borradoEn\" IS NULL"), map: "pago_referencia_unica")
   @@index([clinicaId, pacienteId])
@@ -805,6 +808,9 @@ model Archivo {
   clinica   Clinica   @relation(fields: [clinicaId], references: [id])
   paciente  Paciente? @relation("ArchivoPaciente", fields: [pacienteId, clinicaId], references: [id, clinicaId])
   fotoDe    Paciente[] @relation("PacienteFoto")
+  logoDe    Clinica[]  @relation("ClinicaLogo")
+  firmaDe   Usuario[]  @relation("UsuarioFirma")
+  pagos     Pago[]     @relation("PagoComprobante")
   comprobantesPortal ComprobantePortal[]
 
   @@unique([id, clinicaId])
@@ -1082,8 +1088,6 @@ model CuentaPaciente {
   creadoEn                 DateTime  @default(now())
   actualizadoEn            DateTime  @updatedAt
   version                  Int       @default(1)
-  /// Reservado: el borrado de cuenta elimina la fila (no usa borradoEn).
-  borradoEn                DateTime?
 
   enlaces        EnlacePortal[]
   solicitudes    SolicitudPortal[]
@@ -1117,7 +1121,7 @@ model EnlacePortal {
 
   cuenta         CuentaPaciente         @relation(fields: [cuentaPacienteId], references: [id], onDelete: Cascade)
   paciente       Paciente               @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
-  solicitud      SolicitudPortal?       @relation(fields: [solicitudId], references: [id], onDelete: SetNull)
+  solicitud      SolicitudPortal?       @relation(fields: [solicitudId, clinicaId], references: [id, clinicaId], onDelete: NoAction)
   notificaciones NotificacionPaciente[]
 
   @@unique([id, clinicaId])
@@ -1162,9 +1166,10 @@ model SolicitudPortal {
   paciente Paciente?       @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
   enlaces  EnlacePortal[]
 
+  @@unique([id, clinicaId])
   @@index([clinicaId, estado, creadoEn])
-  // Una solicitud pendiente por celular y clínica (PP-05) y una por cuenta, clínica y tipo TITULAR.
-  @@unique([clinicaId, celular], where: raw("\"estado\" = 'PENDIENTE' AND \"tipo\" = 'TITULAR' AND \"celular\" IS NOT NULL"), map: "solicitud_pendiente_celular")
+  // Una solicitud TITULAR pendiente por cuenta y clínica. NO hay unicidad por celular: la coincidencia de celular
+  // (identificadorEnUso) se resuelve en lectura, para que registrar con un celular ajeno no bloquee a nadie.
   @@unique([cuentaPacienteId, clinicaId], where: raw("\"estado\" = 'PENDIENTE' AND \"tipo\" = 'TITULAR' AND \"cuentaPacienteId\" IS NOT NULL"), map: "solicitud_pendiente_cuenta")
   @@map("solicitudes_portal")
 }
@@ -1195,6 +1200,7 @@ model SesionPortal {
   cliente           Cliente
   dispositivoId     String    @db.Uuid
   dispositivoNombre String?   @db.VarChar(200)
+  /// IP TRUNCADA (/24 IPv4, /48 IPv6): nunca la IP completa.
   ip                String?
   /// Inactividad en el servidor: se actualiza en cada petición (máx. una escritura por minuto).
   ultimaActividadEn DateTime  @default(now())
@@ -1237,6 +1243,7 @@ model RefreshTokenPortal {
 model BloqueoIpPortal {
   id               String    @id @default(uuid()) @db.Uuid
   cuentaPacienteId String    @db.Uuid
+  /// HMAC-SHA256(DPI_HMAC_KEY, "ip:" + IP), hex: sin la clave no se puede revertir ni cotejar.
   ipHash           String    @db.Char(64)
   fallos           Int       @default(0)
   ventanaInicioEn  DateTime  @default(now())
