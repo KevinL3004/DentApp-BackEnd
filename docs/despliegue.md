@@ -26,7 +26,7 @@ GitHub Actions (diario, environment "respaldos"): pg_dump (rol de solo lectura) 
 1. **Dominio** (`<DOMINIO>`) y dónde comprarlo. Debe ser un dominio propio: la web (`app.`) y la API (`api.`) tienen que ser *same-site* para que la cookie del refresh (`SameSite=Strict`) viaje. **No sirve probar la autenticación con las URL `*.onrender.com`**: `onrender.com` está en la Public Suffix List, así que cada servicio sería un sitio distinto y el navegador no enviaría la cookie.
 2. Plan de Neon (recomendado: **Launch**, ventana de restauración de 7 días; el plan Free solo guarda 6 horas, insuficiente para datos de salud).
 3. Plan de Render para la API: **Starter** como mínimo (la Shell para `init:doctor` exige plan de pago y el plan gratuito se duerme).
-4. **GitHub** (repo `DentApp-BackEnd`, *Settings → Environments*): crear `production` con **Required reviewers** (Kevin) y `respaldos` (sin revisores: corre solo). Los secretos de cada uno están en §2.2.
+4. **GitHub** (repo `DentApp-BackEnd`, *Settings → Environments*): crear `production` con **Required reviewers** (Kevin) y `respaldos` (sin revisores: corre solo). Los secretos de cada uno están en §2.1.
 5. Quién guarda las copias de los secretos (gestor de contraseñas) y quién tiene acceso a Neon/Render/Cloudflare (activar MFA en las tres cuentas).
 
 ## 1. Neon (PostgreSQL)
@@ -245,7 +245,8 @@ Neon Free ($0, 6 h de historial, *scale to zero* obligatorio) no se recomienda p
 ## 11. Checklist de salida a producción
 - [ ] Dominio decidido y comprado; `<DOMINIO>` sustituido en `DentApp-FrontEnd/render.yaml`.
 - [ ] MFA activado en GitHub, Neon, Render y Cloudflare; accesos mínimos.
-- [ ] GitHub: environments `production` (revisores requeridos) y `respaldos` creados con sus secretos y variables (§2.1).
+- [ ] GitHub: environments `production` (revisores requeridos) y `respaldos`, ambos **restringidos a la rama `main`**, con sus secretos y variables (§2.1); repositorio **privado**.
+- [ ] Decisiones de §0.1 aceptadas por Kevin (respaldos cifrados en GitHub, terceros que procesan datos de salud, RPO/RTO).
 - [ ] Neon: proyecto PG 16 en us-east-1, ramas `production`/`dev`, ventana de restauración 7 días, *scale to zero* desactivado en producción.
 - [ ] Roles: `dentapp_app` y `dentapp_respaldo` creados con SQL y `DEFAULT PRIVILEGES` antes de la primera migración; `REVOKE` sobre `auditoria` y `_prisma_migrations` y consulta de comprobación sin permisos de más (§1.3).
 - [ ] Secretos generados y guardados (copia de `MFA_ENCRYPTION_KEY` y de la clave privada de respaldos fuera de Render/GitHub); ninguno en git; el rol propietario **no** está en Render.
@@ -258,7 +259,7 @@ Neon Free ($0, 6 h de historial, *scale to zero* obligatorio) no se recomienda p
 - [ ] Cookie `dentapp_rt` con `Secure; HttpOnly; SameSite=Strict` y login + refresh funcionando entre `app.` y `api.`.
 - [ ] Cabeceras: `curl -sI https://app.<DOMINIO>` (CSP, HSTS) y `curl -s -D - -o /dev/null https://api.<DOMINIO>/api/v1/health`.
 - [ ] `init:doctor` ejecutado; MFA y cambio de contraseña del primer doctor completados.
-- [ ] Respaldos: primer *Run workflow* de `respaldo.yml` en verde, descifrado y restauración de prueba en `dev` hechos (RTO medido ≤ 4 h); alerta por correo activa.
+- [ ] Respaldos: primer *Run workflow* de `respaldo.yml` en verde, descifrado (y `AGE_PUBLIC_KEY` verificada contra la clave privada) y restauración de prueba en `dev` hechos (RTO medido ≤ 4 h); alerta por correo activa.
 - [ ] Protección de la rama `main` (checks `build` y `docker` obligatorios).
 - [ ] Calendario de rotación de secretos anotado (§2.2).
 - [ ] Aprobación explícita de Kevin para el despliegue.

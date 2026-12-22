@@ -84,7 +84,7 @@ jobs:
           docker run -d --name api --network host \
             -e NODE_ENV=production -e PORT=3001 -e DATABASE_URL="$DATABASE_URL" \
             -e CORS_ORIGINS=https://app.ejemplo.test -e TRUST_PROXY=2 -e COOKIE_SECURE=true \
-            -e ORIGEN_SECRETO="$ORIGEN_CI" \
+            -e ORIGEN_SECRETO="$ORIGEN_CI" -e RENDER_GIT_COMMIT="$GITHUB_SHA" \
             -e JWT_SECRET="$(openssl rand -base64 32)" \
             -e MFA_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
             -e SYNC_TOKEN_SECRET="$(openssl rand -base64 32)" \
@@ -95,6 +95,8 @@ jobs:
           done
           docker logs api
           exit 1
+      - name: /health expone el SHA del commit (lo usa el workflow de despliegue)
+        run: curl -fsS http://localhost:3001/api/v1/health | grep -q "\"commit\":\"$GITHUB_SHA\""
       - name: Cabeceras de seguridad
         run: |
           curl -s -D - -o /dev/null http://localhost:3001/api/v1/health | grep -i "strict-transport-security: max-age=31536000"

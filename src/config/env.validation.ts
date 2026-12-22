@@ -187,13 +187,16 @@ export function validateEnv(config: Record<string, unknown>) {
   if (validated.NODE_ENV === 'production' && validated.COOKIE_SECURE !== true) {
     propiedades.push('COOKIE_SECURE (debe ser true en producción)');
   }
-  if (
-    validated.NODE_ENV === 'production' &&
-    validated.ORIGEN_SECRETO.split(',').every((v) => v.trim().length < 32)
-  ) {
-    propiedades.push(
-      'ORIGEN_SECRETO (obligatorio en producción, mín. 32 caracteres)',
-    );
+  if (validated.NODE_ENV === 'production') {
+    // Se descartan los vacíos (p. ej. "a,,b" o "a,") y TODOS los valores deben tener ≥ 32 caracteres.
+    const secretos = validated.ORIGEN_SECRETO.split(',')
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (secretos.length === 0 || secretos.some((v) => v.length < 32)) {
+      propiedades.push(
+        'ORIGEN_SECRETO (obligatorio en producción; cada valor, mín. 32 caracteres)',
+      );
+    }
   }
   // Con credenciales el comodín no vale (y el navegador lo rechaza): se exige lista explícita.
   for (const clave of [

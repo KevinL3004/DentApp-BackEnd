@@ -141,4 +141,18 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     ).not.toThrow();
     expect(() => validateEnv(base())).not.toThrow();
   });
+
+  it('ORIGEN_SECRETO: ignora vacíos y exige que TODOS los valores tengan ≥ 32 caracteres', () => {
+    const prod = { ...base(), NODE_ENV: 'production' };
+    const largo = b64(32);
+    expect(() =>
+      validateEnv({ ...prod, ORIGEN_SECRETO: `${largo},corto` }),
+    ).toThrow('ORIGEN_SECRETO');
+    expect(() =>
+      validateEnv({ ...prod, ORIGEN_SECRETO: `${largo},,` }),
+    ).not.toThrow();
+    expect(() => validateEnv({ ...prod, ORIGEN_SECRETO: ' , ' })).toThrow(
+      'ORIGEN_SECRETO',
+    );
+  });
 });

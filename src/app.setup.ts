@@ -15,7 +15,11 @@ export function configurarApp(app: NestExpressApplication) {
   if (config.get<string>('NODE_ENV') === 'production') {
     app.use(
       exigirOrigenVerificado(
-        config.getOrThrow<string>('ORIGEN_SECRETO').split(','),
+        config
+          .getOrThrow<string>('ORIGEN_SECRETO')
+          .split(',')
+          .map((v) => v.trim())
+          .filter(Boolean),
       ),
     );
   }

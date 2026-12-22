@@ -20,7 +20,9 @@ concurrency:
 
 jobs:
   migrar-y-desplegar:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    # Solo desde main, también en ejecución manual (Run workflow no puede desplegar otra rama).
+    # Además, restringe el environment `production` a la rama main (docs/despliegue.md §0).
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -31,7 +33,10 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci --ignore-scripts
+      # Sin --ignore-scripts a propósito: el postinstall de Prisma deja listo el motor de esquema que
+      # necesita `migrate deploy` (con --ignore-scripts tendría que descargarlo al ejecutarse). En este
+      # paso no hay secretos: DATABASE_URL solo existe en el paso de migración.
+      - run: npm ci
       # Solo aplica migraciones pendientes (aditivas). Nunca migrate reset.
       - name: prisma migrate deploy (URL directa, rol propietario)
         env:
@@ -43,13 +48,15 @@ jobs:
           HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_API }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: curl -fsS -X POST "${HOOK}&ref=${SHA}" > /dev/null
-      - name: Esperar el health check
+      # Confirma que la versión NUEVA está sirviendo: /health devuelve el SHA que Render desplegó.
+      - name: Esperar a que /health devuelva el commit desplegado (máx. 10 min)
         env:
           API_URL: ${{ vars.API_URL }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           for i in $(seq 1 60); do
-            if curl -fsS "$API_URL/health" > /dev/null; then echo "API arriba"; exit 0; fi
+            if curl -fsS "$API_URL/health" | grep -q "\"commit\":\"$SHA\""; then echo "Desplegado: $SHA"; exit 0; fi
             sleep 10
           done
-          echo "La API no respondió en 10 min: revisar Render (y hacer rollback si hace falta)"
+          echo "La API no devolvió el commit $SHA en 10 min: revisar Render y hacer rollback si hace falta"
           exit 1
