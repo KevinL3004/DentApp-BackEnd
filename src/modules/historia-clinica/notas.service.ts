@@ -479,7 +479,7 @@ export class NotasService {
     });
   }
 
-  /** Comando explícito: el paciente verá el texto tal como está. Cualquier DOCTOR de la clínica. */
+  /** Comando explícito: el paciente verá el texto tal como está. Solo el autor (mínimo privilegio). */
   async compartir(
     actor: UsuarioAutenticado,
     id: string,
@@ -489,6 +489,7 @@ export class NotasService {
     exigirDoctor(actor.rol);
     return this.prisma.$transaction(async (tx) => {
       const n = await this.exigirNota(tx, actor, id);
+      if (n.autorId !== actor.id) throw accionNoPermitida();
       if (n.version !== dto.versionEsperada) {
         throw versionDesactualizada({ version: n.version });
       }
@@ -520,6 +521,7 @@ export class NotasService {
     exigirDoctor(actor.rol);
     return this.prisma.$transaction(async (tx) => {
       const n = await this.exigirNota(tx, actor, id);
+      if (n.autorId !== actor.id) throw accionNoPermitida();
       if (n.version !== dto.versionEsperada) {
         throw versionDesactualizada({ version: n.version });
       }
@@ -618,6 +620,7 @@ export class NotasService {
         where: { id, clinicaId: actor.clinicaId },
       });
       if (!a) throw noEncontrado();
+      if (a.autorId !== actor.id) throw accionNoPermitida();
       if (compartir && a.visibilidad === 'COMPARTIDA') {
         throw errorAgenda(409, 'YA_COMPARTIDA', 'La adenda ya está compartida');
       }

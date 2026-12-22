@@ -11,7 +11,9 @@ import {
   Put,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Rol } from '../../generated/prisma/enums';
 import { PERSONAL } from '../agenda/permisos';
 import { metaArchivo } from '../archivos/archivos.controller';
@@ -41,8 +43,14 @@ export class HistoriaClinicaController {
 
   @Get('pacientes/:id/historia')
   @Roles(...PERSONAL)
-  leer(@Req() req: RequestAutenticada, @Param('id', uuid) id: string) {
-    return this.historia.leer(req.usuario, id, metaArchivo(req));
+  async leer(
+    @Req() req: RequestAutenticada,
+    @Res() res: Response,
+    @Param('id', uuid) id: string,
+  ) {
+    // Sin historia la respuesta es el JSON `null` (Nest enviaría un cuerpo vacío).
+    const h = await this.historia.leer(req.usuario, id, metaArchivo(req));
+    res.status(200).json(h);
   }
 
   @Put('pacientes/:id/historia')

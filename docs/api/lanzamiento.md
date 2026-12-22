@@ -60,11 +60,12 @@ Privacidad de red: `sesiones_portal.ip` guarda la IP **truncada** (/24 IPv4, /48
 | Ruta | Rol | Cuerpo / respuesta |
 |---|---|---|
 | `GET /pacientes/:id/perfil` | P | `PerfilDto { paciente { …, dpi (completo), correo, ocupacion, estadoCivil, municipioCodigo, fotoArchivoId, edad, esMenor }, tutores[], alertas[] (claves), resumen { saldo, planesActivos } }` · auditado |
-| `PATCH /pacientes/:id` (amplía el actual) | P | + `dpi?` (13 dígitos; `null` lo quita), `correo?`, `ocupacion?`, `estadoCivil?`, `municipioCodigo?` · 409 `DPI_DUPLICADO` (`detalle.paciente {id, nombres, apellidos}`) · 422 `DPI_INVALIDO`, `MUNICIPIO_INVALIDO`, `TUTOR_REQUERIDO` |
-| `PUT /pacientes/:id/tutores` | P | `{ versionEsperada, tutores: [{ id?, nombre, parentesco: MADRE\|PADRE\|TUTOR_LEGAL\|OTRO, celular, dpi? }] }` (≤ 3) |
+| `PATCH /pacientes/:id` (amplía el actual) | P | + `dpi?` (13 dígitos; `null` lo quita), `correo?`, `ocupacion?`, `estadoCivil?`, `municipioCodigo?` · 409 `DPI_DUPLICADO` (`detalle.paciente {id, nombres, apellidos}`) · 422 `DPI_INVALIDO`, `MUNICIPIO_INVALIDO`, `TUTOR_REQUERIDO` (al poner una `fechaNacimiento` de menor sin tutor registrado: primero `PUT /tutores`, luego el `PATCH`). El alta rápida no exige tutor. El `opId` no guarda el DPI en claro (se hashea el HMAC) |
+| `PUT /pacientes/:id/tutores` | P | `{ versionEsperada, tutores: [{ id?, nombre, parentesco: MADRE\|PADRE\|TUTOR_LEGAL\|OTRO, celular, dpi? }] }` (≤ 3) → `{ version, tutores[] }`. Reemplaza la lista (los ausentes se dan de baja lógica); `id` ajeno → 404; vaciar la lista de un menor → 422 `TUTOR_REQUERIDO`; sube `version` del paciente |
 | `POST /pacientes/:id/foto` | P | multipart `archivo` (JPEG/PNG ≤ 5 MB) → `{ archivoId, version }` · 422 `ARCHIVO_TIPO_NO_PERMITIDO`, 413 `ARCHIVO_MUY_GRANDE`, 429 (cola de imágenes llena), 503 si R2 no está configurado |
-| `GET /archivos/:id/url` | P | `{ url, expiraEn }` (prefirmada 5 min; auditado) |
-| `GET /catalogos/municipios` | P (y público para el portal) | lista fija de municipios de Guatemala |
+| `GET /archivos/:id/url` | P | `{ url, expiraEn }` (prefirmada 5 min; `Cache-Control: no-store`; auditado `ARCHIVO_URL_EMITIDA`). 404 uniforme si es de otra clínica, no está LISTO o fue reemplazado |
+| `GET /archivos/:id/contenido` | P | **Respaldo B1**: la API transmite la imagen con `Cache-Control: private, no-store` y `Referrer-Policy: no-referrer`. Úsese en lugar de la URL prefirmada si la prueba contra R2 real muestra que no devuelve `no-store` (*No verificado*: sin credenciales de R2 en B1) |
+| `GET /catalogos/municipios` | P (y público para el portal) | `[{ codigo (DDMM), nombre, departamento, departamentoCodigo }]`, lista fija de código propio. **B1 solo lo expone al personal**; abrirlo al portal lo hace B3/B4 con la marca de ruta del portal |
 
 La ficha de la agenda (`PacienteDto` de sync) **no cambia**: DPI, correo y foto no viajan al móvil.
 
@@ -72,15 +73,15 @@ La ficha de la agenda (`PacienteDto` de sync) **no cambia**: DPI, correo y foto 
 
 | Ruta | Rol | Notas |
 |---|---|---|
-| `GET /pacientes/:id/historia` | P | `{ formularioVersion, datos, alertas, version, actualizadoEn, actualizadoPor }` o `null` · auditado |
+| `GET /pacientes/:id/historia` | P | `{ formularioVersion, datos, alertas, version, actualizadoEn, actualizadoPor }` o el JSON `null` · auditado `HISTORIA_LEIDA` |
 | `PUT /pacientes/:id/historia` | D | `{ versionEsperada (0 si no existe), formularioVersion: 1, datos: HistoriaV1, alertasManuales: { agregar: [{ clave, visiblePaciente }], quitar: [clave] } }` · 403 ENCARGADA/ASISTENTE · 409 `VERSION_DESACTUALIZADA` · 422 `FORMULARIO_INVALIDO`. `alertas` = `[{ clave, origen: AUTO\|MANUAL, visiblePaciente }]` calculado por el servidor |
 | `GET /pacientes/:id/historia/versiones` · `/:v` | D | lista y snapshot |
-| `GET /pacientes/:id/notas?pieza&doctorId&cursor` | P | páginas de 20; `SOLO_DOCTORES` solo para D; `[{ nota, adendas[] }]` · auditado |
+| `GET /pacientes/:id/notas?pieza&doctorId&cursor` | P | **Cambio de forma (B1)**: `{ items: [{ nota, adendas[] }], siguienteCursor }` (cursor opaco; `null` al final), páginas de 20, 422 `CURSOR_INVALIDO`; `SOLO_DOCTORES` (notas y adendas) solo para D · auditado `NOTAS_LEIDAS` |
 | `POST /pacientes/:id/notas` | D | `{ id, fechaAtencion, citaId?, piezas?, presion?{sistolica,diastolica}, pulso?, comentario, visibilidad?: EQUIPO\|SOLO_DOCTORES }` (defecto `EQUIPO`; `COMPARTIDA` → 422 `VISIBILIDAD_INVALIDA`) · 422 `PIEZA_INVALIDA`, `CITA_NO_VALIDA` |
 | `PATCH /notas/:id` | D (autor) | `{ versionEsperada, comentario?, piezas?, visibilidad?: EQUIPO\|SOLO_DOCTORES }` · el texto y las piezas solo ≤ 24 h (`editableHasta`): después 409 `NOTA_NO_EDITABLE`; **la visibilidad sí se cambia siempre** (auditado `NOTA_VISIBILIDAD_CAMBIADA`) |
-| `POST /notas/:id/compartir` · `/dejar-de-compartir` | D (autor) | `{ versionEsperada, confirmado: true }` · auditado `NOTA_COMPARTIDA` / `NOTA_DESCOMPARTIDA` |
-| `POST /notas/:id/adendas` | D | `{ id, texto, visibilidad?: EQUIPO\|SOLO_DOCTORES }` |
-| `POST /adendas/:id/compartir` · `/dejar-de-compartir` | D | como las notas; en el portal solo se ve si la nota también es `COMPARTIDA` |
+| `POST /notas/:id/compartir` · `/dejar-de-compartir` | D (autor; otro doctor → 403) | `{ versionEsperada, confirmado: true }` · auditado `NOTA_COMPARTIDA` / `NOTA_DESCOMPARTIDA` · 409 `YA_COMPARTIDA` / `NO_COMPARTIDA`. `dejar-de-compartir` deja la nota en `SOLO_DOCTORES` (lo más restrictivo). Una nota `COMPARTIDA` no admite editar texto ni visibilidad por `PATCH` (409 `NOTA_NO_EDITABLE`, `detalle.motivo = COMPARTIDA`): primero se deja de compartir |
+| `POST /notas/:id/adendas` | D | `{ id?, texto, visibilidad?: EQUIPO\|SOLO_DOCTORES }` (si falta `id` lo genera el servidor; reintento con el mismo `id` es idempotente) |
+| `POST /adendas/:id/compartir` · `/dejar-de-compartir` | D (autor) | `{ confirmado: true }` (las adendas no llevan versión); auditado `ADENDA_COMPARTIDA`/`ADENDA_DESCOMPARTIDA`; en el portal solo se ve si la nota también es `COMPARTIDA` |
 
 ## 5. Plan de tratamiento, cargos y estado de cuenta — B2
 
