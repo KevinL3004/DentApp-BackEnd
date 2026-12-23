@@ -51,5 +51,12 @@ services:
         sync: false
       - key: SYNC_TOKEN_SECRET
         sync: false
+      # Lanzamiento (portal y datos personales): valores propios y distintos, `openssl rand -base64 32`.
+      - key: JWT_PORTAL_SECRET
+        sync: false
+      - key: DPI_HMAC_KEY
+        sync: false
+      - key: DATOS_PERSONALES_KEY
+        sync: false
       # Variables de la integración con Google: se declaran aquí (sync: false) cuando esa
       # funcionalidad se fusione a main, junto con su entrada en .env.example y env.validation.ts.

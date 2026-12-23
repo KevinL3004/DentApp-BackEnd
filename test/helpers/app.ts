@@ -1,6 +1,6 @@
 import './entorno';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { Test } from '@nestjs/testing';
+import { Test, TestingModuleBuilder } from '@nestjs/testing';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Secret, TOTP } from 'otpauth';
 import request from 'supertest';
@@ -27,10 +27,12 @@ export interface Contexto {
   http: () => ReturnType<typeof request>;
 }
 
-export async function crearApp(): Promise<Contexto> {
-  const moduleRef = await Test.createTestingModule({
-    imports: [AppModule],
-  }).compile();
+export async function crearApp(
+  configurar: (b: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
+): Promise<Contexto> {
+  const moduleRef = await configurar(
+    Test.createTestingModule({ imports: [AppModule] }),
+  ).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   configurarApp(app);
   await app.init();
@@ -65,13 +67,17 @@ export async function sembrarClinica(
   prefijo: string,
   roles: Record<string, Rol>,
 ): Promise<Sembrado> {
-  const clinica = await ctx.prisma.$transaction(async (tx) => {
-    const c = await tx.clinica.create({
-      data: { nombre: `Clínica ${prefijo}` },
-    });
-    await inicializarAgendaClinica(tx, c.id);
-    return c;
-  });
+  const clinica = await ctx.prisma.$transaction(
+    async (tx) => {
+      const c = await tx.clinica.create({
+        data: { nombre: `Clínica ${prefijo}` },
+      });
+      await inicializarAgendaClinica(tx, c.id);
+      return c;
+      // Sembrar el catálogo son decenas de consultas: con la máquina cargada los 5 s por defecto no bastan.
+    },
+    { maxWait: 10_000, timeout: 30_000 },
+  );
   const passwordHash = await ctx.passwords.hash(PASSWORD);
   const usuarios: Sembrado['usuarios'] = {};
   for (const [apodo, rol] of Object.entries(roles)) {

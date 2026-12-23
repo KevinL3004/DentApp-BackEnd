@@ -21,7 +21,7 @@ import {
 } from '../agenda/mapeo';
 import { exigirOperacion } from '../agenda/permisos';
 import { DispositivosService, partesCursor } from './dispositivos.service';
-import { firmarToken, verificarToken } from './token-pagina';
+import { firmarToken, verificarToken } from '../../common/token-firmado';
 
 type Tx = Prisma.TransactionClient;
 const LIM = 500;

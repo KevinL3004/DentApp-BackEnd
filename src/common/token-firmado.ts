@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /**
- * Token de página de la carga inicial (R-1): `<carga base64url>.<firma base64url>` con
+ * Token firmado (HMAC-SHA256): lo usan el token de página de la carga inicial (R-1) y el state de OAuth de Google: `<carga base64url>.<firma base64url>` con
  * HMAC-SHA256 y un secreto del servidor (`SYNC_TOKEN_SECRET`, base64). El cliente no puede
  * fabricar ni alterar un token (por ejemplo, para falsear el cursor que "descargó").
  */

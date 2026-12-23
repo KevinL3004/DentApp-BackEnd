@@ -1,6 +1,10 @@
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
+  IsEmail,
+  IsEnum,
   IsInt,
   IsOptional,
   IsString,
@@ -10,7 +14,9 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import { EstadoCivil, Parentesco } from '../../generated/prisma/enums';
 import { TextoOpcional, TextoRequerido } from '../agenda/dto-comunes';
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
@@ -44,6 +50,36 @@ export class EditarPacienteDto {
   @TextoOpcional(80) campanaOrigen?: string;
   @IsOptional() @IsBoolean() aceptaWhatsapp?: boolean;
   @TextoOpcional(200) nota?: string;
+  /** 13 dígitos; `null` lo quita. El formato se valida en el servicio (422 DPI_INVALIDO). */
+  @IsOptional() @IsString() @MaxLength(20) dpi?: string | null;
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
+  @IsEmail()
+  @MaxLength(254)
+  correo?: string | null;
+  @TextoOpcional(80) ocupacion?: string | null;
+  @IsOptional() @IsEnum(EstadoCivil) estadoCivil?: EstadoCivil | null;
+  /** `DDMM` del catálogo; la pertenencia se valida en el servicio (422 MUNICIPIO_INVALIDO). */
+  @IsOptional() @IsString() @Matches(/^\d{4}$/) municipioCodigo?: string | null;
+}
+
+export class TutorDto {
+  @IsOptional() @IsUUID() id?: string;
+  @TextoRequerido(120) @MinLength(1) nombre!: string;
+  @IsEnum(Parentesco) parentesco!: Parentesco;
+  @IsString() @MaxLength(20) celular!: string;
+  @IsOptional() @IsString() @MaxLength(20) dpi?: string;
+}
+
+export class EditarTutoresDto {
+  @IsInt() @Min(1) versionEsperada!: number;
+  @IsArray()
+  @ArrayMaxSize(3)
+  @ValidateNested({ each: true })
+  @Type(() => TutorDto)
+  tutores!: TutorDto[];
 }
 
 export class BuscarPacientesDto {
