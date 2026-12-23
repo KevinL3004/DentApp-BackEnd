@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
-import type { Readable } from 'node:stream';
 import { Prisma, Archivo } from '../../generated/prisma/client';
 import { PropositoArchivo } from '../../generated/prisma/enums';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -172,10 +171,12 @@ export class ArchivosService {
     quien: { usuarioId?: string },
     meta: MetaAuditoria,
     filtro: Prisma.ArchivoWhereInput = {},
-  ): Promise<{ stream: Readable; mime: string; bytes: number }> {
+  ): Promise<{ cuerpo: Buffer; mime: string }> {
     this.exigirHabilitado();
     const a = await this.buscar(clinicaId, id, filtro);
-    const stream = await this.almacen.leer(a.claveObjeto);
+    // Se lee completo (≤ 5 MB) antes de responder: un fallo a mitad de la descarga nunca deja una
+    // respuesta parcial ni filtra detalles del almacén (fail secure).
+    const cuerpo = await this.leerCompleto(a.claveObjeto);
     await this.auditoria.registrar({
       clinicaId,
       usuarioId: quien.usuarioId ?? null,
@@ -185,7 +186,29 @@ export class ArchivosService {
       cambio: { proposito: a.proposito, via: 'API' },
       ...meta,
     });
-    return { stream, mime: a.mime, bytes: a.bytes };
+    return { cuerpo, mime: a.mime };
+  }
+
+  private async leerCompleto(clave: string): Promise<Buffer> {
+    try {
+      const stream = await this.almacen.leer(clave);
+      if (!stream) throw new Error('objeto sin cuerpo');
+      const trozos: Buffer[] = [];
+      let total = 0;
+      for await (const t of stream) {
+        const b = Buffer.isBuffer(t) ? t : Buffer.from(t as Uint8Array);
+        total += b.length;
+        if (total > MAX_BYTES * 2) throw new Error('objeto demasiado grande');
+        trozos.push(b);
+      }
+      return Buffer.concat(trozos);
+    } catch {
+      throw errorAgenda(
+        503,
+        'ARCHIVO_NO_DISPONIBLE',
+        'El archivo no está disponible por ahora',
+      );
+    }
   }
 
   /** Borrado del objeto (p. ej. foto reemplazada). No lanza. */

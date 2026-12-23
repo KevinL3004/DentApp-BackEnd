@@ -471,7 +471,21 @@ export class PacientesService {
     }
   }
 
-  /** Perfil completo (DPI completo solo aquí). Auditado: una fila por lectura. */
+  /**
+   * Mínimo privilegio: DPI completo solo para DOCTOR y ENCARGADA; los demás reciben los 4 últimos
+   * dígitos enmascarados (`•••• •••• •1234`).
+   */
+  private dpiVisible(
+    rol: UsuarioAutenticado['rol'],
+    aad: string,
+    token: string | null,
+  ): string | null {
+    const dpi = this.descifrar(aad, token);
+    if (dpi === null) return null;
+    return esGestor(rol) ? dpi : `•••• •••• •${dpi.slice(-4)}`;
+  }
+
+  /** Perfil completo (DPI completo solo aquí, y solo para gestores). Auditado: una fila por lectura. */
   async perfil(actor: UsuarioAutenticado, id: string, meta: MetaAuditoria) {
     exigirOperacion(actor.rol, 'PACIENTE_CREAR');
     const p = await this.prisma.paciente.findFirst({
@@ -523,7 +537,7 @@ export class PacientesService {
     return {
       paciente: {
         ...pacienteDto(p),
-        dpi: this.descifrar(aadPaciente(id), p.dpiCifrado),
+        dpi: this.dpiVisible(actor.rol, aadPaciente(id), p.dpiCifrado),
         dpiParcial: dpiParcial(p.dpiFinal),
         correo: p.correo,
         ocupacion: p.ocupacion,
@@ -541,7 +555,7 @@ export class PacientesService {
           nombre: t.nombre,
           parentesco: t.parentesco,
           celular: t.celular,
-          dpi: this.descifrar(aadTutor(t.id), t.dpiCifrado),
+          dpi: this.dpiVisible(actor.rol, aadTutor(t.id), t.dpiCifrado),
         })),
       alertas,
       resumen: {
@@ -670,7 +684,7 @@ export class PacientesService {
           nombre: t.nombre,
           parentesco: t.parentesco,
           celular: t.celular,
-          dpi: this.descifrar(aadTutor(t.id), t.dpiCifrado),
+          dpi: this.dpiVisible(actor.rol, aadTutor(t.id), t.dpiCifrado),
         })),
       };
     });

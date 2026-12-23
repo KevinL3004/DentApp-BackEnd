@@ -191,7 +191,14 @@ export class HistoriaClinicaService {
       });
     } catch (e) {
       // Dos primeros guardados a la vez: el índice único (pacienteId, clinicaId) decide.
-      if (codigoPg(e) === '23505') throw versionDesactualizada({ version: 1 });
+      if (codigoPg(e) === '23505') {
+        // La transacción abortó: se relee (fuera de ella) la versión real para que el cliente se ponga al día.
+        const real = await this.prisma.historiaClinica.findFirst({
+          where: { pacienteId, clinicaId },
+          select: { version: true },
+        });
+        throw versionDesactualizada({ version: real?.version ?? 0 });
+      }
       throw e;
     }
   }

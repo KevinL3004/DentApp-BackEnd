@@ -6,6 +6,8 @@ export class AlmacenFalso implements AlmacenObjetos {
   readonly habilitado = true;
   readonly objetos = new Map<string, { cuerpo: Buffer; mime: string }>();
   ttlPedido: number | null = null;
+  /** Simula fallos de lectura: error del almacén o `Body` indefinido. */
+  fallo: 'error' | 'sin-cuerpo' | null = null;
 
   poner(clave: string, cuerpo: Buffer, mime: string): Promise<void> {
     this.objetos.set(clave, { cuerpo, mime });
@@ -18,6 +20,8 @@ export class AlmacenFalso implements AlmacenObjetos {
     );
   }
   leer(clave: string): Promise<Readable> {
+    if (this.fallo === 'error') return Promise.reject(new Error('r2 caído'));
+    if (this.fallo === 'sin-cuerpo') return Promise.resolve(undefined as never);
     const o = this.objetos.get(clave);
     if (!o) return Promise.reject(new Error('no existe'));
     return Promise.resolve(Readable.from(o.cuerpo));

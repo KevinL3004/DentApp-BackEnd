@@ -46,7 +46,7 @@ export class ArchivosController {
     @Res({ passthrough: true }) res: Response,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    const { stream, mime, bytes } = await this.archivos.abrirContenido(
+    const { cuerpo, mime } = await this.archivos.abrirContenido(
       req.usuario.clinicaId,
       id,
       { usuarioId: req.usuario.id },
@@ -54,11 +54,11 @@ export class ArchivosController {
     );
     res.set({
       'Content-Type': mime,
-      'Content-Length': String(bytes),
+      'Content-Length': String(cuerpo.length),
       'Content-Disposition': 'inline',
       'Cache-Control': 'private, no-store',
       'Referrer-Policy': 'no-referrer',
     });
-    return new StreamableFile(stream);
+    return new StreamableFile(cuerpo);
   }
 }

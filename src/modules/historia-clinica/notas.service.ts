@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client';
 import { Rol, VisibilidadNota } from '../../generated/prisma/enums';
+import { codigoPg } from '../../common/bloquear-clinica';
 import { fechaLocal } from '../../common/zona';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -269,6 +270,43 @@ export class NotasService {
       throw errorAgenda(422, 'PIEZA_INVALIDA', 'Pieza FDI no válida');
     const visibilidad = (dto.visibilidad ?? 'EQUIPO') as VisibilidadNota;
     const clinicaId = actor.clinicaId;
+    try {
+      return await this.crearEnTx(
+        actor,
+        pacienteId,
+        dto,
+        meta,
+        piezas,
+        visibilidad,
+      );
+    } catch (e) {
+      if (codigoPg(e) !== '23505') throw e;
+      // Dos peticiones con el mismo id a la vez: gana una; la otra devuelve lo ya guardado si es suyo.
+      const previa = await this.prisma.notaEvolucion.findUnique({
+        where: { id: dto.id },
+      });
+      if (
+        previa &&
+        previa.clinicaId === clinicaId &&
+        previa.pacienteId === pacienteId &&
+        previa.autorId === actor.id
+      ) {
+        const nombres = await this.nombres(clinicaId, [previa.autorId]);
+        return this.notaDto(previa, nombres.get(previa.autorId), new Date());
+      }
+      throw versionDesactualizada({ version: previa?.version ?? null });
+    }
+  }
+
+  private crearEnTx(
+    actor: UsuarioAutenticado,
+    pacienteId: string,
+    dto: CrearNotaDto,
+    meta: MetaAuditoria,
+    piezas: number[],
+    visibilidad: VisibilidadNota,
+  ) {
+    const clinicaId = actor.clinicaId;
     return this.prisma.$transaction(async (tx) => {
       await exigirPaciente(tx, clinicaId, pacienteId);
       const previa = await tx.notaEvolucion.findUnique({
@@ -341,6 +379,30 @@ export class NotasService {
     });
   }
 
+  /**
+   * Transacción de escritura: un choque de unicidad (23505: versión de nota repetida, id repetido)
+   * significa que otra petición ganó la carrera → 409 con la versión real, nunca 500.
+   */
+  private async escribir<T>(
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+    idNota?: string,
+    clinicaId?: string,
+  ): Promise<T> {
+    try {
+      return await this.prisma.$transaction(fn);
+    } catch (e) {
+      if (codigoPg(e) !== '23505') throw e;
+      const real =
+        idNota && clinicaId
+          ? await this.prisma.notaEvolucion.findFirst({
+              where: { id: idNota, clinicaId },
+              select: { version: true },
+            })
+          : null;
+      throw versionDesactualizada({ version: real?.version ?? null });
+    }
+  }
+
   /** La nota de la clínica del actor o 404 uniforme (nunca de otra clínica). */
   private async exigirNota(
     tx: Prisma.TransactionClient,
@@ -404,79 +466,83 @@ export class NotasService {
       dto.piezas === undefined ? undefined : normalizarPiezas(dto.piezas);
     if (piezas === null)
       throw errorAgenda(422, 'PIEZA_INVALIDA', 'Pieza FDI no válida');
-    return this.prisma.$transaction(async (tx) => {
-      const n = await this.exigirNota(tx, actor, id);
-      if (n.autorId !== actor.id) {
-        throw errorAgenda(
-          409,
-          'NOTA_NO_EDITABLE',
-          'Solo el autor edita su nota',
-        );
-      }
-      if (n.version !== dto.versionEsperada) {
-        throw versionDesactualizada({ version: n.version });
-      }
-      const cambiaTexto =
-        (dto.comentario !== undefined && dto.comentario !== n.comentario) ||
-        (piezas !== undefined &&
-          JSON.stringify(piezas) !==
-            JSON.stringify([...n.piezas].sort((a, b) => a - b)));
-      const cambiaVisibilidad =
-        dto.visibilidad !== undefined && dto.visibilidad !== n.visibilidad;
-      if (
-        n.visibilidad === 'COMPARTIDA' &&
-        (cambiaTexto || dto.visibilidad !== undefined)
-      ) {
-        // Lo que el paciente ya ve no cambia en silencio: primero se deja de compartir.
-        throw errorAgenda(
-          409,
-          'NOTA_NO_EDITABLE',
-          'La nota está compartida con el paciente; deja de compartirla primero',
-          { motivo: 'COMPARTIDA' },
-        );
-      }
-      const ahora = new Date();
-      const cerrada = !textoEditable(ahora, n.editableHasta);
-      if (cambiaTexto && cerrada) {
-        throw errorAgenda(
-          409,
-          'NOTA_NO_EDITABLE',
-          'Pasaron 24 horas: agrega una adenda',
-          { motivo: 'PLAZO' },
-        );
-      }
-      if (!cambiaTexto && !cambiaVisibilidad) {
-        const nombres = await this.nombres(actor.clinicaId, [n.autorId]);
-        return this.notaDto(n, nombres.get(n.autorId), ahora);
-      }
-      await this.guardarVersion(tx, actor, n);
-      const nueva = await this.actualizar(tx, n, {
-        ...(cambiaTexto && dto.comentario !== undefined
-          ? { comentario: dto.comentario }
-          : {}),
-        ...(cambiaTexto && piezas !== undefined ? { piezas } : {}),
-        ...(cambiaVisibilidad
-          ? { visibilidad: dto.visibilidad as VisibilidadNota }
-          : {}),
-      });
-      if (cambiaTexto) {
-        await this.audit(tx, actor, meta, 'NOTA_EDITADA', id, {
-          campos: [
-            ...(dto.comentario !== undefined ? ['comentario'] : []),
-            ...(piezas !== undefined ? ['piezas'] : []),
-          ],
+    return this.escribir(
+      async (tx) => {
+        const n = await this.exigirNota(tx, actor, id);
+        if (n.autorId !== actor.id) {
+          throw errorAgenda(
+            409,
+            'NOTA_NO_EDITABLE',
+            'Solo el autor edita su nota',
+          );
+        }
+        if (n.version !== dto.versionEsperada) {
+          throw versionDesactualizada({ version: n.version });
+        }
+        const cambiaTexto =
+          (dto.comentario !== undefined && dto.comentario !== n.comentario) ||
+          (piezas !== undefined &&
+            JSON.stringify(piezas) !==
+              JSON.stringify([...n.piezas].sort((a, b) => a - b)));
+        const cambiaVisibilidad =
+          dto.visibilidad !== undefined && dto.visibilidad !== n.visibilidad;
+        if (
+          n.visibilidad === 'COMPARTIDA' &&
+          (cambiaTexto || dto.visibilidad !== undefined)
+        ) {
+          // Lo que el paciente ya ve no cambia en silencio: primero se deja de compartir.
+          throw errorAgenda(
+            409,
+            'NOTA_NO_EDITABLE',
+            'La nota está compartida con el paciente; deja de compartirla primero',
+            { motivo: 'COMPARTIDA' },
+          );
+        }
+        const ahora = new Date();
+        const cerrada = !textoEditable(ahora, n.editableHasta);
+        if (cambiaTexto && cerrada) {
+          throw errorAgenda(
+            409,
+            'NOTA_NO_EDITABLE',
+            'Pasaron 24 horas: agrega una adenda',
+            { motivo: 'PLAZO' },
+          );
+        }
+        if (!cambiaTexto && !cambiaVisibilidad) {
+          const nombres = await this.nombres(actor.clinicaId, [n.autorId]);
+          return this.notaDto(n, nombres.get(n.autorId), ahora);
+        }
+        await this.guardarVersion(tx, actor, n);
+        const nueva = await this.actualizar(tx, n, {
+          ...(cambiaTexto && dto.comentario !== undefined
+            ? { comentario: dto.comentario }
+            : {}),
+          ...(cambiaTexto && piezas !== undefined ? { piezas } : {}),
+          ...(cambiaVisibilidad
+            ? { visibilidad: dto.visibilidad as VisibilidadNota }
+            : {}),
         });
-      }
-      if (cambiaVisibilidad) {
-        await this.audit(tx, actor, meta, 'NOTA_VISIBILIDAD_CAMBIADA', id, {
-          de: n.visibilidad,
-          a: dto.visibilidad,
-          plazoCerrado: cerrada,
-        });
-      }
-      const nombres = await this.nombres(actor.clinicaId, [nueva.autorId]);
-      return this.notaDto(nueva, nombres.get(nueva.autorId), ahora);
-    });
+        if (cambiaTexto) {
+          await this.audit(tx, actor, meta, 'NOTA_EDITADA', id, {
+            campos: [
+              ...(dto.comentario !== undefined ? ['comentario'] : []),
+              ...(piezas !== undefined ? ['piezas'] : []),
+            ],
+          });
+        }
+        if (cambiaVisibilidad) {
+          await this.audit(tx, actor, meta, 'NOTA_VISIBILIDAD_CAMBIADA', id, {
+            de: n.visibilidad,
+            a: dto.visibilidad,
+            plazoCerrado: cerrada,
+          });
+        }
+        const nombres = await this.nombres(actor.clinicaId, [nueva.autorId]);
+        return this.notaDto(nueva, nombres.get(nueva.autorId), ahora);
+      },
+      id,
+      actor.clinicaId,
+    );
   }
 
   /** Comando explícito: el paciente verá el texto tal como está. Solo el autor (mínimo privilegio). */
@@ -487,28 +553,32 @@ export class NotasService {
     meta: MetaAuditoria,
   ) {
     exigirDoctor(actor.rol);
-    return this.prisma.$transaction(async (tx) => {
-      const n = await this.exigirNota(tx, actor, id);
-      if (n.autorId !== actor.id) throw accionNoPermitida();
-      if (n.version !== dto.versionEsperada) {
-        throw versionDesactualizada({ version: n.version });
-      }
-      if (n.visibilidad === 'COMPARTIDA') {
-        throw errorAgenda(409, 'YA_COMPARTIDA', 'La nota ya está compartida');
-      }
-      await this.guardarVersion(tx, actor, n);
-      const ahora = new Date();
-      const nueva = await this.actualizar(tx, n, {
-        visibilidad: 'COMPARTIDA',
-        compartidaEn: ahora,
-        compartidaPorId: actor.id,
-      });
-      await this.audit(tx, actor, meta, 'NOTA_COMPARTIDA', id, {
-        pacienteId: n.pacienteId,
-      });
-      const nombres = await this.nombres(actor.clinicaId, [nueva.autorId]);
-      return this.notaDto(nueva, nombres.get(nueva.autorId), ahora);
-    });
+    return this.escribir(
+      async (tx) => {
+        const n = await this.exigirNota(tx, actor, id);
+        if (n.autorId !== actor.id) throw accionNoPermitida();
+        if (n.version !== dto.versionEsperada) {
+          throw versionDesactualizada({ version: n.version });
+        }
+        if (n.visibilidad === 'COMPARTIDA') {
+          throw errorAgenda(409, 'YA_COMPARTIDA', 'La nota ya está compartida');
+        }
+        await this.guardarVersion(tx, actor, n);
+        const ahora = new Date();
+        const nueva = await this.actualizar(tx, n, {
+          visibilidad: 'COMPARTIDA',
+          compartidaEn: ahora,
+          compartidaPorId: actor.id,
+        });
+        await this.audit(tx, actor, meta, 'NOTA_COMPARTIDA', id, {
+          pacienteId: n.pacienteId,
+        });
+        const nombres = await this.nombres(actor.clinicaId, [nueva.autorId]);
+        return this.notaDto(nueva, nombres.get(nueva.autorId), ahora);
+      },
+      id,
+      actor.clinicaId,
+    );
   }
 
   /** Vuelve a SOLO_DOCTORES (lo más restrictivo; fail secure). */
@@ -519,27 +589,31 @@ export class NotasService {
     meta: MetaAuditoria,
   ) {
     exigirDoctor(actor.rol);
-    return this.prisma.$transaction(async (tx) => {
-      const n = await this.exigirNota(tx, actor, id);
-      if (n.autorId !== actor.id) throw accionNoPermitida();
-      if (n.version !== dto.versionEsperada) {
-        throw versionDesactualizada({ version: n.version });
-      }
-      if (n.visibilidad !== 'COMPARTIDA') {
-        throw errorAgenda(409, 'NO_COMPARTIDA', 'La nota no está compartida');
-      }
-      await this.guardarVersion(tx, actor, n);
-      const nueva = await this.actualizar(tx, n, {
-        visibilidad: 'SOLO_DOCTORES',
-        compartidaEn: null,
-        compartidaPorId: null,
-      });
-      await this.audit(tx, actor, meta, 'NOTA_DESCOMPARTIDA', id, {
-        pacienteId: n.pacienteId,
-      });
-      const nombres = await this.nombres(actor.clinicaId, [nueva.autorId]);
-      return this.notaDto(nueva, nombres.get(nueva.autorId), new Date());
-    });
+    return this.escribir(
+      async (tx) => {
+        const n = await this.exigirNota(tx, actor, id);
+        if (n.autorId !== actor.id) throw accionNoPermitida();
+        if (n.version !== dto.versionEsperada) {
+          throw versionDesactualizada({ version: n.version });
+        }
+        if (n.visibilidad !== 'COMPARTIDA') {
+          throw errorAgenda(409, 'NO_COMPARTIDA', 'La nota no está compartida');
+        }
+        await this.guardarVersion(tx, actor, n);
+        const nueva = await this.actualizar(tx, n, {
+          visibilidad: 'SOLO_DOCTORES',
+          compartidaEn: null,
+          compartidaPorId: null,
+        });
+        await this.audit(tx, actor, meta, 'NOTA_DESCOMPARTIDA', id, {
+          pacienteId: n.pacienteId,
+        });
+        const nombres = await this.nombres(actor.clinicaId, [nueva.autorId]);
+        return this.notaDto(nueva, nombres.get(nueva.autorId), new Date());
+      },
+      id,
+      actor.clinicaId,
+    );
   }
 
   // ---------------------------------------------------------------------------- adendas
@@ -558,41 +632,45 @@ export class NotasService {
         'Para compartir con el paciente usa el comando compartir',
       );
     }
-    return this.prisma.$transaction(async (tx) => {
-      await this.exigirNota(tx, actor, notaId);
-      const id = dto.id ?? randomUUID();
-      const previa = await tx.notaAdenda.findUnique({ where: { id } });
-      if (previa) {
-        if (
-          previa.clinicaId === actor.clinicaId &&
-          previa.notaId === notaId &&
-          previa.autorId === actor.id
-        ) {
-          return this.adendaDto(previa);
+    return this.escribir(
+      async (tx) => {
+        await this.exigirNota(tx, actor, notaId);
+        const id = dto.id ?? randomUUID();
+        const previa = await tx.notaAdenda.findUnique({ where: { id } });
+        if (previa) {
+          if (
+            previa.clinicaId === actor.clinicaId &&
+            previa.notaId === notaId &&
+            previa.autorId === actor.id
+          ) {
+            return this.adendaDto(previa);
+          }
+          throw idInvalido();
         }
-        throw idInvalido();
-      }
-      const a = await tx.notaAdenda.create({
-        data: {
+        const a = await tx.notaAdenda.create({
+          data: {
+            id,
+            clinicaId: actor.clinicaId,
+            notaId,
+            autorId: actor.id,
+            texto: dto.texto,
+            visibilidad: (dto.visibilidad ?? 'EQUIPO') as VisibilidadNota,
+          },
+        });
+        await this.audit(
+          tx,
+          actor,
+          meta,
+          'ADENDA_CREADA',
           id,
-          clinicaId: actor.clinicaId,
-          notaId,
-          autorId: actor.id,
-          texto: dto.texto,
-          visibilidad: (dto.visibilidad ?? 'EQUIPO') as VisibilidadNota,
-        },
-      });
-      await this.audit(
-        tx,
-        actor,
-        meta,
-        'ADENDA_CREADA',
-        id,
-        { notaId },
-        'NotaAdenda',
-      );
-      return this.adendaDto(a);
-    });
+          { notaId },
+          'NotaAdenda',
+        );
+        return this.adendaDto(a);
+      },
+      notaId,
+      actor.clinicaId,
+    );
   }
 
   private adendaDto(a: Prisma.NotaAdendaGetPayload<object>) {

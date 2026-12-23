@@ -87,7 +87,13 @@ describe('B1: perfil, historia clínica, notas y archivos (e2e)', () => {
         const p = cuerpo(
           await api(e, quien).get(`/pacientes/${id}/perfil`).expect(200),
         );
-        expect(p.paciente.dpi).toBe(dpi);
+        // Mínimo privilegio: la ASISTENTE solo ve los 4 últimos dígitos.
+        expect(p.paciente.dpi).toBe(
+          quien === 'asistente' ? `•••• •••• •${dpi.slice(-4)}` : dpi,
+        );
+        if (quien === 'asistente') {
+          expect(JSON.stringify(p)).not.toContain(dpi);
+        }
         expect(p.paciente.dpiParcial).toBe(`**** ***** ${dpi.slice(-4)}`);
         expect(p.paciente.municipioCodigo).toBe('0101');
         expect(p.resumen).toEqual({ saldo: '0.00', planesActivos: 0 });
@@ -217,10 +223,15 @@ describe('B1: perfil, historia clínica, notas y archivos (e2e)', () => {
         ],
       });
       expect(put.status).toBe(200);
+      // La ASISTENTE que guarda el tutor solo recibe el DPI enmascarado.
       expect(cuerpo(put).tutores[0]).toMatchObject({
         celular: '+50255550000',
-        dpi: dpiTutor,
+        dpi: `•••• •••• •${dpiTutor.slice(-4)}`,
       });
+      const perfilDoctor = cuerpo(
+        await api(e, 'doctor').get(`/pacientes/${id}/perfil`).expect(200),
+      );
+      expect(perfilDoctor.tutores[0].dpi).toBe(dpiTutor);
       const tutorFila = await ctx.prisma.tutorPaciente.findFirstOrThrow({
         where: { pacienteId: id },
       });
@@ -838,6 +849,18 @@ describe('B1: perfil, historia clínica, notas y archivos (e2e)', () => {
       expect(c.headers['cache-control']).toBe('private, no-store');
       expect(c.headers['content-type']).toContain('image/jpeg');
       expect(c.headers['referrer-policy']).toBe('no-referrer');
+
+      // Fail secure: si el almacén falla o no devuelve cuerpo → 503 genérico, sin datos.
+      for (const modo of ['error', 'sin-cuerpo'] as const) {
+        almacen.fallo = modo;
+        const f = await api(e, 'doctor').get(
+          `/archivos/${archivoId}/contenido`,
+        );
+        expect(f.status).toBe(503);
+        expect(cuerpo(f).codigo).toBe('ARCHIVO_NO_DISPONIBLE');
+        expect(f.headers['content-type']).not.toContain('image/');
+      }
+      almacen.fallo = null;
 
       // IDOR: otra clínica y ADMIN_TECNICO
       await api(e, 'otro').get(`/archivos/${archivoId}/url`).expect(404);
