@@ -5,6 +5,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { PasswordService } from './password.service';
 import { SesionesService } from './sesiones.service';
+import { VerificadorRutas } from './verificador-rutas';
 
 @Module({
   imports: [
@@ -19,7 +20,7 @@ import { SesionesService } from './sesiones.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, SesionesService, PasswordService],
-  exports: [JwtModule, SesionesService, PasswordService],
+  providers: [AuthService, SesionesService, PasswordService, VerificadorRutas],
+  exports: [JwtModule, SesionesService, PasswordService, VerificadorRutas],
 })
 export class AuthModule {}

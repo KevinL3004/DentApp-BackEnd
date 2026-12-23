@@ -54,6 +54,18 @@ describe('AuditoriaService.registrar', () => {
     expect(data.accion).toBe('LOGIN_EXITOSO');
   });
 
+  it('guarda cuentaPacienteId con clinicaId nulo (eventos de cuenta del portal)', async () => {
+    await servicio.registrar({
+      accion: 'PORTAL_LOGIN_EXITOSO',
+      entidad: 'CuentaPaciente',
+      cuentaPacienteId: 'cuenta-1',
+    });
+    const { data } = argLlamada<{ data: Record<string, unknown> }>(create);
+    expect(data.cuentaPacienteId).toBe('cuenta-1');
+    expect(data.clinicaId).toBeNull();
+    expect(data.usuarioId).toBeNull();
+  });
+
   it('usa el cliente transaccional si se le pasa', async () => {
     const tx = { auditoria: { create: jest.fn().mockResolvedValue({}) } };
     await servicio.registrar(
