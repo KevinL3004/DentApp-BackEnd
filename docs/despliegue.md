@@ -106,7 +106,7 @@ SELECT conname FROM pg_constraint WHERE contype = 'x';  -- exclusion constraints
 ## 2. Secretos y variables de entorno
 Genera cada secreto en tu Mac y guárdalo en el gestor de contraseñas **antes** de pegarlo en Render:
 ```bash
-openssl rand -base64 32    # una vez por: JWT_SECRET, MFA_ENCRYPTION_KEY, SYNC_TOKEN_SECRET, JWT_PORTAL_SECRET, DPI_HMAC_KEY, DATOS_PERSONALES_KEY, ORIGEN_SECRETO (valores distintos)
+openssl rand -base64 32    # una vez por: JWT_SECRET, MFA_ENCRYPTION_KEY, SYNC_TOKEN_SECRET, JWT_PORTAL_SECRET, DPI_HMAC_KEY, DATOS_PERSONALES_KEY, ORIGEN_SECRETO y, si se activa Google, GOOGLE_TOKEN_KEY (valores distintos)
 ```
 | Variable (API) | Valor en producción | Dónde |
 |---|---|---|

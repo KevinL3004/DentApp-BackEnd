@@ -165,6 +165,49 @@ class EnvironmentVariables {
   @Min(1)
   AGENDA_MAX_CONFLICTOS: number = 20;
 
+  // --- Google Calendar (solo importación única). Opcionales: si falta GOOGLE_CLIENT_ID la función
+  // queda deshabilitada (503 GOOGLE_NO_CONFIGURADO) sin romper el arranque; si está, el resto es obligatorio. ---
+  @IsOptional()
+  @IsString()
+  GOOGLE_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  GOOGLE_CLIENT_SECRET?: string;
+
+  /** Callback del backend registrado en Google (https, o http://localhost fuera de producción). */
+  @IsOptional()
+  @IsString()
+  GOOGLE_REDIRECT_URI?: string;
+
+  /** URL exacta de la web a la que vuelve el callback; su origen debe estar en CORS_ORIGINS. */
+  @IsOptional()
+  @IsString()
+  GOOGLE_RETORNO_WEB?: string;
+
+  /** Llave AES-256-GCM de los tokens de Google: base64 de exactamente 32 bytes. */
+  @IsOptional()
+  @EsBase64DeBytes(32, true)
+  GOOGLE_TOKEN_KEY?: string;
+
+  @IsInt()
+  @Min(1)
+  GOOGLE_TOKEN_KEY_VERSION: number = 1;
+
+  /** Llave anterior (solo durante una rotación): 32 bytes en base64. */
+  @IsOptional()
+  @EsBase64DeBytes(32, true)
+  GOOGLE_TOKEN_KEY_ANTERIOR?: string;
+
+  /** false desactiva el proceso en segundo plano de la importación (los e2e lo llaman a mano). */
+  @Transform(aBooleano)
+  @IsBoolean()
+  GOOGLE_WORKER_ACTIVO: boolean = true;
+
+  @IsInt()
+  @Min(2000)
+  GOOGLE_WORKER_INTERVALO_MS: number = 10000;
+
   /**
    * Secreto que Cloudflare añade en `X-Origen-Verificado`; la API rechaza con 403 lo que no lo
    * traiga. Obligatorio en producción (mínimo 32 caracteres), opcional en desarrollo. Admite varios
@@ -310,7 +353,7 @@ export function validateEnv(config: Record<string, unknown>) {
   // Claves criptográficas: todas distintas entre sí, comparadas por los BYTES decodificados (dos textos base64
   // distintos pueden decodificar a lo mismo). Una clave reutilizada rompe el aislamiento de dominios
   // (p. ej. un token del portal no debe validar con la clave del personal). Cubre también las claves de
-  // integraciones que existan (GOOGLE_*), si están definidas.
+  // integraciones (GOOGLE_TOKEN_KEY), solo cuando está presente.
   const claves: Record<string, string | undefined> = {
     JWT_SECRET: validated.JWT_SECRET,
     JWT_PORTAL_SECRET: validated.JWT_PORTAL_SECRET,
@@ -318,11 +361,8 @@ export function validateEnv(config: Record<string, unknown>) {
     SYNC_TOKEN_SECRET: validated.SYNC_TOKEN_SECRET,
     DPI_HMAC_KEY: validated.DPI_HMAC_KEY,
     DATOS_PERSONALES_KEY: validated.DATOS_PERSONALES_KEY,
+    GOOGLE_TOKEN_KEY: validated.GOOGLE_TOKEN_KEY,
   };
-  for (const [nombre, valor] of Object.entries(config)) {
-    if (/^GOOGLE_.*(KEY|SECRET)$/.test(nombre) && typeof valor === 'string')
-      claves[nombre] = valor;
-  }
   const vistas = new Map<string, string>();
   for (const [nombre, valor] of Object.entries(claves)) {
     if (!valor || !/^[A-Za-z0-9+/]+={0,2}$/.test(valor)) continue;
@@ -339,6 +379,48 @@ export function validateEnv(config: Record<string, unknown>) {
   ];
   if (r2.some(Boolean) && !r2.every(Boolean)) {
     propiedades.push('R2_* (definir las cuatro o ninguna)');
+  }
+  // Google: todo o nada (si hay GOOGLE_CLIENT_ID, el resto es obligatorio y se valida su forma).
+  if (validated.GOOGLE_CLIENT_ID) {
+    for (const c of [
+      'GOOGLE_CLIENT_SECRET',
+      'GOOGLE_REDIRECT_URI',
+      'GOOGLE_RETORNO_WEB',
+      'GOOGLE_TOKEN_KEY',
+    ] as const) {
+      if (!validated[c])
+        propiedades.push(`${c} (obligatoria con GOOGLE_CLIENT_ID)`);
+    }
+    if (!validated.GOOGLE_CLIENT_ID.endsWith('.apps.googleusercontent.com')) {
+      propiedades.push(
+        'GOOGLE_CLIENT_ID (debe terminar en .apps.googleusercontent.com)',
+      );
+    }
+    const redirect = validated.GOOGLE_REDIRECT_URI;
+    if (redirect) {
+      const ok =
+        redirect.startsWith('https://') ||
+        (validated.NODE_ENV !== 'production' &&
+          /^http:\/\/localhost(:\d+)?\//.test(redirect));
+      if (!ok)
+        propiedades.push(
+          'GOOGLE_REDIRECT_URI (https, o http://localhost fuera de producción)',
+        );
+    }
+    if (validated.GOOGLE_RETORNO_WEB) {
+      let origen = '';
+      try {
+        origen = new URL(validated.GOOGLE_RETORNO_WEB).origin;
+      } catch {
+        /* se informa abajo */
+      }
+      const permitidos = validated.CORS_ORIGINS.split(',').map((o) => o.trim());
+      if (!origen || !permitidos.includes(origen)) {
+        propiedades.push(
+          'GOOGLE_RETORNO_WEB (URL cuyo origen esté en CORS_ORIGINS)',
+        );
+      }
+    }
   }
   if (propiedades.length > 0) {
     // Solo nombres de variables: nunca se imprimen los valores (pueden ser secretos).

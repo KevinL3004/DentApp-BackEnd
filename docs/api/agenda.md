@@ -357,6 +357,7 @@ Códigos añadidos al implementar (necesarios y sin equivalente en la lista): `T
 ## 13. Variables de entorno nuevas
 
 - `SYNC_TOKEN_SECRET` (obligatoria, base64 de ≥ 32 bytes): clave HMAC del token de página de `/sync/inicial`. Si cambia, los tokens en vuelo dejan de valer (el cliente reinicia la carga inicial).
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `GOOGLE_RETORNO_WEB`, `GOOGLE_TOKEN_KEY` (opcionales; con `GOOGLE_CLIENT_ID` el resto es obligatorio; sin él Google queda deshabilitado), `GOOGLE_TOKEN_KEY_VERSION`, `GOOGLE_TOKEN_KEY_ANTERIOR`, `GOOGLE_WORKER_ACTIVO`, `GOOGLE_WORKER_INTERVALO_MS`: ver §15.
 - `PAGO_MONTO_MAXIMO` (20000): tope en quetzales por pago y por monto de cargo (S14).
 - `AGENDA_MAX_CONFLICTOS` (20): citas o bloqueos en conflicto pendientes por usuario (S15).
 - `CORS_METHODS` y `CORS_HEADERS`: listas explícitas de CORS (ver §1); `CORS_ORIGINS`, `CORS_METHODS` y `CORS_HEADERS` rechazan `*`.
@@ -368,3 +369,67 @@ Códigos añadidos al implementar (necesarios y sin equivalente en la lista): `T
 - **Sillón en el listado de configuración**: incluye inactivos; los catálogos, también.
 - **`sinConsentimientoWhatsapp`** es intencional (aviso asistido con advertencia, S5): no es una omisión de control; queda guardado en la cita y auditado.
 - **Cuenta desactivada**: no se implementó `POST /auth/borrado-confirmado` (era opcional).
+
+## 15. Google Calendar: importación única (solo lectura)
+
+**Alcance (decisión de Kevin, 2026-12-17)**: solo se **importan una vez** los eventos que la clínica ya tiene en Google como bloqueos «Ocupado — Google». **No hay espejo DentApp → Google.** Permisos de **solo lectura** (`calendar.calendarlist.readonly`, `calendar.events.readonly`). Al terminar la importación con éxito el servidor **revoca el permiso en Google y borra los tokens**. Rutas bajo `/api/v1/agenda/google`; rol G (DOCTOR, ASISTENTE_ENCARGADA): ASISTENTE, ADMIN_TECNICO y PACIENTE → 403 (excepto el callback, que es público pero revalida la sesión). Todo filtrado por la clínica del actor (una clínica nunca ve la conexión de otra).
+
+| Ruta | Entrada → salida | Errores |
+|---|---|---|
+| `GET /` | → `EstadoGoogleDto` | — |
+| `POST /conexion` | `{}` → 200 `{ url }` (URL de Google) + `Set-Cookie: dentapp_goauth=<nonce>` (HttpOnly, Secure, SameSite=Lax, `Path=/api/v1/agenda/google/callback`, 10 min) y `Cache-Control: no-store` | 503 `GOOGLE_NO_CONFIGURADO`, 409 `GOOGLE_IMPORTACION_YA_REALIZADA` |
+| `GET /callback` | público; lo invoca Google → **302** a `GOOGLE_RETORNO_WEB` (nunca JSON) | — |
+| `GET /calendarios` | → `{ calendarios: [{ id, nombre, principal }] }` (en vivo, de la cuenta conectada) | 409 `GOOGLE_SIN_CONEXION`, 409 `GOOGLE_PERMISO_CADUCADO`, 503 `GOOGLE_NO_RESPONDE`, 503 `GOOGLE_NO_CONFIGURADO` |
+| `PUT /calendarios` | `{ versionEsperada, modo: "POR_DOCTOR"\|"CLINICA", calendarioClinicaId?: string\|null, doctores: [{ doctorId, calendarioId: string\|null }] }` (≤ 50 doctores) → `EstadoGoogleDto`. **Inicia la importación** (en segundo plano) | 409 `VERSION_DESACTUALIZADA` (`detalle.actual.version`), 409 `GOOGLE_SIN_CONEXION`/`GOOGLE_PERMISO_CADUCADO`/`GOOGLE_IMPORTACION_YA_REALIZADA`/`GOOGLE_IMPORTACION_EN_CURSO` (la importación está `EN_CURSO` o procesando una página: esperar o desconectar), 404 (doctor inexistente o de otra clínica), 422 `DOCTOR_NO_VALIDO`, 422 `GOOGLE_CALENDARIO_NO_VALIDO` (no está en la cuenta), 422 `VALIDACION` (nada que importar, doctores repetidos, falta el calendario de la clínica), 503 `GOOGLE_NO_RESPONDE` |
+| `POST /importacion/reintentar` | `{}` → 202 `EstadoGoogleDto` (pasa a `PENDIENTE`; conserva el progreso) | 409 `GOOGLE_IMPORTACION_NO_FALLIDA`, 409 `GOOGLE_SIN_CONEXION` |
+| `DELETE /conexion` | cancelar/desconectar → 200 `{ revocadoEnGoogle: boolean }`. Borra la conexión, los calendarios elegidos y los tokens, y revoca el permiso en Google (después de borrar). `false` = Google no confirmó la revocación (desconexión parcial: la web avisa «quita también el permiso desde tu cuenta de Google»). Una importación a medias queda `FALLIDA` con `error: "DESCONECTADA"` | 404 `NO_ENCONTRADO` (no hay conexión) |
+
+```ts
+EstadoGoogleDto = {
+  habilitado: boolean,                       // false si el servidor no tiene Google configurado
+  conectado: boolean,                        // hay conexión con tokens (false tras terminar la importación)
+  conexion: null | {
+    estado: 'ACTIVA' | 'REVOCADA',           // REVOCADA: el permiso caducó o lo revocaron en Google; hay que reconectar
+    cuentaCorreo: string,                    // solo gestores
+    conectadoEn: string, version: number,
+    modo: 'POR_DOCTOR' | 'CLINICA',
+    calendarioClinica: null | { id, nombre },
+    doctores: [{ doctorId, calendario: null | { id, nombre } }],   // los doctores activos
+  },
+  importacion: {
+    estado: 'NUNCA' | 'PENDIENTE' | 'EN_CURSO' | 'TERMINADA' | 'FALLIDA',
+    importados: number, enConflicto: number, omitidos: number,
+    truncada: boolean,                       // se llegó al tope de eventos (20 000)
+    terminadaEn: string | null,
+    error: string | null,                    // solo en FALLIDA: NO_AUTORIZADO, PARAMETROS, SERVIDOR, RED, LIMITE, DESCONECTADA…
+  },
+}
+```
+Mientras `importacion.estado ∈ {PENDIENTE, EN_CURSO}` la web consulta `GET /` cada ~5 s.
+
+### 15.1 OAuth
+1. `POST /conexion` (con `withCredentials`, solo esta llamada) devuelve la `url` de Google y deja la cookie del nonce. La web hace `window.location = url`.
+2. Google vuelve a `GET /callback?code&state` (el `redirect_uri` es el **backend**: el `code` nunca toca la web). El servidor verifica el `state` (firmado, ligado a usuario, sesión y clínica, caduca a los 10 min) contra la cookie (mismo nonce), usa **PKCE S256**, **revalida en la BD** sesión viva, rol G y clínica, intercambia el código, comprueba que se concedieron **ambos** scopes y guarda el refresh token **cifrado**. Luego **siempre** `302` a `GOOGLE_RETORNO_WEB` con `Cache-Control: no-store` y `Referrer-Policy: no-referrer`, y borra la cookie.
+3. Redirección (parámetros de listas cerradas; la web debe validarlos y limpiar la URL):
+
+| Caso | Parámetros |
+|---|---|
+| Éxito (misma cuenta o primera conexión) | `resultado=ok` |
+| Éxito con **otra** cuenta distinta a la conectada (se borran los calendarios elegidos y se revoca el token anterior) | `resultado=ok&aviso=OTRA_CUENTA` |
+| La persona canceló | `resultado=cancelado` |
+| Faltó algún permiso (consentimiento granular); se revoca lo concedido | `resultado=permisos_insuficientes` |
+| Error | `resultado=error&motivo=` uno de `GOOGLE_RECHAZO`, `ESTADO_INVALIDO` (state alterado, vencido o sin cookie), `SESION_INVALIDA` (sesión, rol o clínica no válidos), `GOOGLE_NO_RESPONDE`, `SIN_PERMISO_PERMANENTE`, `YA_IMPORTADO` |
+
+### 15.2 Importación
+- Se crea al **primer** `PUT /calendarios` y es **única por clínica**: reconectar, cambiar de cuenta o añadir doctores después no reimporta. Si quedó a medias (cancelada o fallida), un nuevo `PUT /calendarios` la reanuda con la nueva configuración y la misma ventana (los ids deterministas evitan duplicados).
+- Ventana: desde el momento de guardar hasta 12 meses después. Por cada calendario: eventos únicos (las repeticiones vienen expandidas), sin descargar título ni descripción.
+- Se omiten (`omitidos`): cancelados, «Disponible», creados por DentApp, rechazados por la persona y sin fechas válidas. Con hora: `inicio` hacia abajo y `fin` hacia arriba al minuto. Todo el día: [00:00, 00:00) en la zona de la clínica.
+- Resultado: un bloqueo por evento, `tipo = GOOGLE`, `origen = GOOGLE`, `motivoTexto = null`, `doctorId` del calendario elegido (o `null` = toda la clínica en modo `CLINICA`), `creadoPorId` = quien guardó los calendarios. Si choca con una cita activa del doctor (de cualquiera con alcance de clínica) se guarda con `conflicto = true` (cuenta en `enConflicto`); **no cuenta** para `AGENDA_MAX_CONFLICTOS`. Llegan al móvil por el pull normal (el móvil reutiliza la alerta de bloqueo en conflicto; el `origen` es `GOOGLE`).
+- Fallos: espera creciente (30 s … 1 h) hasta 12 intentos y luego `FALLIDA` (reintento manual). Un fallo definitivo (permiso, parámetros) la deja `FALLIDA` enseguida. Si Google rechaza el permiso (`invalid_grant`), la conexión pasa a `REVOCADA` y la importación espera sin gastar intentos hasta reconectar.
+- Al terminar con éxito: revocación en Google, borrado de la conexión y los tokens, y auditoría `GOOGLE_IMPORTACION_TERMINADA` y `GOOGLE_DESCONECTADO` (`{ motivo: "IMPORTACION_TERMINADA", revocadoEnGoogle }`). Si la revocación falla, los tokens se borran igual.
+
+### 15.3 Códigos nuevos
+`GOOGLE_NO_CONFIGURADO` (503), `GOOGLE_SIN_CONEXION` (409), `GOOGLE_PERMISO_CADUCADO` (409), `GOOGLE_NO_RESPONDE` (503), `GOOGLE_CALENDARIO_NO_VALIDO` (422), `GOOGLE_IMPORTACION_NO_FALLIDA` (409), `GOOGLE_IMPORTACION_YA_REALIZADA` (409), `GOOGLE_IMPORTACION_EN_CURSO` (409).
+
+### 15.4 Seguridad
+Tokens cifrados con AES-256-GCM (AAD ligada a clínica y conexión) con `GOOGLE_TOKEN_KEY`, nunca en logs, errores ni auditoría (la auditoría lleva solo banderas, ids de doctor y contadores; ni el correo de la cuenta). El access token solo vive en memoria. Las pruebas usan una Google simulada. Variables: `GOOGLE_CLIENT_ID` (termina en `.apps.googleusercontent.com`), `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (https, o `http://localhost` fuera de producción), `GOOGLE_RETORNO_WEB` (URL exacta cuyo origen está en `CORS_ORIGINS`), `GOOGLE_TOKEN_KEY` (32 bytes base64); opcionales `GOOGLE_TOKEN_KEY_VERSION` (1), `GOOGLE_TOKEN_KEY_ANTERIOR` (rotación), `GOOGLE_WORKER_ACTIVO` (true) y `GOOGLE_WORKER_INTERVALO_MS` (10000, mín. 2000).

@@ -36,6 +36,7 @@ export default tseslint.config(
     // Pruebas de agenda que leen JSON dinámico (casos compartidos, respuestas HTTP): sin tipar cada forma.
     files: [
       'test/agenda-*.e2e-spec.ts',
+      'test/google.e2e-spec.ts',
       'test/helpers/agenda.ts',
       'src/modules/agenda/espacios/espacios.spec.ts',
     ],
