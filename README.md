@@ -61,6 +61,9 @@ Si el único doctor dejó vencer su contraseña temporal (`PASSWORD_TEMPORAL_HOR
 npm run desbloquear:usuario -- --correo doctor@clinica.gt --reasignar-password
 ```
 
+## Despliegue
+Producción en Neon + Render + Cloudflare: `Dockerfile`, `render.yaml` y la guía [`docs/despliegue.md`](docs/despliegue.md). Imagen local: `docker build -t dentapp-api .`
+
 ## Pruebas e2e
 Usan una base aparte de la misma instancia: créala una vez con `CREATE DATABASE dentapp_test;` (p. ej. `docker compose exec db psql -U dentapp -d postgres -c 'CREATE DATABASE dentapp_test'`). El `globalSetup` aplica las migraciones (`migrate deploy`) y las pruebas usan correos con sufijo aleatorio. En CI se ejecutan con un servicio PostgreSQL 16 y claves de prueba generadas en el job.
 
@@ -110,4 +113,5 @@ Autenticación (Argon2id + MFA TOTP + refresh token rotado con detección de reu
 
 Definidos en `overrides` de `package.json`:
 - `cross-spawn ^7.1.2`: corrige GHSA-ghv9-86vm-4v8m (transitiva vía prisma → @prisma/dev → foreground-child, y eslint/jest). Retirar cuando `npm ls cross-spawn` muestre que esos paquetes ya piden >=7.1.0 por sí mismos.
+- `mysql2 ^3.27.0`: corrige GHSA-f763-mv98-7rv9 (transitiva vía prisma → @prisma/dev). `prisma` está en `dependencies` para que la imagen de producción lleve la CLI (`migrate deploy` probado en el CI con la imagen y disponible en la Shell de Render para emergencias). Retirar cuando `npm ls mysql2` muestre que prisma ya pide una versión corregida por sí mismo.
 - `effect ^3.22.5`: ya estaba forzado antes (motivo previo, ver historial de git).

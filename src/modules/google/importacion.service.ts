@@ -16,7 +16,7 @@ import {
 
 const MAX_INTENTOS = 12;
 /** Tope de eventos por importación: protege la BD de un calendario desmesurado. */
-const MAX_EVENTOS = 20_000;
+export const MAX_EVENTOS = 20_000;
 /** Tope de páginas por calendario: corta una paginación sin fin aunque las páginas vengan vacías. */
 export const MAX_PAGINAS_CALENDARIO = 100;
 const RETRASO_BASE_S = 30;
@@ -52,7 +52,7 @@ export class GoogleImportacionService {
         WHERE ((i.estado IN ('PENDIENTE', 'EN_CURSO') AND k.estado = 'ACTIVA' AND i."proximoIntento" <= now())
             OR i.estado = 'TERMINADA')
           AND (i."bloqueadoHasta" IS NULL OR i."bloqueadoHasta" < now())
-        ORDER BY i."proximoIntento" LIMIT 1
+        ORDER BY i."proximoIntento", i.id LIMIT 1
         FOR UPDATE OF i SKIP LOCKED)
       RETURNING id`;
     return filas[0]?.id ?? null;
@@ -126,6 +126,14 @@ export class GoogleImportacionService {
       } catch {
         omitidos++;
       }
+    }
+    // Una página no puede pasar del tope de eventos: se recorta lo que sobre.
+    const cupo = Math.max(
+      0,
+      MAX_EVENTOS - (imp.importados + imp.omitidos + imp.enConflicto),
+    );
+    if (candidatos.size > cupo) {
+      for (const k of [...candidatos.keys()].slice(cupo)) candidatos.delete(k);
     }
     const topePaginas =
       !!pagina.siguiente && imp.paginas + 1 >= MAX_PAGINAS_CALENDARIO;

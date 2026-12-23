@@ -208,6 +208,14 @@ class EnvironmentVariables {
   @Min(2000)
   GOOGLE_WORKER_INTERVALO_MS: number = 10000;
 
+  /**
+   * Secreto que Cloudflare añade en `X-Origen-Verificado`; la API rechaza con 403 lo que no lo
+   * traiga. Obligatorio en producción (mínimo 32 caracteres), opcional en desarrollo. Admite varios
+   * valores separados por coma (rotación sin corte).
+   */
+  @IsString()
+  ORIGEN_SECRETO: string = '';
+
   /** Número de saltos de proxy de confianza (para `req.ip`). */
   @IsInt()
   @Min(0)
@@ -222,6 +230,17 @@ export function validateEnv(config: Record<string, unknown>) {
   const propiedades = errors.map((e) => e.property);
   if (validated.NODE_ENV === 'production' && validated.COOKIE_SECURE !== true) {
     propiedades.push('COOKIE_SECURE (debe ser true en producción)');
+  }
+  if (validated.NODE_ENV === 'production') {
+    // Se descartan los vacíos (p. ej. "a,,b" o "a,") y TODOS los valores deben tener ≥ 32 caracteres.
+    const secretos = validated.ORIGEN_SECRETO.split(',')
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (secretos.length === 0 || secretos.some((v) => v.length < 32)) {
+      propiedades.push(
+        'ORIGEN_SECRETO (obligatorio en producción; cada valor, mín. 32 caracteres)',
+      );
+    }
   }
   // Con credenciales el comodín no vale (y el navegador lo rechaza): se exige lista explícita.
   for (const clave of [
@@ -243,6 +262,18 @@ export function validateEnv(config: Record<string, unknown>) {
     ] as const) {
       if (!validated[c])
         propiedades.push(`${c} (obligatoria con GOOGLE_CLIENT_ID)`);
+    }
+    // Llaves distintas: reutilizar otra llave de la app mezclaría sus propósitos y su rotación.
+    for (const otra of [
+      'JWT_SECRET',
+      'MFA_ENCRYPTION_KEY',
+      'SYNC_TOKEN_SECRET',
+    ] as const) {
+      if (
+        validated.GOOGLE_TOKEN_KEY &&
+        validated.GOOGLE_TOKEN_KEY === validated[otra]
+      )
+        propiedades.push(`GOOGLE_TOKEN_KEY (debe ser distinta de ${otra})`);
     }
     if (!validated.GOOGLE_CLIENT_ID.endsWith('.apps.googleusercontent.com')) {
       propiedades.push(

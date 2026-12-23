@@ -5,6 +5,7 @@ import { GoogleWorker } from '../src/modules/google/google.worker';
 import { GoogleTokens } from '../src/modules/google/tokens.service';
 import {
   GoogleImportacionService,
+  MAX_EVENTOS,
   MAX_PAGINAS_CALENDARIO,
 } from '../src/modules/google/importacion.service';
 import {
@@ -1021,6 +1022,33 @@ describe('Google Calendar: importación única (e2e, con Google simulada)', () =
           importados: 1,
           omitidos: 2,
         });
+      });
+
+      it('el tope de eventos recorta la página: no se inserta más de lo permitido y queda TRUNCADA', async () => {
+        await reiniciar();
+        await ctx.prisma.bloqueo.deleteMany({
+          where: { clinicaId: e.a.clinicaId, origen: 'GOOGLE' },
+        });
+        await configurar([1, 2, 3].map((n) => timed(`tope${n}`, libre(n), 30)));
+        await guardar().expect(200);
+        await ctx.prisma.googleConexion.deleteMany({
+          where: { clinicaId: { not: e.a.clinicaId } },
+        });
+        await ctx.prisma.googleImportacion.update({
+          where: { clinicaId: e.a.clinicaId },
+          data: { importados: MAX_EVENTOS - 1 },
+        });
+        await ctx.app.get(GoogleImportacionService).paso();
+        expect(await impDeClinica()).toMatchObject({
+          estado: 'TERMINADA',
+          errorCodigo: 'TRUNCADA',
+          importados: MAX_EVENTOS,
+        });
+        expect(
+          await ctx.prisma.bloqueo.count({
+            where: { clinicaId: e.a.clinicaId, origen: 'GOOGLE' },
+          }),
+        ).toBe(1);
       });
 
       it('tope de páginas por calendario: una paginación sin fin se corta como TRUNCADA', async () => {
