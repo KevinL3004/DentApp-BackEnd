@@ -33,7 +33,8 @@ export interface CitaEspacio {
 const MIN = 60_000;
 export const TRAMO_MIN = 30;
 const REDONDEO_HOY_MS = 15 * MIN;
-const ESTADOS_ACTIVOS = ['AGENDADA', 'CONFIRMADA'];
+// SOLICITADA (cita apartada desde el portal) ocupa horario desde el lanzamiento.
+const ESTADOS_ACTIVOS = ['SOLICITADA', 'AGENDADA', 'CONFIRMADA'];
 export const esActiva = (estado: string) => ESTADOS_ACTIVOS.includes(estado);
 
 const solapa = (a: Rango, b: Rango) => a.ini < b.fin && a.fin > b.ini;

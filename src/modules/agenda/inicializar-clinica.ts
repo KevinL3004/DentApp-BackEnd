@@ -2,7 +2,7 @@ import { Prisma } from '../../generated/prisma/client';
 
 /** Catálogos base (P15, P18) con códigos fijos: los reportes agrupan por código. */
 export const CATALOGOS_BASE: Record<
-  'ORIGEN_PACIENTE' | 'MOTIVO_CANCELACION',
+  'ORIGEN_PACIENTE' | 'MOTIVO_CANCELACION' | 'MOTIVO_RECHAZO_PLAN',
   [string, string, boolean][]
 > = {
   ORIGEN_PACIENTE: [
@@ -22,6 +22,13 @@ export const CATALOGOS_BASE: Record<
     ['OLVIDO', 'Olvido', false],
     ['TRANSPORTE', 'Transporte', false],
     ['CLIMA_FUERZA_MAYOR', 'Clima/fuerza mayor', false],
+    ['OTRO', 'Otro', true],
+  ],
+  // Lanzamiento (PT-09): motivos de rechazo de un plan; solo en línea, no viaja al móvil.
+  MOTIVO_RECHAZO_PLAN: [
+    ['PRECIO', 'Precio', false],
+    ['LO_PENSARA', 'Lo pensará', false],
+    ['SEGUNDA_OPINION', 'Segunda opinión', false],
     ['OTRO', 'Otro', true],
   ],
 };

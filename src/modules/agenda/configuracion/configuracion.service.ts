@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'node:crypto';
 import { Prisma } from '../../../generated/prisma/client';
+import type { TipoCatalogo } from '../../../generated/prisma/enums';
 import { bloquearClinica } from '../../../common/bloquear-clinica';
 import { centavosATexto, montoACentavos } from '../../../common/dinero';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -29,7 +30,8 @@ import { validarDias } from './horario-validacion';
 
 type Tx = Prisma.TransactionClient;
 type Meta = Pick<MetaComando, 'ip' | 'userAgent' | 'cliente' | 'esSync'>;
-export type TipoCatalogoCfg = 'ORIGEN_PACIENTE' | 'MOTIVO_CANCELACION';
+/** Catálogos administrables por GET/POST /agenda/catalogos/:tipo (incluye MOTIVO_RECHAZO_PLAN del plan de tratamiento, PT-09). */
+export type TipoCatalogoCfg = TipoCatalogo;
 
 @Injectable()
 export class ConfiguracionService {

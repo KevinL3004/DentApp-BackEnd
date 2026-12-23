@@ -599,17 +599,20 @@ export class CargosService {
             version: { increment: 1 },
           },
         });
-        const cg = await this.cargar(tx, actor, pago.cargoId);
-        if (cg.estado === 'PAGADO' && saldoCargo(cg.monto, cg.pagos) > 0) {
-          await tx.cargo.update({
-            where: { id: cg.id, clinicaId: actor.clinicaId },
-            data: { estado: 'PENDIENTE', version: { increment: 1 } },
-          });
-        } else {
-          await tx.cargo.update({
-            where: { id: cg.id, clinicaId: actor.clinicaId },
-            data: { version: { increment: 1 } },
-          });
+        // Un abono a cuenta (cargoId NULL) no tiene cargo que recalcular.
+        if (pago.cargoId) {
+          const cg = await this.cargar(tx, actor, pago.cargoId);
+          if (cg.estado === 'PAGADO' && saldoCargo(cg.monto, cg.pagos) > 0) {
+            await tx.cargo.update({
+              where: { id: cg.id, clinicaId: actor.clinicaId },
+              data: { estado: 'PENDIENTE', version: { increment: 1 } },
+            });
+          } else {
+            await tx.cargo.update({
+              where: { id: cg.id, clinicaId: actor.clinicaId },
+              data: { version: { increment: 1 } },
+            });
+          }
         }
         await this.auditar.registrar(tx, actor, m, 'PAGO_ANULADO', 'Pago', id, {
           cargoId: pago.cargoId,
@@ -618,7 +621,7 @@ export class CargosService {
         return {
           resultado: 'APLICADA' as const,
           avisos: [],
-          ids: { pagos: [id], cargos: [pago.cargoId] },
+          ids: { pagos: [id], cargos: pago.cargoId ? [pago.cargoId] : [] },
         };
       },
     );

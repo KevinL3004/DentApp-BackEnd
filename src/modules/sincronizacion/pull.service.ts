@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isUUID } from 'class-validator';
 import { Prisma } from '../../generated/prisma/client';
-import { Rol } from '../../generated/prisma/enums';
+import { Rol, TipoCatalogo } from '../../generated/prisma/enums';
 import { aUtc, esFechaValida, fechaLocal, sumarDias } from '../../common/zona';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
@@ -28,6 +28,17 @@ const LIM = 500;
 /** Vigencia del token de página: una carga inicial normal dura segundos. */
 const VIGENCIA_TOKEN_MS = 3_600_000;
 const ROLES_PERSONAL: Rol[] = ['DOCTOR', 'ASISTENTE_ENCARGADA', 'ASISTENTE'];
+/** Solo estos catálogos viajan al móvil; MOTIVO_RECHAZO_PLAN (plan de tratamiento) es solo en línea. */
+const CATALOGOS_SYNC: TipoCatalogo[] = [
+  'ORIGEN_PACIENTE',
+  'MOTIVO_CANCELACION',
+];
+/** Lanzamiento: los cargos TRATAMIENTO y los abonos (pagos sin cargo, o de cargos TRATAMIENTO) son solo en línea. */
+const CARGOS_SYNC = { tipo: { not: 'TRATAMIENTO' as const } };
+const PAGOS_SYNC = {
+  cargoId: { not: null },
+  cargo: { is: { tipo: { not: 'TRATAMIENTO' as const } } },
+};
 const cursorInvalido = (detalle?: Record<string, unknown>) =>
   errorAgenda(
     409,
@@ -144,7 +155,11 @@ export class PullService {
             where: { clinicaId: actor.clinicaId, borradoEn: null },
           }),
           tx.catalogoEntrada.findMany({
-            where: { clinicaId: actor.clinicaId, borradoEn: null },
+            where: {
+              clinicaId: actor.clinicaId,
+              borradoEn: null,
+              catalogo: { in: CATALOGOS_SYNC },
+            },
           }),
         ]);
         salida.clinica = clinicaDto(clinica);
@@ -191,7 +206,7 @@ export class PullService {
             distinct: ['pacienteId'],
           }),
           tx.cargo.findMany({
-            where: { ...base, estado: 'PENDIENTE' },
+            where: { ...base, ...CARGOS_SYNC, estado: 'PENDIENTE' },
             select: { pacienteId: true },
             distinct: ['pacienteId'],
           }),
@@ -212,6 +227,7 @@ export class PullService {
         const cargos = await tx.cargo.findMany({
           where: {
             ...base,
+            ...CARGOS_SYNC,
             OR: [{ estado: 'PENDIENTE' }, { cita: { is: enVentana } }],
             ...(token?.k ? { id: { gt: token.k.id } } : {}),
           },
@@ -227,9 +243,11 @@ export class PullService {
         const pagos = await tx.pago.findMany({
           where: {
             ...base,
+            cargoId: { not: null },
             cargo: {
               is: {
                 ...base,
+                ...CARGOS_SYNC,
                 OR: [{ estado: 'PENDIENTE' }, { cita: { is: enVentana } }],
               },
             },
@@ -363,11 +381,14 @@ export class PullService {
         tx.horarioAtencion.findMany(op),
         tx.bloqueo.findMany(op),
         tx.sillon.findMany(op),
-        tx.catalogoEntrada.findMany(op),
+        tx.catalogoEntrada.findMany({
+          ...op,
+          where: { ...cs, catalogo: { in: CATALOGOS_SYNC } },
+        }),
         tx.paciente.findMany(op),
         tx.cita.findMany(op),
-        tx.cargo.findMany(op),
-        tx.pago.findMany(op),
+        tx.cargo.findMany({ ...op, where: { ...cs, ...CARGOS_SYNC } }),
+        tx.pago.findMany({ ...op, where: { ...cs, ...PAGOS_SYNC } }),
       ]);
       const tablas = {
         usuarios,
@@ -431,6 +452,7 @@ export class PullService {
                 clinicaId: actor.clinicaId,
                 pacienteId: { in: [...candidatos] },
                 borradoEn: null,
+                ...CARGOS_SYNC,
                 estado: 'PENDIENTE',
               },
               select: { pacienteId: true },

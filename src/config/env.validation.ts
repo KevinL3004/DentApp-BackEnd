@@ -220,6 +220,104 @@ class EnvironmentVariables {
   @IsInt()
   @Min(0)
   TRUST_PROXY: number = 0;
+
+  // --- Lanzamiento: portal de pacientes, perfil, archivos ---
+  /** Clave HMAC del portal (access token del paciente): base64 de al menos 32 bytes y DISTINTA de JWT_SECRET. */
+  @EsBase64DeBytes(32, false)
+  JWT_PORTAL_SECRET!: string;
+
+  /** Clave HMAC del índice ciego del DPI (y de los identificadores de borrado): base64 de al menos 32 bytes. */
+  @EsBase64DeBytes(32, false)
+  DPI_HMAC_KEY!: string;
+
+  /** Clave AES-256-GCM de datos personales (DPI cifrado): base64 de exactamente 32 bytes. */
+  @EsBase64DeBytes(32, true)
+  DATOS_PERSONALES_KEY!: string;
+
+  /** Tope en quetzales de un cargo TRATAMIENTO (los pagos siguen con PAGO_MONTO_MAXIMO). */
+  @IsInt()
+  @Min(1)
+  CARGO_TRATAMIENTO_MAXIMO: number = 150000;
+
+  @IsString()
+  @IsNotEmpty()
+  PORTAL_TERMINOS_VERSION: string = '1';
+
+  @IsString()
+  @IsNotEmpty()
+  PORTAL_PRIVACIDAD_VERSION: string = '1';
+
+  /** Inactividad del portal web, comprobada en el servidor (minutos). */
+  @IsInt()
+  @Min(1)
+  PORTAL_WEB_INACTIVIDAD_MIN: number = 30;
+
+  @IsInt()
+  @Min(1)
+  PORTAL_WEB_SESION_MAX_H: number = 12;
+
+  @IsInt()
+  @Min(1)
+  PORTAL_MOVIL_REFRESH_DIAS: number = 30;
+
+  /** Tope absoluto de una sesión móvil del paciente (días), aunque se use cada día. */
+  @IsInt()
+  @Min(1)
+  PORTAL_MOVIL_TOPE_DIAS: number = 90;
+
+  /** Cálculos Argon2 simultáneos permitidos (login, registro, cambio de contraseña del portal). */
+  @IsInt()
+  @Min(1)
+  @Max(16)
+  ARGON2_MAX_CONCURRENTES: number = 3;
+
+  // Cloudflare R2 (opcionales: sin ellas la API arranca pero los endpoints de archivos responden 503).
+  // Si se define una, deben definirse las cuatro.
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_ACCOUNT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_ACCESS_KEY_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_SECRET_ACCESS_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  R2_BUCKET?: string;
+
+  /** Vigencia de las URL prefirmadas de archivos (segundos). */
+  @IsInt()
+  @Min(30)
+  @Max(900)
+  ARCHIVOS_URL_TTL_S: number = 300;
+
+  /** Correo opcional (adaptador nulo si falta): `smtp(s)://usuario:clave@host:puerto`. */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  CORREO_SMTP_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  CORREO_REMITENTE?: string;
+
+  /** Worker de tareas (vencimientos, avisos, purga de archivos). Desactivable en pruebas. */
+  @Transform(aBooleano)
+  @IsBoolean()
+  TAREAS_WORKER_ACTIVO: boolean = true;
+
+  @IsInt()
+  @Min(1000)
+  TAREAS_INTERVALO_MS: number = 300000;
 }
 
 export function validateEnv(config: Record<string, unknown>) {
@@ -252,6 +350,36 @@ export function validateEnv(config: Record<string, unknown>) {
       propiedades.push(`${clave} (no admite comodín)`);
     }
   }
+  // Claves criptográficas: todas distintas entre sí, comparadas por los BYTES decodificados (dos textos base64
+  // distintos pueden decodificar a lo mismo). Una clave reutilizada rompe el aislamiento de dominios
+  // (p. ej. un token del portal no debe validar con la clave del personal). Cubre también las claves de
+  // integraciones (GOOGLE_TOKEN_KEY), solo cuando está presente.
+  const claves: Record<string, string | undefined> = {
+    JWT_SECRET: validated.JWT_SECRET,
+    JWT_PORTAL_SECRET: validated.JWT_PORTAL_SECRET,
+    MFA_ENCRYPTION_KEY: validated.MFA_ENCRYPTION_KEY,
+    SYNC_TOKEN_SECRET: validated.SYNC_TOKEN_SECRET,
+    DPI_HMAC_KEY: validated.DPI_HMAC_KEY,
+    DATOS_PERSONALES_KEY: validated.DATOS_PERSONALES_KEY,
+    GOOGLE_TOKEN_KEY: validated.GOOGLE_TOKEN_KEY,
+  };
+  const vistas = new Map<string, string>();
+  for (const [nombre, valor] of Object.entries(claves)) {
+    if (!valor || !/^[A-Za-z0-9+/]+={0,2}$/.test(valor)) continue;
+    const bytes = Buffer.from(valor, 'base64').toString('hex');
+    const otra = vistas.get(bytes);
+    if (otra) propiedades.push(`${nombre} (debe ser distinta de ${otra})`);
+    else vistas.set(bytes, nombre);
+  }
+  const r2 = [
+    validated.R2_ACCOUNT_ID,
+    validated.R2_ACCESS_KEY_ID,
+    validated.R2_SECRET_ACCESS_KEY,
+    validated.R2_BUCKET,
+  ];
+  if (r2.some(Boolean) && !r2.every(Boolean)) {
+    propiedades.push('R2_* (definir las cuatro o ninguna)');
+  }
   // Google: todo o nada (si hay GOOGLE_CLIENT_ID, el resto es obligatorio y se valida su forma).
   if (validated.GOOGLE_CLIENT_ID) {
     for (const c of [
@@ -262,18 +390,6 @@ export function validateEnv(config: Record<string, unknown>) {
     ] as const) {
       if (!validated[c])
         propiedades.push(`${c} (obligatoria con GOOGLE_CLIENT_ID)`);
-    }
-    // Llaves distintas: reutilizar otra llave de la app mezclaría sus propósitos y su rotación.
-    for (const otra of [
-      'JWT_SECRET',
-      'MFA_ENCRYPTION_KEY',
-      'SYNC_TOKEN_SECRET',
-    ] as const) {
-      if (
-        validated.GOOGLE_TOKEN_KEY &&
-        validated.GOOGLE_TOKEN_KEY === validated[otra]
-      )
-        propiedades.push(`GOOGLE_TOKEN_KEY (debe ser distinta de ${otra})`);
     }
     if (!validated.GOOGLE_CLIENT_ID.endsWith('.apps.googleusercontent.com')) {
       propiedades.push(

@@ -14,7 +14,7 @@ Contexto compartido entre Claude en VS Code y el proyecto DentApp en claude.ai. 
 - `DentApp-BackEnd` (este): API REST única para web, móvil y portal de pacientes.
 - `DentApp-FrontEnd`: web en Angular 22 + Angular Material (labs, archivos, administración).
 - `DentApp-Mobil` (aparte): Flutter 3.22.3 / Dart 3.4.4 + ObjectBox, prioriza la agenda. Versión fija: no usar APIs ni paquetes que exijan Dart 3.5+.
-- Portal de pacientes (web + móvil): fase posterior.
+- Portal de pacientes (web + móvil): **lanzamiento esencial en curso** (ver sección «Lanzamiento»).
 
 ## Stack
 NestJS 11 + TypeScript, Prisma 7.10.1 (adaptador `pg`, config en `prisma.config.ts`), PostgreSQL 16 en Docker, Node 22 (`.nvmrc`, mínimo 20.19). Monolito modular con prefijo `/api/v1`.
@@ -81,8 +81,19 @@ La migración `agenda` lleva SQL que Prisma no modela: exclusion constraints (`b
 - **Rangos de consulta**: parámetro ausente → 400; presente pero mal formado o rango inválido → 422 `RANGO_INVALIDO` (`src/modules/agenda/rangos.ts`).
 - `POST /auth/borrado-confirmado` (opcional en el diseño) no se implementó.
 
+<<<<<<< HEAD
+## Lanzamiento esencial (perfil, historia, plan, portal de pacientes)
+Contrato REST completo: [`docs/api/lanzamiento.md`](docs/api/lanzamiento.md) (copiado a web y móvil). B0 = esquema + migraciones + contrato (sin lógica de negocio).
+- **Migraciones** (`20261218000000_perfil_archivos`, `…0100_historia_clinica`, `…0200_plan_enums`, `…0300_plan_cuenta`, `…0400_portal`): solo aditivas. `plan_enums` va separada (un valor de enum nuevo no se usa en la misma transacción). `portal` recrea `citas_sin_solape_doctor/sillon` y `citas_activas_inicio_idx` con `SOLICITADA` bajo `LOCK TABLE` y aborta si ya existen citas SOLICITADA. Rollback manual (destructivo, con respaldo previo; orden portal → plan_cuenta → historia → perfil): `prisma/rollback/*.down.sql` y `docs/runbook-lanzamiento.md`; los valores de enum no se pueden quitar. Archivos de firma/foto/comprobante: FK compuestas a `archivos(id, clinicaId)`; el logo de la clínica, FK simple + trigger `clinicas_logo_coherente` (Prisma no admite una FK compuesta que use la PK propia: anula `id` al crear). `validateEnv` exige que las seis claves criptográficas sean distintas entre sí (por bytes decodificados). `cuentas_paciente` no tiene `borradoEn` (el borrado es real). La migración de Google (rama aparte) se reordena al mergear.
+- **Identidad de pacientes**: `cuentas_paciente` es global (excepción documentada a `clinicaId`, como `auditoria`); se enlaza a cada `Paciente` por `enlaces_portal`. Sesiones propias (`sesiones_portal`), JWT con audiencia distinta y `JWT_PORTAL_SECRET` obligatoria y ≠ `JWT_SECRET` (`validateEnv` lo exige). Toda cuenta la aprueba el personal G (`metodoVerificacion` cerrado: `LLAMADA_NUMERO_FICHA | PRESENCIAL_DPI`); sin SMS/WhatsApp. `auditoria.cuentaPacienteId` identifica al actor paciente (sin FK).
+- **Solo en línea**: perfil, historia, notas, planes, cargos `TRATAMIENTO`, abonos (`pagos.cargoId` NULL) y el catálogo `MOTIVO_RECHAZO_PLAN` no llevan `cambioSeq` ni viajan al móvil (el pull ya filtra el catálogo; B4 debe excluir `TRATAMIENTO` y abonos). `SOLICITADA` y `RESERVA` sí son de la agenda.
+- **Dinero**: reserva/anticipo pagado retenido reemplaza el cargo de cancelación; si cancela la clínica, el pago queda como saldo a favor (`aplicadoComoAbonoEn`). Tope por PAGO `PAGO_MONTO_MAXIMO` (Q 20,000); cargos `TRATAMIENTO` `CARGO_TRATAMIENTO_MAXIMO` (Q 150,000).
+- **Datos personales**: DPI como índice ciego (`dpiHmac`, `DPI_HMAC_KEY`) + AES-256-GCM (`DATOS_PERSONALES_KEY`) + `dpiFinal`. R2 (`R2_*`) y correo (`CORREO_SMTP_URL`) opcionales. Notas y adendas nacen `EQUIPO`; `COMPARTIDA` solo por comando explícito auditado; las tablas de versiones son solo-inserción (trigger `solo_insercion`).
+- Las acciones nuevas de bitácora están en `src/modules/auditoria/acciones.ts`.
+=======
 ## Despliegue (decidido por Kevin el 2026-12-17)
 Neon (PostgreSQL) + Render (API Docker y web Static Site) + Cloudflare (DNS/proxy/HTTPS); `<DOMINIO>` pendiente: `api.<DOMINIO>` y `app.<DOMINIO>` (deben ser same-site por la cookie `dentapp_rt`; `*.onrender.com` no sirve para probar auth). `Dockerfile` (Node 22.24.0 + digest, usuario `node`, `prisma` en dependencies y `npm prune --omit=dev`) y `render.yaml` (runtime con la URL pooled y el rol `dentapp_app`; secretos `sync: false`; `autoDeployTrigger: off`). **Migraciones y despliegue por GitHub Actions** (`migrar-y-desplegar.yml`, environment `production` con aprobación): el rol propietario de Neon nunca está en Render; en producción la API exige `X-Origen-Verificado` (`ORIGEN_SECRETO`, lo añade Cloudflare; solo `GET /health` exento); respaldo diario cifrado con age (`respaldo.yml`). Guía paso a paso y checklist: `docs/despliegue.md`. Helmet en producción: HSTS 1 año, CSP `default-src 'none'`. `TRUST_PROXY` inicial 2 detrás de Cloudflare + Render: verificar con la prueba de la guía §5.2. `renderSubdomainPolicy: disabled` es requisito bloqueante. Actions fijadas por SHA. CI: job `docker` construye la imagen, migra, arranca y comprueba el 403 de origen. Nunca `prisma migrate reset`.
+>>>>>>> origin/main
 
 ## Mantener el contexto
 Cuando se tome una decisión de producto o arquitectura (nuevo módulo, cambio de stack, regla de negocio, versión fijada), actualiza este `CLAUDE.md` en el mismo commit que la implementa. Si la decisión afecta a la web o al móvil, actualiza también el `CLAUDE.md` de ese repo. Mantenlo corto: lo que se deduce del código no va aquí.
