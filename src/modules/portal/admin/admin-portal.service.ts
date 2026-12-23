@@ -15,7 +15,8 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import type { AccionAuditoria } from '../../auditoria/acciones';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { UsuarioAutenticado } from '../../auth/auth.tipos';
-import { cifrarSecreto, descifrarSecreto } from '../../auth/cripto';
+import { descifrarSecreto } from '../../auth/cripto';
+import { aadPaciente, cifrarDato } from '../../../common/cripto-datos';
 import { ArgonLimitadoService } from '../auth/argon-limitado.service';
 import { PortalComunService } from '../auth/portal-comun.service';
 import {
@@ -520,9 +521,9 @@ export class AdminPortalService {
           where: { id: p.id },
           data: {
             dpiHmac: s.dpiHmac,
-            dpiCifrado: cifrarSecreto(
+            dpiCifrado: cifrarDato(
               this.claveDatos(),
-              `paciente:${p.id}`,
+              aadPaciente(p.id),
               dto.dpiFicha,
             ),
             dpiFinal: dto.dpiFicha.slice(-4),
@@ -640,7 +641,7 @@ export class AdminPortalService {
       );
       dpiDatos = {
         dpiHmac: s.dpiHmac,
-        dpiCifrado: cifrarSecreto(this.claveDatos(), `paciente:${id}`, dpi),
+        dpiCifrado: cifrarDato(this.claveDatos(), aadPaciente(id), dpi),
         dpiFinal: dpi.slice(-4),
       };
     }

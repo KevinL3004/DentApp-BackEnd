@@ -61,11 +61,5 @@ export function truncarIp(ip: string | null | undefined): string | null {
   return null;
 }
 
-/**
- * Índice ciego del DPI: HMAC-SHA256(DPI_HMAC_KEY en bytes, 13 dígitos), igual que `pacientes.dpiHmac`.
- * SUPUESTO a alinear con `src/common/cripto-datos.ts` de B1 (misma fórmula, sin dominio).
- */
-export const hmacDpi = (claveBase64: string, dpi: string): string =>
-  createHmac('sha256', Buffer.from(claveBase64, 'base64'))
-    .update(dpi)
-    .digest('hex');
+/** Índice ciego del DPI: una sola fórmula, la de `cripto-datos.ts` (B1). */
+export { hmacDpi } from './cripto-datos';
