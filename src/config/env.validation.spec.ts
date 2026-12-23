@@ -89,7 +89,11 @@ describe('validateEnv', () => {
   });
 
   it('acepta COOKIE_SECURE=true en producción', () => {
-    const env = validateEnv({ ...base(), NODE_ENV: 'production' });
+    const env = validateEnv({
+      ...base(),
+      NODE_ENV: 'production',
+      ORIGEN_SECRETO: b64(32),
+    });
     expect(env.COOKIE_SECURE).toBe(true);
   });
 
@@ -195,5 +199,33 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
         R2_BUCKET: 'd',
       }),
     ).not.toThrow();
+  });
+
+  it('ORIGEN_SECRETO: obligatorio (mín. 32 caracteres) solo en producción; admite varios para rotar', () => {
+    const prod = { ...base(), NODE_ENV: 'production' };
+    expect(() => validateEnv(prod)).toThrow('ORIGEN_SECRETO');
+    expect(() => validateEnv({ ...prod, ORIGEN_SECRETO: 'corto' })).toThrow(
+      'ORIGEN_SECRETO',
+    );
+    const largo = b64(32);
+    expect(() => validateEnv({ ...prod, ORIGEN_SECRETO: largo })).not.toThrow();
+    expect(() =>
+      validateEnv({ ...prod, ORIGEN_SECRETO: `${largo},${b64(32)}` }),
+    ).not.toThrow();
+    expect(() => validateEnv(base())).not.toThrow();
+  });
+
+  it('ORIGEN_SECRETO: ignora vacíos y exige que TODOS los valores tengan ≥ 32 caracteres', () => {
+    const prod = { ...base(), NODE_ENV: 'production' };
+    const largo = b64(32);
+    expect(() =>
+      validateEnv({ ...prod, ORIGEN_SECRETO: `${largo},corto` }),
+    ).toThrow('ORIGEN_SECRETO');
+    expect(() =>
+      validateEnv({ ...prod, ORIGEN_SECRETO: `${largo},,` }),
+    ).not.toThrow();
+    expect(() => validateEnv({ ...prod, ORIGEN_SECRETO: ' , ' })).toThrow(
+      'ORIGEN_SECRETO',
+    );
   });
 });
