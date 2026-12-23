@@ -156,3 +156,106 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     );
   });
 });
+
+describe('validateEnv: Google (importación)', () => {
+  const base = () => ({
+    DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+    JWT_SECRET: b64(32),
+    MFA_ENCRYPTION_KEY: b64(32),
+    SYNC_TOKEN_SECRET: b64(32),
+    CORS_ORIGINS: 'http://localhost:8080',
+  });
+  const google = () => ({
+    GOOGLE_CLIENT_ID: 'x.apps.googleusercontent.com',
+    GOOGLE_CLIENT_SECRET: 's',
+    GOOGLE_REDIRECT_URI: 'http://localhost:3001/api/v1/agenda/google/callback',
+    GOOGLE_RETORNO_WEB: 'http://localhost:8080/administracion/agenda/google',
+    GOOGLE_TOKEN_KEY: b64(32),
+  });
+
+  it('es opcional: sin GOOGLE_CLIENT_ID arranca (función deshabilitada)', () => {
+    const env = validateEnv(base());
+    expect(env.GOOGLE_CLIENT_ID).toBeUndefined();
+    expect(env.GOOGLE_WORKER_ACTIVO).toBe(true);
+    expect(env.GOOGLE_WORKER_INTERVALO_MS).toBe(10000);
+    expect(env.GOOGLE_TOKEN_KEY_VERSION).toBe(1);
+  });
+
+  it('con GOOGLE_CLIENT_ID todo lo demás es obligatorio', () => {
+    expect(
+      validateEnv({ ...base(), ...google() }).GOOGLE_CLIENT_ID,
+    ).toBeDefined();
+    for (const k of [
+      'GOOGLE_CLIENT_SECRET',
+      'GOOGLE_REDIRECT_URI',
+      'GOOGLE_RETORNO_WEB',
+      'GOOGLE_TOKEN_KEY',
+    ]) {
+      const g: Record<string, string> = google();
+      delete g[k];
+      expect(() => validateEnv({ ...base(), ...g })).toThrow(k);
+    }
+  });
+
+  it('GOOGLE_TOKEN_KEY debe ser distinta de las demás llaves de la app', () => {
+    for (const otra of [
+      'JWT_SECRET',
+      'MFA_ENCRYPTION_KEY',
+      'SYNC_TOKEN_SECRET',
+    ]) {
+      const b: Record<string, string> = base();
+      expect(() =>
+        validateEnv({ ...b, ...google(), GOOGLE_TOKEN_KEY: b[otra] }),
+      ).toThrow('GOOGLE_TOKEN_KEY');
+    }
+  });
+
+  it('valida la forma: ID de Google, https en producción, retorno dentro de CORS_ORIGINS y llave de 32 bytes', () => {
+    expect(() =>
+      validateEnv({ ...base(), ...google(), GOOGLE_CLIENT_ID: 'x' }),
+    ).toThrow('GOOGLE_CLIENT_ID');
+    expect(() =>
+      validateEnv({
+        ...base(),
+        ...google(),
+        GOOGLE_REDIRECT_URI: 'http://api.dentapp.gt/cb',
+      }),
+    ).toThrow('GOOGLE_REDIRECT_URI');
+    expect(() =>
+      validateEnv({
+        ...base(),
+        ...google(),
+        NODE_ENV: 'production',
+        COOKIE_SECURE: 'true',
+        GOOGLE_REDIRECT_URI: 'http://localhost:3001/cb',
+      }),
+    ).toThrow('GOOGLE_REDIRECT_URI');
+    expect(
+      validateEnv({
+        ...base(),
+        ...google(),
+        GOOGLE_REDIRECT_URI: 'https://api.dentapp.gt/cb',
+      }),
+    ).toBeDefined();
+    expect(() =>
+      validateEnv({
+        ...base(),
+        ...google(),
+        GOOGLE_RETORNO_WEB: 'https://otro.example/google',
+      }),
+    ).toThrow('GOOGLE_RETORNO_WEB');
+    expect(() =>
+      validateEnv({ ...base(), ...google(), GOOGLE_RETORNO_WEB: 'no es url' }),
+    ).toThrow('GOOGLE_RETORNO_WEB');
+    expect(() =>
+      validateEnv({ ...base(), ...google(), GOOGLE_TOKEN_KEY: b64(16) }),
+    ).toThrow('GOOGLE_TOKEN_KEY');
+    expect(() =>
+      validateEnv({
+        ...base(),
+        ...google(),
+        GOOGLE_WORKER_INTERVALO_MS: '500',
+      }),
+    ).toThrow('GOOGLE_WORKER_INTERVALO_MS');
+  });
+});
