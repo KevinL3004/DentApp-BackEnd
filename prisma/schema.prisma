@@ -29,61 +29,63 @@ enum Cliente {
 }
 
 model Clinica {
-  id               String    @id @default(uuid()) @db.Uuid
-  nombre           String
-  logoUrl          String?
-  direccion        String?
-  telefono         String?
-  moneda           String    @default("GTQ")
-  zonaHoraria      String    @default("America/Guatemala")
-  montoAnticipo    Decimal   @default(200) @db.Decimal(10, 2)
-  montoCancelacion Decimal   @default(100) @db.Decimal(10, 2)
+  id                         String    @id @default(uuid()) @db.Uuid
+  nombre                     String
+  logoUrl                    String?
+  direccion                  String?
+  telefono                   String?
+  moneda                     String    @default("GTQ")
+  zonaHoraria                String    @default("America/Guatemala")
+  montoAnticipo              Decimal   @default(200) @db.Decimal(10, 2)
+  montoCancelacion           Decimal   @default(100) @db.Decimal(10, 2)
   /// AG-76: true hasta que se guarde por primera vez el horario de la clínica.
-  horarioProvisional Boolean @default(true)
+  horarioProvisional         Boolean   @default(true)
   /// Lanzamiento (portal de pacientes). `portalSlug` forma el enlace/QR `/p/<slug>`; minúsculas, dígitos y guiones.
-  portalActivo     Boolean   @default(false)
-  portalSlug       String?   @unique @db.VarChar(40)
-  portalMediosPago String?   @db.VarChar(1000)
-  portalTelefono   String?   @db.VarChar(12)
-  montoReserva     Decimal   @default(200) @db.Decimal(10, 2)
-  portalAnticipacionMinHoras Int @default(2)
+  portalActivo               Boolean   @default(false)
+  portalSlug                 String?   @unique @db.VarChar(40)
+  portalMediosPago           String?   @db.VarChar(1000)
+  portalTelefono             String?   @db.VarChar(12)
+  montoReserva               Decimal   @default(200) @db.Decimal(10, 2)
+  portalAnticipacionMinHoras Int       @default(2)
   /// Logo para el PDF del plan. FK simple a archivos(id) (Prisma no admite una FK compuesta que use la PK propia: al crear la clínica
   /// anularía `id`); que el archivo sea de ESTA clínica y de propósito LOGO_CLINICA lo fuerza el trigger `clinicas_logo_coherente`.
-  logoArchivoId    String?   @db.Uuid
-  creadoEn         DateTime  @default(now())
-  actualizadoEn    DateTime  @updatedAt
-  version          Int       @default(1)
-  borradoEn        DateTime?
+  logoArchivoId              String?   @db.Uuid
+  creadoEn                   DateTime  @default(now())
+  actualizadoEn              DateTime  @updatedAt
+  version                    Int       @default(1)
+  borradoEn                  DateTime?
 
-  usuarios     Usuario[]
-  auditoria    Auditoria[]
-  sesiones     Sesion[]
-  syncContador SyncContador?
-  pacientes    Paciente[]
-  citas        Cita[]
-  archivos     Archivo[]
-  logo         Archivo?  @relation("ClinicaLogo", fields: [logoArchivoId], references: [id])
+  usuarios          Usuario[]
+  auditoria         Auditoria[]
+  sesiones          Sesion[]
+  syncContador      SyncContador?
+  pacientes         Paciente[]
+  citas             Cita[]
+  archivos          Archivo[]
+  logo              Archivo?           @relation("ClinicaLogo", fields: [logoArchivoId], references: [id])
   solicitudesPortal SolicitudPortal[]
+  googleConexion    GoogleConexion?
+  googleImportacion GoogleImportacion?
 
   @@map("clinicas")
 }
 
 model Usuario {
-  id            String    @id @default(uuid()) @db.Uuid
-  clinicaId     String    @db.Uuid
-  nombre        String
-  correo        String // ÚNICO GLOBAL (un correo = una clínica); siempre trim + minúsculas
-  passwordHash  String // Argon2 (OWASP A07)
-  rol           Rol
-  colegiado     String? // número de colegiado (doctores)
-  firmaUrl      String?
+  id             String    @id @default(uuid()) @db.Uuid
+  clinicaId      String    @db.Uuid
+  nombre         String
+  correo         String // ÚNICO GLOBAL (un correo = una clínica); siempre trim + minúsculas
+  passwordHash   String // Argon2 (OWASP A07)
+  rol            Rol
+  colegiado      String? // número de colegiado (doctores)
+  firmaUrl       String?
   /// Lanzamiento: firma para el PDF del plan (archivo JPEG/PNG de la misma clínica; FK compuesta).
-  firmaArchivoId String?  @db.Uuid
-  mfaActivo     Boolean   @default(false)
-  creadoEn      DateTime  @default(now())
-  actualizadoEn DateTime  @updatedAt
-  version       Int       @default(1) // solo sube con cambios de negocio, no con contadores internos
-  borradoEn     DateTime? // desactivado = borrado lógico
+  firmaArchivoId String?   @db.Uuid
+  mfaActivo      Boolean   @default(false)
+  creadoEn       DateTime  @default(now())
+  actualizadoEn  DateTime  @updatedAt
+  version        Int       @default(1) // solo sube con cambios de negocio, no con contadores internos
+  borradoEn      DateTime? // desactivado = borrado lógico
 
   debeCambiarPassword      Boolean   @default(false)
   passwordTemporalExpiraEn DateTime? // la contraseña temporal caduca; se limpia al cambiarla
@@ -92,18 +94,21 @@ model Usuario {
   mfaSecretoCifrado        String? // AES-256-GCM, ver src/modules/auth/cripto.ts
   mfaUltimoPaso            Int? // último paso TOTP aceptado (no se reutiliza)
   /// Cursor de sincronización (lo asigna un trigger solo si cambian nombre, rol o borradoEn).
-  cambioSeq Int @default(0)
+  cambioSeq                Int       @default(0)
 
-  clinica             Clinica              @relation(fields: [clinicaId], references: [id])
-  firma               Archivo?             @relation("UsuarioFirma", fields: [firmaArchivoId, clinicaId], references: [id, clinicaId])
+  clinica             Clinica                  @relation(fields: [clinicaId], references: [id])
+  firma               Archivo?                 @relation("UsuarioFirma", fields: [firmaArchivoId, clinicaId], references: [id, clinicaId])
   sesiones            Sesion[]
   codigosRecuperacion CodigoRecuperacion[]
-  citasDoctor         Cita[]               @relation("CitaDoctor")
-  bloqueosDoctor      Bloqueo[]            @relation("BloqueoDoctor")
-  bloqueosCreados     Bloqueo[]            @relation("BloqueoCreador")
+  citasDoctor         Cita[]                   @relation("CitaDoctor")
+  bloqueosDoctor      Bloqueo[]                @relation("BloqueoDoctor")
+  bloqueosCreados     Bloqueo[]                @relation("BloqueoCreador")
   horariosDoctor      HorarioAtencion[]
-  notasEvolucion      NotaEvolucion[]    @relation("NotaAutor")
-  planesTratamiento   PlanTratamiento[]  @relation("PlanDoctor")
+  notasEvolucion      NotaEvolucion[]          @relation("NotaAutor")
+  planesTratamiento   PlanTratamiento[]        @relation("PlanDoctor")
+  googleConexiones    GoogleConexion[]
+  googleCalendarios   GoogleCalendarioDoctor[]
+  googleImportaciones GoogleImportacion[]
 
   @@unique([correo])
   @@unique([id, clinicaId])
@@ -174,20 +179,20 @@ model CodigoRecuperacion {
 
 /// Bitácora inmutable (OWASP A09): solo se inserta, nunca se edita ni borra.
 model Auditoria {
-  id        String   @id @default(uuid()) @db.Uuid
+  id               String   @id @default(uuid()) @db.Uuid
   /// NULL solo en eventos sin clínica (login con correo inexistente). Única excepción a clinicaId obligatorio.
-  clinicaId String?  @db.Uuid
-  usuarioId String?  @db.Uuid
+  clinicaId        String?  @db.Uuid
+  usuarioId        String?  @db.Uuid
   /// Lanzamiento: actor paciente del portal (usuarioId queda NULL). Sin FK: la bitácora sobrevive al borrado de la cuenta.
-  cuentaPacienteId String? @db.Uuid
-  accion    String
-  entidad   String
-  entidadId String?
-  cambio    Json?
-  ip        String?
-  cliente   String? // WEB | MOVIL
-  userAgent String? // truncado a 200
-  creadoEn  DateTime @default(now())
+  cuentaPacienteId String?  @db.Uuid
+  accion           String
+  entidad          String
+  entidadId        String?
+  cambio           Json?
+  ip               String?
+  cliente          String? // WEB | MOVIL
+  userAgent        String? // truncado a 200
+  creadoEn         DateTime @default(now())
 
   clinica Clinica? @relation(fields: [clinicaId], references: [id])
 
@@ -332,55 +337,55 @@ model SyncContador {
 }
 
 model Paciente {
-  id                  String    @id @db.Uuid // lo genera el cliente (UUID v4)
-  clinicaId           String    @db.Uuid
-  nombres             String    @db.VarChar(80)
-  apellidos           String    @db.VarChar(80)
-  telefono            String    @db.VarChar(12) // E.164 "+502XXXXXXXX"
+  id                  String       @id @db.Uuid // lo genera el cliente (UUID v4)
+  clinicaId           String       @db.Uuid
+  nombres             String       @db.VarChar(80)
+  apellidos           String       @db.VarChar(80)
+  telefono            String       @db.VarChar(12) // E.164 "+502XXXXXXXX"
   /// minúsculas, sin tildes: "nombres apellidos 5555xxxx". Lo calcula el servidor; nunca viaja al móvil (H-09).
-  busqueda            String    @db.VarChar(200)
-  fechaNacimiento     DateTime? @db.Date
-  origenId            String    @db.Uuid
-  origenTexto         String?   @db.VarChar(80)
-  campanaOrigen       String?   @db.VarChar(80)
+  busqueda            String       @db.VarChar(200)
+  fechaNacimiento     DateTime?    @db.Date
+  origenId            String       @db.Uuid
+  origenTexto         String?      @db.VarChar(80)
+  campanaOrigen       String?      @db.VarChar(80)
   aceptaWhatsapp      Boolean?
-  aceptaWhatsappPorId String?   @db.Uuid
+  aceptaWhatsappPorId String?      @db.Uuid
   aceptaWhatsappEn    DateTime?
-  nota                String?   @db.VarChar(200)
+  nota                String?      @db.VarChar(200)
   primeraAtencionEn   DateTime? // 1.ª cita ATENDIDA; null = paciente nuevo (RN-AG-17)
   /// OBSOLETO (reservado de la agenda): el portal usa `enlaces_portal`. No se escribe; se eliminará con autorización.
-  usuarioId           String?   @unique @db.Uuid // portal (RN-AG-39)
+  usuarioId           String?      @unique @db.Uuid // portal (RN-AG-39)
   /// Lanzamiento (perfil). Nada de esto viaja al móvil en la sincronización.
   /// HMAC-SHA256(DPI_HMAC_KEY, 13 dígitos): índice ciego para buscar y detectar duplicados.
-  dpiHmac             String?   @db.Char(64)
+  dpiHmac             String?      @db.Char(64)
   /// AES-256-GCM (DATOS_PERSONALES_KEY, AAD `paciente:<id>`); se descifra solo en el perfil.
   dpiCifrado          String?
-  dpiFinal            String?   @db.Char(4)
-  correo              String?   @db.VarChar(254)
-  ocupacion           String?   @db.VarChar(80)
+  dpiFinal            String?      @db.Char(4)
+  correo              String?      @db.VarChar(254)
+  ocupacion           String?      @db.VarChar(80)
   estadoCivil         EstadoCivil?
-  municipioCodigo     String?   @db.VarChar(4)
-  fotoArchivoId       String?   @db.Uuid
-  creadoPorId         String    @db.Uuid
-  creadoEn            DateTime  @default(now())
-  actualizadoEn       DateTime  @updatedAt
-  version             Int       @default(1)
+  municipioCodigo     String?      @db.VarChar(4)
+  fotoArchivoId       String?      @db.Uuid
+  creadoPorId         String       @db.Uuid
+  creadoEn            DateTime     @default(now())
+  actualizadoEn       DateTime     @updatedAt
+  version             Int          @default(1)
   borradoEn           DateTime?
-  cambioSeq           Int       @default(0)
+  cambioSeq           Int          @default(0)
 
-  clinica Clinica         @relation(fields: [clinicaId], references: [id])
-  origen  CatalogoEntrada @relation("PacienteOrigen", fields: [origenId, clinicaId], references: [id, clinicaId])
-  foto    Archivo?        @relation("PacienteFoto", fields: [fotoArchivoId, clinicaId], references: [id, clinicaId])
-  citas   Cita[]
-  cargos  Cargo[]
-  pagos   Pago[]
-  tutores TutorPaciente[]
-  archivos Archivo[]      @relation("ArchivoPaciente")
-  historia HistoriaClinica?
-  notas   NotaEvolucion[]
-  planes  PlanTratamiento[]
-  enlacesPortal EnlacePortal[]
-  solicitudesPortal SolicitudPortal[]
+  clinica            Clinica             @relation(fields: [clinicaId], references: [id])
+  origen             CatalogoEntrada     @relation("PacienteOrigen", fields: [origenId, clinicaId], references: [id, clinicaId])
+  foto               Archivo?            @relation("PacienteFoto", fields: [fotoArchivoId, clinicaId], references: [id, clinicaId])
+  citas              Cita[]
+  cargos             Cargo[]
+  pagos              Pago[]
+  tutores            TutorPaciente[]
+  archivos           Archivo[]           @relation("ArchivoPaciente")
+  historia           HistoriaClinica?
+  notas              NotaEvolucion[]
+  planes             PlanTratamiento[]
+  enlacesPortal      EnlacePortal[]
+  solicitudesPortal  SolicitudPortal[]
   comprobantesPortal ComprobantePortal[]
 
   @@unique([id, clinicaId])
@@ -394,61 +399,61 @@ model Paciente {
 }
 
 model Cita {
-  id                        String                @id @db.Uuid // lo genera el cliente
-  clinicaId                 String                @db.Uuid
-  pacienteId                String                @db.Uuid
-  doctorId                  String                @db.Uuid
-  sillonId                  String?               @db.Uuid
-  inicio                    DateTime // UTC, segundos = 0
-  fin                       DateTime // = inicio + duracionMin (CHECK)
-  duracionMin               Int // 15..240, múltiplo de 15 (CHECK)
-  motivo                    String?               @db.VarChar(120) // no clínico (P19)
-  estado                    EstadoCita            @default(AGENDADA)
-  estadoCambiadoEn          DateTime              @default(now())
-  estadoCambiadoPorId       String                @db.Uuid
-  canal                     CanalCita             @default(MOVIL)
-  creadoPorId               String                @db.Uuid
-  esPrimeraCita             Boolean // paciente nuevo al crearla (BI)
-  registroTardio            Boolean               @default(false)
-  fueraDeHorario            Boolean               @default(false)
-  sobrecupo                 Boolean               @default(false)
-  sobrecupoMotivo           String?               @db.VarChar(200)
-  conflicto                 ConflictoCita?
-  reprogramaciones          Int                   @default(0)
-  reprogramadaDesdeId       String?               @db.Uuid
-  confirmacionRespuesta     RespuestaConfirmacion @default(SIN_RESPUESTA)
-  confirmacionMedio         MedioContacto?
-  confirmacionEn            DateTime?
-  confirmacionPorId         String?               @db.Uuid
-  confirmacionJustificacion String?               @db.VarChar(300)
-  canceladaPor              CanceladaPor?
-  motivoCancelacionId       String?               @db.Uuid
-  motivoCancelacionTexto    String?               @db.VarChar(200)
-  anticipacionHoras         Int?
-  canceladaEn               DateTime?
-  noAsistioJustificacion    String?               @db.VarChar(300)
-  correccionMotivo          String?               @db.VarChar(200)
-  avisoEstado               EstadoAviso           @default(NO_REQUIERE)
-  avisoMotivo               MotivoAviso?
-  avisoMedio                MedioContacto?
-  avisoEn                   DateTime?
-  avisoPorId                String?               @db.Uuid
-  avisoSinConsentimientoWhatsapp Boolean          @default(false)
-  creadoEn                  DateTime              @default(now())
-  actualizadoEn             DateTime              @updatedAt
-  version                   Int                   @default(1)
-  borradoEn                 DateTime?
-  cambioSeq                 Int                   @default(0)
+  id                             String                @id @db.Uuid // lo genera el cliente
+  clinicaId                      String                @db.Uuid
+  pacienteId                     String                @db.Uuid
+  doctorId                       String                @db.Uuid
+  sillonId                       String?               @db.Uuid
+  inicio                         DateTime // UTC, segundos = 0
+  fin                            DateTime // = inicio + duracionMin (CHECK)
+  duracionMin                    Int // 15..240, múltiplo de 15 (CHECK)
+  motivo                         String?               @db.VarChar(120) // no clínico (P19)
+  estado                         EstadoCita            @default(AGENDADA)
+  estadoCambiadoEn               DateTime              @default(now())
+  estadoCambiadoPorId            String                @db.Uuid
+  canal                          CanalCita             @default(MOVIL)
+  creadoPorId                    String                @db.Uuid
+  esPrimeraCita                  Boolean // paciente nuevo al crearla (BI)
+  registroTardio                 Boolean               @default(false)
+  fueraDeHorario                 Boolean               @default(false)
+  sobrecupo                      Boolean               @default(false)
+  sobrecupoMotivo                String?               @db.VarChar(200)
+  conflicto                      ConflictoCita?
+  reprogramaciones               Int                   @default(0)
+  reprogramadaDesdeId            String?               @db.Uuid
+  confirmacionRespuesta          RespuestaConfirmacion @default(SIN_RESPUESTA)
+  confirmacionMedio              MedioContacto?
+  confirmacionEn                 DateTime?
+  confirmacionPorId              String?               @db.Uuid
+  confirmacionJustificacion      String?               @db.VarChar(300)
+  canceladaPor                   CanceladaPor?
+  motivoCancelacionId            String?               @db.Uuid
+  motivoCancelacionTexto         String?               @db.VarChar(200)
+  anticipacionHoras              Int?
+  canceladaEn                    DateTime?
+  noAsistioJustificacion         String?               @db.VarChar(300)
+  correccionMotivo               String?               @db.VarChar(200)
+  avisoEstado                    EstadoAviso           @default(NO_REQUIERE)
+  avisoMotivo                    MotivoAviso?
+  avisoMedio                     MedioContacto?
+  avisoEn                        DateTime?
+  avisoPorId                     String?               @db.Uuid
+  avisoSinConsentimientoWhatsapp Boolean               @default(false)
+  creadoEn                       DateTime              @default(now())
+  actualizadoEn                  DateTime              @updatedAt
+  version                        Int                   @default(1)
+  borradoEn                      DateTime?
+  cambioSeq                      Int                   @default(0)
 
-  clinica           Clinica          @relation(fields: [clinicaId], references: [id])
-  paciente          Paciente         @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
-  doctor            Usuario          @relation("CitaDoctor", fields: [doctorId, clinicaId], references: [id, clinicaId])
-  sillon            Sillon?          @relation(fields: [sillonId, clinicaId], references: [id, clinicaId])
-  motivoCancelacion CatalogoEntrada? @relation("CitaMotivoCancelacion", fields: [motivoCancelacionId, clinicaId], references: [id, clinicaId])
-  reprogramadaDesde Cita?            @relation("CitaReprogramada", fields: [reprogramadaDesdeId, clinicaId], references: [id, clinicaId])
-  reprogramadas     Cita[]           @relation("CitaReprogramada")
-  cargos            Cargo[]
-  notasEvolucion    NotaEvolucion[]
+  clinica            Clinica             @relation(fields: [clinicaId], references: [id])
+  paciente           Paciente            @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  doctor             Usuario             @relation("CitaDoctor", fields: [doctorId, clinicaId], references: [id, clinicaId])
+  sillon             Sillon?             @relation(fields: [sillonId, clinicaId], references: [id, clinicaId])
+  motivoCancelacion  CatalogoEntrada?    @relation("CitaMotivoCancelacion", fields: [motivoCancelacionId, clinicaId], references: [id, clinicaId])
+  reprogramadaDesde  Cita?               @relation("CitaReprogramada", fields: [reprogramadaDesdeId, clinicaId], references: [id, clinicaId])
+  reprogramadas      Cita[]              @relation("CitaReprogramada")
+  cargos             Cargo[]
+  notasEvolucion     NotaEvolucion[]
   comprobantesPortal ComprobantePortal[]
 
   @@unique([id, clinicaId])
@@ -539,8 +544,8 @@ model CatalogoEntrada {
   borradoEn     DateTime?
   cambioSeq     Int          @default(0)
 
-  pacientes       Paciente[] @relation("PacienteOrigen")
-  citasCanceladas Cita[]     @relation("CitaMotivoCancelacion")
+  pacientes        Paciente[]        @relation("PacienteOrigen")
+  citasCanceladas  Cita[]            @relation("CitaMotivoCancelacion")
   planesRechazados PlanTratamiento[] @relation("PlanMotivoRechazo")
 
   @@unique([clinicaId, catalogo, codigo])
@@ -550,37 +555,37 @@ model CatalogoEntrada {
 }
 
 model Cargo {
-  id              String      @id @db.Uuid // = uuidv5(opId, "cargo") cuando lo genera un comando
-  clinicaId       String      @db.Uuid
-  pacienteId      String      @db.Uuid // derivado por el servidor de la cita
-  citaId          String?     @db.Uuid
-  tipo            TipoCargo
-  origen          OrigenCargo
-  montoSugerido   Decimal     @db.Decimal(10, 2) // copia de la clínica al generarlo (RN-AG-13)
-  monto           Decimal     @db.Decimal(10, 2)
-  estado          EstadoCargo @default(PENDIENTE)
-  ajusteMotivo    String?     @db.VarChar(200)
-  exoneradoMotivo String?     @db.VarChar(200)
-  exoneradoPorId  String?     @db.Uuid
-  exoneradoEn     DateTime?
-  anuladoMotivo   String?     @db.VarChar(200)
-  anuladoEn       DateTime?
-  generadoPorId   String      @db.Uuid
+  id                  String      @id @db.Uuid // = uuidv5(opId, "cargo") cuando lo genera un comando
+  clinicaId           String      @db.Uuid
+  pacienteId          String      @db.Uuid // derivado por el servidor de la cita
+  citaId              String?     @db.Uuid
+  tipo                TipoCargo
+  origen              OrigenCargo
+  montoSugerido       Decimal     @db.Decimal(10, 2) // copia de la clínica al generarlo (RN-AG-13)
+  monto               Decimal     @db.Decimal(10, 2)
+  estado              EstadoCargo @default(PENDIENTE)
+  ajusteMotivo        String?     @db.VarChar(200)
+  exoneradoMotivo     String?     @db.VarChar(200)
+  exoneradoPorId      String?     @db.Uuid
+  exoneradoEn         DateTime?
+  anuladoMotivo       String?     @db.VarChar(200)
+  anuladoEn           DateTime?
+  generadoPorId       String      @db.Uuid
   /// Lanzamiento: línea de plan que originó el cargo TRATAMIENTO (uno vigente por línea).
-  planLineaId     String?     @db.Uuid
+  planLineaId         String?     @db.Uuid
   /// Lanzamiento: se fija al atender una cita cuyo ANTICIPO/RESERVA tiene pagos (o si la clínica cancela
   /// una reserva pagada): sus pagos pasan a contar como crédito (abono). Ver docs/api/lanzamiento.md §Saldo.
   aplicadoComoAbonoEn DateTime?
-  creadoEn        DateTime    @default(now())
-  actualizadoEn   DateTime    @updatedAt
-  version         Int         @default(1)
-  borradoEn       DateTime?
-  cambioSeq       Int         @default(0)
+  creadoEn            DateTime    @default(now())
+  actualizadoEn       DateTime    @updatedAt
+  version             Int         @default(1)
+  borradoEn           DateTime?
+  cambioSeq           Int         @default(0)
 
-  paciente  Paciente  @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
-  cita      Cita?     @relation(fields: [citaId, clinicaId], references: [id, clinicaId])
-  planLinea PlanLinea? @relation(fields: [planLineaId, clinicaId], references: [id, clinicaId])
-  pagos     Pago[]
+  paciente           Paciente            @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  cita               Cita?               @relation(fields: [citaId, clinicaId], references: [id, clinicaId])
+  planLinea          PlanLinea?          @relation(fields: [planLineaId, clinicaId], references: [id, clinicaId])
+  pagos              Pago[]
   comprobantesPortal ComprobantePortal[]
 
   @@unique([id, clinicaId])
@@ -617,8 +622,8 @@ model Pago {
   borradoEn            DateTime?
   cambioSeq            Int       @default(0)
 
-  cargo    Cargo?   @relation(fields: [cargoId, clinicaId], references: [id, clinicaId])
-  paciente Paciente @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  cargo       Cargo?   @relation(fields: [cargoId, clinicaId], references: [id, clinicaId])
+  paciente    Paciente @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
   comprobante Archivo? @relation("PagoComprobante", fields: [comprobanteArchivoId, clinicaId], references: [id, clinicaId])
 
   @@unique([clinicaId, medio, referencia], where: raw("\"medio\" <> 'EFECTIVO' AND \"anuladoEn\" IS NULL AND \"borradoEn\" IS NULL"), map: "pago_referencia_unica")
@@ -675,7 +680,7 @@ model DispositivoSync {
 // plan_enums, plan_cuenta y portal (solo aditivas). Todo lo nuevo es solo en línea:
 // NO entra en la sincronización del móvil (sin `cambioSeq`), salvo `RESERVA` y SOLICITADA.
 // SQL manual (CHECK, solo-inserción, constraints de solape) vive en las migraciones.
-// =====================================================================================
+// ==============================================================================
 
 enum EstadoCivil {
   SOLTERO
@@ -806,12 +811,12 @@ model Archivo {
   version            Int              @default(1)
   borradoEn          DateTime?
 
-  clinica   Clinica   @relation(fields: [clinicaId], references: [id])
-  paciente  Paciente? @relation("ArchivoPaciente", fields: [pacienteId, clinicaId], references: [id, clinicaId])
-  fotoDe    Paciente[] @relation("PacienteFoto")
-  logoDe    Clinica[]  @relation("ClinicaLogo")
-  firmaDe   Usuario[]  @relation("UsuarioFirma")
-  pagos     Pago[]     @relation("PagoComprobante")
+  clinica            Clinica             @relation(fields: [clinicaId], references: [id])
+  paciente           Paciente?           @relation("ArchivoPaciente", fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  fotoDe             Paciente[]          @relation("PacienteFoto")
+  logoDe             Clinica[]           @relation("ClinicaLogo")
+  firmaDe            Usuario[]           @relation("UsuarioFirma")
+  pagos              Pago[]              @relation("PagoComprobante")
   comprobantesPortal ComprobantePortal[]
 
   @@unique([id, clinicaId])
@@ -858,7 +863,7 @@ model HistoriaClinica {
   version           Int       @default(1)
   borradoEn         DateTime?
 
-  paciente  Paciente            @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  paciente  Paciente          @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
   versiones HistoriaVersion[]
 
   @@unique([pacienteId, clinicaId])
@@ -907,9 +912,9 @@ model NotaEvolucion {
   version           Int             @default(1)
   borradoEn         DateTime?
 
-  paciente  Paciente        @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
-  autor     Usuario         @relation("NotaAutor", fields: [autorId, clinicaId], references: [id, clinicaId])
-  cita      Cita?           @relation(fields: [citaId, clinicaId], references: [id, clinicaId])
+  paciente  Paciente      @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
+  autor     Usuario       @relation("NotaAutor", fields: [autorId, clinicaId], references: [id, clinicaId])
+  cita      Cita?         @relation(fields: [citaId, clinicaId], references: [id, clinicaId])
   versiones NotaVersion[]
   adendas   NotaAdenda[]
 
@@ -977,23 +982,23 @@ model CatalogoTratamiento {
 }
 
 model PlanTratamiento {
-  id                 String      @id @db.Uuid // lo genera el cliente
-  clinicaId          String      @db.Uuid
-  pacienteId         String      @db.Uuid
-  doctorTratanteId   String      @db.Uuid
-  estado             EstadoPlan  @default(PROPUESTO)
+  id                 String         @id @db.Uuid // lo genera el cliente
+  clinicaId          String         @db.Uuid
+  pacienteId         String         @db.Uuid
+  doctorTratanteId   String         @db.Uuid
+  estado             EstadoPlan     @default(PROPUESTO)
   aceptadoEn         DateTime?
-  aceptadoPorId      String?     @db.Uuid
+  aceptadoPorId      String?        @db.Uuid
   aceptadoMedio      MedioContacto? // solo EN_PERSONA o LLAMADA (CHECK)
-  rechazoMotivoId    String?     @db.Uuid
-  rechazoMotivoTexto String?     @db.VarChar(200)
+  rechazoMotivoId    String?        @db.Uuid
+  rechazoMotivoTexto String?        @db.VarChar(200)
   vencidoEn          DateTime?
   reactivadoEn       DateTime?
-  reactivadoPorId    String?     @db.Uuid
-  creadoPorId        String      @db.Uuid
-  creadoEn           DateTime    @default(now())
-  actualizadoEn      DateTime    @updatedAt
-  version            Int         @default(1)
+  reactivadoPorId    String?        @db.Uuid
+  creadoPorId        String         @db.Uuid
+  creadoEn           DateTime       @default(now())
+  actualizadoEn      DateTime       @updatedAt
+  version            Int            @default(1)
   borradoEn          DateTime?
 
   paciente      Paciente         @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
@@ -1062,33 +1067,33 @@ model PlanVersion {
 /// Cuenta de persona (GLOBAL: sin clinicaId; excepción documentada, como `auditoria`). Los pacientes
 /// de cada clínica se ven a través de `enlaces_portal`. Borrar la cuenta ELIMINA la fila (Play Store).
 model CuentaPaciente {
-  id                       String    @id @default(uuid()) @db.Uuid
-  nombres                  String    @db.VarChar(80)
-  apellidos                String    @db.VarChar(80)
-  fechaNacimiento          DateTime  @db.Date
+  id                        String    @id @default(uuid()) @db.Uuid
+  nombres                   String    @db.VarChar(80)
+  apellidos                 String    @db.VarChar(80)
+  fechaNacimiento           DateTime  @db.Date
   /// `+502` + 8 dígitos. Normalización única en `src/common/identificadores.ts`. Al menos uno de los dos (CHECK).
-  celularNormalizado       String?   @db.VarChar(12)
+  celularNormalizado        String?   @db.VarChar(12)
   /// trim + minúsculas + NFC.
-  correoNormalizado        String?   @db.VarChar(254)
-  passwordHash             String
-  debeCambiarPassword      Boolean   @default(false)
-  passwordTemporalExpiraEn DateTime?
-  intentosFallidos         Int       @default(0)
-  bloqueadoHasta           DateTime?
+  correoNormalizado         String?   @db.VarChar(254)
+  passwordHash              String
+  debeCambiarPassword       Boolean   @default(false)
+  passwordTemporalExpiraEn  DateTime?
+  intentosFallidos          Int       @default(0)
+  bloqueadoHasta            DateTime?
   /// Bloqueo progresivo (§2.7 M4): bloqueos en las últimas 24 h y nivel (0 = 15 min, 1 = 1 h, 2 = 24 h).
-  bloqueosEn24h            Int       @default(0)
-  bloqueoNivel             Int       @default(0)
-  bloqueosVentanaInicioEn  DateTime?
+  bloqueosEn24h             Int       @default(0)
+  bloqueoNivel              Int       @default(0)
+  bloqueosVentanaInicioEn   DateTime?
   /// Cambios de celular/correo hoy (máx. 3 por día, M3).
-  cambiosIdentificadorHoy  Int       @default(0)
+  cambiosIdentificadorHoy   Int       @default(0)
   cambiosIdentificadorFecha DateTime? @db.Date
-  terminosVersion          String    @db.VarChar(20)
-  terminosAceptadosEn      DateTime
-  privacidadVersion        String    @db.VarChar(20)
-  privacidadAceptadaEn     DateTime
-  creadoEn                 DateTime  @default(now())
-  actualizadoEn            DateTime  @updatedAt
-  version                  Int       @default(1)
+  terminosVersion           String    @db.VarChar(20)
+  terminosAceptadosEn       DateTime
+  privacidadVersion         String    @db.VarChar(20)
+  privacidadAceptadaEn      DateTime
+  creadoEn                  DateTime  @default(now())
+  actualizadoEn             DateTime  @updatedAt
+  version                   Int       @default(1)
 
   enlaces        EnlacePortal[]
   solicitudes    SolicitudPortal[]
@@ -1103,22 +1108,22 @@ model CuentaPaciente {
 
 /// Qué paciente de qué clínica ve una cuenta. Todo acceso del portal parte de un enlace vigente.
 model EnlacePortal {
-  id                  String                  @id @default(uuid()) @db.Uuid
-  clinicaId           String                  @db.Uuid
-  cuentaPacienteId    String                  @db.Uuid
-  pacienteId          String                  @db.Uuid
-  relacion            RelacionPortal
-  solicitudId         String?                 @db.Uuid
-  aprobadoPorId       String                  @db.Uuid
-  metodoVerificacion  MetodoVerificacion
-  aprobadoEn          DateTime
-  revocadoEn          DateTime?
-  revocadoMotivo      MotivoRevocacionEnlace?
-  revocadoPorId       String?                 @db.Uuid // NULL = sistema
-  creadoEn            DateTime                @default(now())
-  actualizadoEn       DateTime                @updatedAt
-  version             Int                     @default(1)
-  borradoEn           DateTime?
+  id                 String                  @id @default(uuid()) @db.Uuid
+  clinicaId          String                  @db.Uuid
+  cuentaPacienteId   String                  @db.Uuid
+  pacienteId         String                  @db.Uuid
+  relacion           RelacionPortal
+  solicitudId        String?                 @db.Uuid
+  aprobadoPorId      String                  @db.Uuid
+  metodoVerificacion MetodoVerificacion
+  aprobadoEn         DateTime
+  revocadoEn         DateTime?
+  revocadoMotivo     MotivoRevocacionEnlace?
+  revocadoPorId      String?                 @db.Uuid // NULL = sistema
+  creadoEn           DateTime                @default(now())
+  actualizadoEn      DateTime                @updatedAt
+  version            Int                     @default(1)
+  borradoEn          DateTime?
 
   cuenta         CuentaPaciente         @relation(fields: [cuentaPacienteId], references: [id], onDelete: Cascade)
   paciente       Paciente               @relation(fields: [pacienteId, clinicaId], references: [id, clinicaId])
@@ -1168,10 +1173,10 @@ model SolicitudPortal {
   enlaces  EnlacePortal[]
 
   @@unique([id, clinicaId])
-  @@index([clinicaId, estado, creadoEn])
   // Una solicitud TITULAR pendiente por cuenta y clínica. NO hay unicidad por celular: la coincidencia de celular
   // (identificadorEnUso) se resuelve en lectura, para que registrar con un celular ajeno no bloquee a nadie.
   @@unique([cuentaPacienteId, clinicaId], where: raw("\"estado\" = 'PENDIENTE' AND \"tipo\" = 'TITULAR' AND \"cuentaPacienteId\" IS NOT NULL"), map: "solicitud_pendiente_cuenta")
+  @@index([clinicaId, estado, creadoEn])
   @@map("solicitudes_portal")
 }
 
@@ -1216,7 +1221,7 @@ model SesionPortal {
   version           Int       @default(1)
   borradoEn         DateTime?
 
-  cuenta CuentaPaciente        @relation(fields: [cuentaPacienteId], references: [id], onDelete: Cascade)
+  cuenta CuentaPaciente       @relation(fields: [cuentaPacienteId], references: [id], onDelete: Cascade)
   tokens RefreshTokenPortal[]
 
   @@index([cuentaPacienteId, revocadaEn])
@@ -1311,4 +1316,107 @@ model NotificacionPaciente {
 
   @@index([cuentaPacienteId, leidaEn, creadoEn])
   @@map("notificaciones_paciente")
+}
+
+// =========================================================
+// Google Calendar: SOLO importación única (Kevin, 2026-12-17). No hay espejo DentApp → Google.
+// Los tokens viven cifrados solo mientras dura la importación; al terminar con éxito se revoca el
+// permiso en Google y se borran (minimización de datos). Tablas técnicas: no se sincronizan con el
+// móvil, por lo que no llevan `cambioSeq` ni `borradoEn` (desconectar borra de verdad los tokens).
+// =====================================================================================
+
+enum EstadoConexionGoogle {
+  ACTIVA
+  REVOCADA // Google rechazó el refresh token (invalid_grant): hay que reconectar
+}
+
+enum ModoCalendarioGoogle {
+  POR_DOCTOR
+  CLINICA
+}
+
+enum EstadoImportacionGoogle {
+  PENDIENTE
+  EN_CURSO
+  TERMINADA
+  FALLIDA
+}
+
+/// Una conexión por clínica (RN-GC-1).
+model GoogleConexion {
+  id                      String               @id @default(uuid()) @db.Uuid
+  clinicaId               String               @unique @db.Uuid
+  cuentaCorreo            String               @db.VarChar(254)
+  /// AES-256-GCM con AAD `google:<clinicaId>:<id>`; ver src/modules/google/tokens.service.ts.
+  refreshTokenCifrado     String
+  llaveVersion            Int
+  scopes                  String               @db.VarChar(300)
+  estado                  EstadoConexionGoogle @default(ACTIVA)
+  modo                    ModoCalendarioGoogle @default(POR_DOCTOR)
+  calendarioClinicaId     String?              @db.VarChar(1024)
+  calendarioClinicaNombre String?              @db.VarChar(255)
+  conectadoEn             DateTime
+  conectadoPorId          String               @db.Uuid
+  creadoEn                DateTime             @default(now())
+  actualizadoEn           DateTime             @updatedAt
+  version                 Int                  @default(1)
+
+  clinica      Clinica                  @relation(fields: [clinicaId], references: [id])
+  conectadoPor Usuario                  @relation(fields: [conectadoPorId, clinicaId], references: [id, clinicaId])
+  calendarios  GoogleCalendarioDoctor[]
+
+  @@map("google_conexiones")
+}
+
+/// Calendario elegido para un doctor (solo con modo POR_DOCTOR).
+model GoogleCalendarioDoctor {
+  id               String   @id @default(uuid()) @db.Uuid
+  clinicaId        String   @db.Uuid
+  conexionId       String   @db.Uuid
+  doctorId         String   @db.Uuid
+  calendarioId     String   @db.VarChar(1024)
+  calendarioNombre String   @db.VarChar(255)
+  creadoEn         DateTime @default(now())
+  actualizadoEn    DateTime @updatedAt
+  version          Int      @default(1)
+
+  conexion GoogleConexion @relation(fields: [conexionId], references: [id], onDelete: Cascade)
+  doctor   Usuario        @relation(fields: [doctorId, clinicaId], references: [id, clinicaId])
+
+  @@unique([clinicaId, doctorId])
+  @@index([conexionId])
+  @@map("google_calendarios_doctor")
+}
+
+/// Una importación por clínica, para siempre (GC-06). No depende de la conexión: sobrevive a desconectar.
+model GoogleImportacion {
+  id             String                  @id @default(uuid()) @db.Uuid
+  clinicaId      String                  @unique @db.Uuid
+  estado         EstadoImportacionGoogle @default(PENDIENTE)
+  iniciadaPorId  String                  @db.Uuid
+  ventanaDesde   DateTime
+  ventanaHasta   DateTime
+  /// Foto de la configuración: [{ calendarioId, doctorId | null }].
+  calendarios    Json
+  indice         Int                     @default(0)
+  pageToken      String?                 @db.VarChar(2048)
+  /// Páginas ya leídas del calendario en curso (tope contra una paginación sin fin).
+  paginas        Int                     @default(0)
+  importados     Int                     @default(0)
+  enConflicto    Int                     @default(0)
+  omitidos       Int                     @default(0)
+  intentos       Int                     @default(0)
+  proximoIntento DateTime                @default(now())
+  bloqueadoHasta DateTime?
+  errorCodigo    String?                 @db.VarChar(40)
+  terminadaEn    DateTime?
+  creadoEn       DateTime                @default(now())
+  actualizadoEn  DateTime                @updatedAt
+  version        Int                     @default(1)
+
+  clinica     Clinica @relation(fields: [clinicaId], references: [id])
+  iniciadaPor Usuario @relation(fields: [iniciadaPorId, clinicaId], references: [id, clinicaId])
+
+  @@index([estado, proximoIntento])
+  @@map("google_importaciones")
 }

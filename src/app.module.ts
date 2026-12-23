@@ -12,6 +12,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { AuditoriaModule } from './modules/auditoria/auditoria.module';
 import { JwtAuthGuard } from './modules/auth/jwt-auth.guard';
 import { RolesGuard } from './modules/auth/roles.guard';
+import { GoogleModule } from './modules/google/google.module';
 import { AgendaModule } from './modules/agenda/agenda.module';
 import { SincronizacionModule } from './modules/sincronizacion/sincronizacion.module';
 import { PacientesModule } from './modules/pacientes/pacientes.module';
@@ -44,6 +45,7 @@ import { AdministracionModule } from './modules/administracion/administracion.mo
     HealthModule,
     AuthModule,
     AgendaModule,
+    GoogleModule,
     PacientesModule,
     SincronizacionModule,
     HistoriaClinicaModule,

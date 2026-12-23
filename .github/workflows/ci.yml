@@ -92,6 +92,9 @@ jobs:
             -e JWT_SECRET="$(openssl rand -base64 32)" \
             -e MFA_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
             -e SYNC_TOKEN_SECRET="$(openssl rand -base64 32)" \
+            -e JWT_PORTAL_SECRET="$(openssl rand -base64 32)" \
+            -e DPI_HMAC_KEY="$(openssl rand -base64 32)" \
+            -e DATOS_PERSONALES_KEY="$(openssl rand -base64 32)" \
             dentapp-api:ci
           for i in $(seq 1 30); do
             curl -fsS http://localhost:3001/api/v1/health && exit 0

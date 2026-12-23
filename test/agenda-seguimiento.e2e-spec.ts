@@ -2,10 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { liberarDispositivos } from '../src/cli/dispositivos-liberar.core';
 import { AuditoriaService } from '../src/modules/auditoria/auditoria.service';
 import { PrismaService } from '../src/prisma/prisma.service';
-import {
-  firmarToken,
-  verificarToken,
-} from '../src/modules/sincronizacion/token-pagina';
+import { firmarToken, verificarToken } from '../src/common/token-firmado';
 import { Contexto, crearApp } from './helpers/app';
 import {
   api,
