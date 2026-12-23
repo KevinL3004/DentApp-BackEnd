@@ -1,0 +1,45 @@
+# Respaldo lógico diario de Neon, cifrado con age y guardado como artefacto privado del repo
+# (30 días). Complementa el PITR de Neon. Rol de solo lectura (dentapp_respaldo). Ver docs/despliegue.md §1.5.
+name: Respaldo de la base
+
+on:
+  schedule:
+    - cron: "17 7 * * *" # 01:17 en Guatemala
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  respaldo:
+    runs-on: ubuntu-latest
+    environment: respaldos
+    steps:
+      - name: Volcado (pg_dump 16, formato custom)
+        env:
+          PGURL: ${{ secrets.DATABASE_URL_RESPALDO }}
+        run: docker run --rm -e PGURL postgres:16-alpine sh -c 'pg_dump -Fc --no-owner "$PGURL"' > dentapp.dump
+      - name: El volcado es legible y no está vacío
+        run: |
+          test "$(stat -c %s dentapp.dump)" -gt 20000
+          docker run --rm -i postgres:16-alpine pg_restore --list < dentapp.dump | grep -q "TABLE DATA"
+      - name: Cifrar con age (clave pública; la privada la guarda Kevin fuera de línea)
+        env:
+          AGE_PUBLIC_KEY: ${{ vars.AGE_PUBLIC_KEY }}
+        run: |
+          sudo apt-get install -y --no-install-recommends age
+          age -r "$AGE_PUBLIC_KEY" -o "dentapp-$(date -u +%F).dump.age" dentapp.dump
+          rm dentapp.dump
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: respaldo-dentapp
+          path: dentapp-*.dump.age
+          retention-days: 30
+          if-no-files-found: error
+      - name: Avisar si falla (abre un issue)
+        if: ${{ failure() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Respaldo de la base falló ($(date -u +%F))" --body "El workflow Respaldo de la base falló. Ejecución: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
