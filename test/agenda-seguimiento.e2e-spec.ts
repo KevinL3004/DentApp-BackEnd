@@ -118,8 +118,10 @@ describe('Agenda: seguimiento (e2e)', () => {
     it('liberarDispositivos borra uno o todos los de un usuario y audita sin datos personales', async () => {
       const usuarioId = e.a.usuarios.doctor2.id;
       const auditoria = ctx.app.get(AuditoriaService);
+      // uno activo: liberar uno vencido no devuelve cupo
       const uno = await ctx.prisma.dispositivoSync.findFirstOrThrow({
         where: { usuarioId },
+        orderBy: { ultimoContactoEn: 'desc' },
       });
       expect(
         await liberarDispositivos(
