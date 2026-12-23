@@ -1,6 +1,22 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client';
+import {
+  bloquearClinica,
+  nombreRestriccion,
+} from '../../common/bloquear-clinica';
+import {
+  aadPaciente,
+  aadTutor,
+  cifrarDato,
+  descifrarDato,
+  dpiParcial,
+  hmacDpi,
+  normalizarDpi,
+} from '../../common/cripto-datos';
 import { centavosATexto } from '../../common/dinero';
+import { fechaLocal } from '../../common/zona';
 import { escaparLike, normalizar } from '../../common/texto';
 import { esUuidV4 } from '../../common/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -18,7 +34,16 @@ import { datosDe } from '../agenda/meta';
 import { esGestor, exigirOperacion } from '../agenda/permisos';
 import { exigirEntradaCatalogo, exigirPaciente } from '../agenda/referencias';
 import { saldoPaciente, totalRetenido } from '../pagos/saldo';
-import { CrearPacienteDto, EditarPacienteDto } from './pacientes.dto';
+import { ArchivosService } from '../archivos/archivos.service';
+import type { MetaAuditoria } from '../archivos/archivos.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import {
+  CrearPacienteDto,
+  EditarPacienteDto,
+  EditarTutoresDto,
+} from './pacientes.dto';
+import { calcularEdad, esMenorDeEdad } from './edad';
+import { municipioValido } from './municipios';
 
 const REGEX_TELEFONO = /^\+502\d{8}$/;
 export const telefonoParcial = (t: string) => `+502 ****-${t.slice(-4)}`;
@@ -31,7 +56,12 @@ export class PacientesService {
     private readonly prisma: PrismaService,
     private readonly comandos: ComandosService,
     private readonly auditar: AuditarAgenda,
+    private readonly auditoria: AuditoriaService,
+    private readonly archivos: ArchivosService,
+    private readonly config: ConfigService,
   ) {}
+
+  private readonly log = new Logger(PacientesService.name);
 
   crear(actor: UsuarioAutenticado, dto: CrearPacienteDto, meta: MetaComando) {
     const m = { ...meta, opId: dto.opId };
@@ -160,99 +190,178 @@ export class PacientesService {
     meta: MetaComando,
   ) {
     const m = { ...meta, opId: dto.opId };
-    return this.comandos.ejecutar(
-      {
-        actor,
-        meta,
-        tipo: 'PACIENTE_EDITAR',
-        opId: dto.opId,
-        entidadId: id,
-        versionEsperada: dto.versionEsperada,
-        datos: datosDe(dto),
-      },
-      async (tx) => {
-        const p = await exigirPaciente(tx, actor.clinicaId, id);
-        if (p.version !== dto.versionEsperada)
-          throw versionDesactualizada(pacienteDto(p));
-        if (dto.telefono !== undefined && !REGEX_TELEFONO.test(dto.telefono)) {
-          throw errorAgenda(422, 'TELEFONO_INVALIDO', 'Teléfono no válido');
-        }
-        if (dto.origenId !== undefined) {
-          const o = await exigirEntradaCatalogo(
-            tx,
-            actor.clinicaId,
-            dto.origenId,
-            'ORIGEN_PACIENTE',
-          );
-          if (o.pideTexto && !(dto.origenTexto ?? p.origenTexto)) {
-            throw errorAgenda(
-              422,
-              'TEXTO_REQUERIDO',
-              'Falta el texto de la opción elegida',
-            );
-          }
-        }
-        const data: Prisma.PacienteUncheckedUpdateInput = {};
-        const cambiados: string[] = [];
-        const poner = <K extends keyof EditarPacienteDto>(
-          k: K,
-          valor: unknown,
-        ) => {
-          if (dto[k] !== undefined) {
-            (data as Record<string, unknown>)[k] = valor;
-            cambiados.push(k);
-          }
-        };
-        poner('nombres', dto.nombres);
-        poner('apellidos', dto.apellidos);
-        poner('telefono', dto.telefono);
-        poner('origenId', dto.origenId);
-        poner('origenTexto', dto.origenTexto);
-        poner('campanaOrigen', dto.campanaOrigen);
-        poner('nota', dto.nota);
-        poner(
-          'fechaNacimiento',
-          dto.fechaNacimiento
-            ? new Date(`${dto.fechaNacimiento}T00:00:00Z`)
-            : undefined,
-        );
-        if (
-          dto.aceptaWhatsapp !== undefined &&
-          dto.aceptaWhatsapp !== p.aceptaWhatsapp
-        ) {
-          data.aceptaWhatsapp = dto.aceptaWhatsapp;
-          data.aceptaWhatsappPorId = actor.id;
-          data.aceptaWhatsappEn = new Date();
-          cambiados.push('aceptaWhatsapp');
-        }
-        data.busqueda = calcularBusqueda(
-          dto.nombres ?? p.nombres,
-          dto.apellidos ?? p.apellidos,
-          dto.telefono ?? p.telefono,
-        );
-        data.version = { increment: 1 };
-        await tx.paciente.update({
-          where: { id, clinicaId: actor.clinicaId },
-          data,
-        });
-        await this.auditar.registrar(
-          tx,
+    // El DPI en claro nunca entra al hash de la operación (13 dígitos se romperían por fuerza bruta).
+    let dpiNuevo: string | null | undefined;
+    if (dto.dpi === null) dpiNuevo = null;
+    else if (dto.dpi !== undefined) {
+      dpiNuevo = normalizarDpi(dto.dpi);
+      if (!dpiNuevo) {
+        throw errorAgenda(422, 'DPI_INVALIDO', 'El DPI debe tener 13 dígitos');
+      }
+    }
+    const dpiHmacNuevo = dpiNuevo ? this.hmac(dpiNuevo) : dpiNuevo;
+    if (
+      dto.municipioCodigo !== undefined &&
+      dto.municipioCodigo !== null &&
+      !municipioValido(dto.municipioCodigo)
+    ) {
+      throw errorAgenda(422, 'MUNICIPIO_INVALIDO', 'Municipio no válido');
+    }
+    return this.comandos
+      .ejecutar(
+        {
           actor,
-          m,
-          'PACIENTE_EDITADO',
-          'Paciente',
-          id,
-          {
-            camposCambiados: cambiados,
-          },
-        );
-        return {
-          resultado: 'APLICADA' as const,
-          avisos: [],
-          ids: { pacientes: [id] },
-        };
-      },
-    );
+          meta,
+          tipo: 'PACIENTE_EDITAR',
+          opId: dto.opId,
+          entidadId: id,
+          versionEsperada: dto.versionEsperada,
+          datos: { ...datosDe(dto), dpi: dpiHmacNuevo },
+        },
+        async (tx) => {
+          const p = await exigirPaciente(tx, actor.clinicaId, id);
+          if (p.version !== dto.versionEsperada)
+            throw versionDesactualizada(pacienteDto(p));
+          if (
+            dto.telefono !== undefined &&
+            !REGEX_TELEFONO.test(dto.telefono)
+          ) {
+            throw errorAgenda(422, 'TELEFONO_INVALIDO', 'Teléfono no válido');
+          }
+          if (dto.origenId !== undefined) {
+            const o = await exigirEntradaCatalogo(
+              tx,
+              actor.clinicaId,
+              dto.origenId,
+              'ORIGEN_PACIENTE',
+            );
+            if (o.pideTexto && !(dto.origenTexto ?? p.origenTexto)) {
+              throw errorAgenda(
+                422,
+                'TEXTO_REQUERIDO',
+                'Falta el texto de la opción elegida',
+              );
+            }
+          }
+          const data: Prisma.PacienteUncheckedUpdateInput = {};
+          const cambiados: string[] = [];
+          if (dpiNuevo !== undefined) {
+            if (dpiHmacNuevo) {
+              const otro = await tx.paciente.findFirst({
+                where: {
+                  clinicaId: actor.clinicaId,
+                  dpiHmac: dpiHmacNuevo,
+                  borradoEn: null,
+                  NOT: { id },
+                },
+                select: { id: true, nombres: true, apellidos: true },
+              });
+              if (otro) {
+                throw errorAgenda(409, 'DPI_DUPLICADO', 'El DPI ya existe', {
+                  paciente: otro,
+                });
+              }
+            }
+            data.dpiHmac = dpiHmacNuevo ?? null;
+            data.dpiCifrado = dpiNuevo
+              ? cifrarDato(this.claveDatos(), aadPaciente(id), dpiNuevo)
+              : null;
+            data.dpiFinal = dpiNuevo ? dpiNuevo.slice(-4) : null;
+            cambiados.push('dpi');
+          }
+          if (dto.fechaNacimiento) {
+            const clinica = await tx.clinica.findUniqueOrThrow({
+              where: { id: actor.clinicaId },
+              select: { zonaHoraria: true },
+            });
+            const hoy = fechaLocal(Date.now(), clinica.zonaHoraria);
+            if (esMenorDeEdad(dto.fechaNacimiento, hoy)) {
+              const tutores = await tx.tutorPaciente.count({
+                where: {
+                  clinicaId: actor.clinicaId,
+                  pacienteId: id,
+                  borradoEn: null,
+                },
+              });
+              if (tutores === 0) {
+                throw errorAgenda(
+                  422,
+                  'TUTOR_REQUERIDO',
+                  'Un menor de edad requiere al menos un tutor',
+                );
+              }
+            }
+          }
+          const poner = <K extends keyof EditarPacienteDto>(
+            k: K,
+            valor: unknown,
+          ) => {
+            if (dto[k] !== undefined) {
+              (data as Record<string, unknown>)[k] = valor;
+              cambiados.push(k);
+            }
+          };
+          poner('nombres', dto.nombres);
+          poner('apellidos', dto.apellidos);
+          poner('telefono', dto.telefono);
+          poner('origenId', dto.origenId);
+          poner('origenTexto', dto.origenTexto);
+          poner('campanaOrigen', dto.campanaOrigen);
+          poner('nota', dto.nota);
+          poner('correo', dto.correo);
+          poner('ocupacion', dto.ocupacion);
+          poner('estadoCivil', dto.estadoCivil);
+          poner('municipioCodigo', dto.municipioCodigo);
+          poner(
+            'fechaNacimiento',
+            dto.fechaNacimiento
+              ? new Date(`${dto.fechaNacimiento}T00:00:00Z`)
+              : undefined,
+          );
+          if (
+            dto.aceptaWhatsapp !== undefined &&
+            dto.aceptaWhatsapp !== p.aceptaWhatsapp
+          ) {
+            data.aceptaWhatsapp = dto.aceptaWhatsapp;
+            data.aceptaWhatsappPorId = actor.id;
+            data.aceptaWhatsappEn = new Date();
+            cambiados.push('aceptaWhatsapp');
+          }
+          data.busqueda = calcularBusqueda(
+            dto.nombres ?? p.nombres,
+            dto.apellidos ?? p.apellidos,
+            dto.telefono ?? p.telefono,
+          );
+          data.version = { increment: 1 };
+          await tx.paciente.update({
+            where: { id, clinicaId: actor.clinicaId },
+            data,
+          });
+          await this.auditar.registrar(
+            tx,
+            actor,
+            m,
+            'PACIENTE_EDITADO',
+            'Paciente',
+            id,
+            {
+              camposCambiados: cambiados,
+            },
+          );
+          return {
+            resultado: 'APLICADA' as const,
+            avisos: [],
+            ids: { pacientes: [id] },
+          };
+        },
+      )
+      .catch((e: unknown) => {
+        // Carrera entre dos altas del mismo DPI: el índice único parcial manda.
+        if (nombreRestriccion(e).includes('paciente_dpi_unico')) {
+          throw errorAgenda(409, 'DPI_DUPLICADO', 'El DPI ya existe');
+        }
+        throw e;
+      });
   }
 
   async buscar(actor: UsuarioAutenticado, q: string, limite = 20) {
@@ -339,5 +448,303 @@ export class PacientesService {
     if (esGestor(actor.rol))
       resp.retenido = centavosATexto(totalRetenido(cargos));
     return resp;
+  }
+
+  // ------------------------------------------------------------------ perfil (PE-01..07)
+
+  private claveDatos(): string {
+    return this.config.getOrThrow<string>('DATOS_PERSONALES_KEY');
+  }
+
+  private hmac(dpi: string): string {
+    return hmacDpi(this.config.getOrThrow<string>('DPI_HMAC_KEY'), dpi);
+  }
+
+  /** Descifra un dato; si no cuadra (clave, AAD o formato) no devuelve nada y lo registra sin el valor. */
+  private descifrar(aad: string, token: string | null): string | null {
+    if (!token) return null;
+    try {
+      return descifrarDato(this.claveDatos(), aad, token);
+    } catch {
+      this.log.error(`No se pudo descifrar un dato (${aad.split(':')[0]})`);
+      return null;
+    }
+  }
+
+  /**
+   * Mínimo privilegio: DPI completo solo para DOCTOR y ENCARGADA; los demás reciben los 4 últimos
+   * dígitos enmascarados (`•••• •••• •1234`).
+   */
+  private dpiVisible(
+    rol: UsuarioAutenticado['rol'],
+    aad: string,
+    token: string | null,
+  ): string | null {
+    const dpi = this.descifrar(aad, token);
+    if (dpi === null) return null;
+    return esGestor(rol) ? dpi : `•••• •••• •${dpi.slice(-4)}`;
+  }
+
+  /** Perfil completo (DPI completo solo aquí, y solo para gestores). Auditado: una fila por lectura. */
+  async perfil(actor: UsuarioAutenticado, id: string, meta: MetaAuditoria) {
+    exigirOperacion(actor.rol, 'PACIENTE_CREAR');
+    const p = await this.prisma.paciente.findFirst({
+      where: { id, clinicaId: actor.clinicaId, borradoEn: null },
+    });
+    if (!p) throw noEncontrado();
+    const base = {
+      clinicaId: actor.clinicaId,
+      pacienteId: id,
+      borradoEn: null,
+    };
+    const [clinica, tutores, historia, cargos, planesActivos] =
+      await Promise.all([
+        this.prisma.clinica.findUniqueOrThrow({
+          where: { id: actor.clinicaId },
+          select: { zonaHoraria: true },
+        }),
+        this.prisma.tutorPaciente.findMany({
+          where: base,
+          orderBy: { creadoEn: 'asc' },
+        }),
+        this.prisma.historiaClinica.findFirst({
+          where: base,
+          select: { alertas: true },
+        }),
+        this.prisma.cargo.findMany({
+          where: base,
+          include: { pagos: { where: { borradoEn: null } } },
+        }),
+        this.prisma.planTratamiento.count({
+          where: { ...base, estado: 'ACEPTADO' },
+        }),
+      ]);
+    const hoy = fechaLocal(Date.now(), clinica.zonaHoraria);
+    const nacimiento = p.fechaNacimiento
+      ? p.fechaNacimiento.toISOString().slice(0, 10)
+      : null;
+    const alertas = Array.isArray(historia?.alertas)
+      ? (historia.alertas as Array<{ clave: string }>).map((a) => a.clave)
+      : [];
+    await this.auditoria.registrar({
+      clinicaId: actor.clinicaId,
+      usuarioId: actor.id,
+      accion: 'PACIENTE_PERFIL_LEIDO',
+      entidad: 'Paciente',
+      entidadId: id,
+      ...meta,
+    });
+    return {
+      paciente: {
+        ...pacienteDto(p),
+        dpi: this.dpiVisible(actor.rol, aadPaciente(id), p.dpiCifrado),
+        dpiParcial: dpiParcial(p.dpiFinal),
+        correo: p.correo,
+        ocupacion: p.ocupacion,
+        estadoCivil: p.estadoCivil,
+        municipioCodigo: p.municipioCodigo,
+        fotoArchivoId: p.fotoArchivoId,
+        edad: nacimiento ? calcularEdad(nacimiento, hoy) : null,
+        esMenor: esMenorDeEdad(nacimiento, hoy),
+        faltaFechaNacimiento: nacimiento === null,
+      },
+      tutores: tutores
+        .filter((t) => t.borradoEn === null)
+        .map((t) => ({
+          id: t.id,
+          nombre: t.nombre,
+          parentesco: t.parentesco,
+          celular: t.celular,
+          dpi: this.dpiVisible(actor.rol, aadTutor(t.id), t.dpiCifrado),
+        })),
+      alertas,
+      resumen: {
+        saldo: centavosATexto(saldoPaciente(cargos)),
+        planesActivos,
+      },
+    };
+  }
+
+  /** Reemplaza la lista de tutores (≤ 3). Un menor no puede quedar sin tutor (PE-05). */
+  async editarTutores(
+    actor: UsuarioAutenticado,
+    id: string,
+    dto: EditarTutoresDto,
+    meta: MetaAuditoria,
+  ) {
+    exigirOperacion(actor.rol, 'PACIENTE_EDITAR');
+    const entrada = dto.tutores.map((t) => {
+      const celular = /^\d{8}$/.test(t.celular.replace(/[\s-]/g, ''))
+        ? `+502${t.celular.replace(/[\s-]/g, '')}`
+        : t.celular.replace(/[\s-]/g, '');
+      if (!REGEX_TELEFONO.test(celular)) {
+        throw errorAgenda(422, 'TELEFONO_INVALIDO', 'Teléfono no válido');
+      }
+      const dpi = t.dpi === undefined ? null : normalizarDpi(t.dpi);
+      if (t.dpi !== undefined && !dpi) {
+        throw errorAgenda(422, 'DPI_INVALIDO', 'El DPI debe tener 13 dígitos');
+      }
+      return { ...t, celular, dpi };
+    });
+    return this.prisma.$transaction(async (tx) => {
+      await bloquearClinica(tx, actor.clinicaId);
+      const p = await exigirPaciente(tx, actor.clinicaId, id);
+      if (p.version !== dto.versionEsperada) {
+        throw versionDesactualizada(pacienteDto(p));
+      }
+      const clinica = await tx.clinica.findUniqueOrThrow({
+        where: { id: actor.clinicaId },
+        select: { zonaHoraria: true },
+      });
+      const nacimiento = p.fechaNacimiento
+        ? p.fechaNacimiento.toISOString().slice(0, 10)
+        : null;
+      if (
+        entrada.length === 0 &&
+        esMenorDeEdad(nacimiento, fechaLocal(Date.now(), clinica.zonaHoraria))
+      ) {
+        throw errorAgenda(
+          422,
+          'TUTOR_REQUERIDO',
+          'Un menor de edad requiere al menos un tutor',
+        );
+      }
+      const actuales = await tx.tutorPaciente.findMany({
+        where: { clinicaId: actor.clinicaId, pacienteId: id, borradoEn: null },
+      });
+      const ids = new Set(actuales.map((t) => t.id));
+      // Un id que no es de ESTE paciente y ESTA clínica se trata como inexistente (404 uniforme).
+      if (entrada.some((t) => t.id && !ids.has(t.id))) throw noEncontrado();
+      const conservar = new Set(entrada.flatMap((t) => (t.id ? [t.id] : [])));
+      const ahora = new Date();
+      for (const t of actuales.filter((x) => !conservar.has(x.id))) {
+        await tx.tutorPaciente.update({
+          where: { id: t.id },
+          data: { borradoEn: ahora },
+        });
+      }
+      for (const t of entrada) {
+        const tutorId = t.id ?? randomUUID();
+        const dpiCampos = t.dpi
+          ? {
+              dpiHmac: this.hmac(t.dpi),
+              dpiCifrado: cifrarDato(
+                this.claveDatos(),
+                aadTutor(tutorId),
+                t.dpi,
+              ),
+            }
+          : { dpiHmac: null, dpiCifrado: null };
+        const comunes = {
+          nombre: t.nombre,
+          parentesco: t.parentesco,
+          celular: t.celular,
+          ...dpiCampos,
+        };
+        if (t.id) {
+          await tx.tutorPaciente.update({
+            where: { id: t.id },
+            data: { ...comunes, version: { increment: 1 } },
+          });
+        } else {
+          await tx.tutorPaciente.create({
+            data: {
+              id: tutorId,
+              clinicaId: actor.clinicaId,
+              pacienteId: id,
+              ...comunes,
+            },
+          });
+        }
+      }
+      const nuevo = await tx.paciente.update({
+        where: { id, clinicaId: actor.clinicaId },
+        data: { version: { increment: 1 } },
+      });
+      await this.auditoria.registrar(
+        {
+          clinicaId: actor.clinicaId,
+          usuarioId: actor.id,
+          accion: 'PACIENTE_TUTORES_EDITADOS',
+          entidad: 'Paciente',
+          entidadId: id,
+          cambio: { cantidad: entrada.length },
+          ...meta,
+        },
+        tx,
+      );
+      const tutores = await tx.tutorPaciente.findMany({
+        where: { clinicaId: actor.clinicaId, pacienteId: id, borradoEn: null },
+        orderBy: { creadoEn: 'asc' },
+      });
+      return {
+        version: nuevo.version,
+        tutores: tutores.map((t) => ({
+          id: t.id,
+          nombre: t.nombre,
+          parentesco: t.parentesco,
+          celular: t.celular,
+          dpi: this.dpiVisible(actor.rol, aadTutor(t.id), t.dpiCifrado),
+        })),
+      };
+    });
+  }
+
+  /** Sube o reemplaza la foto (JPEG/PNG re-codificado). 503 si R2 no está configurado. */
+  async subirFoto(
+    actor: UsuarioAutenticado,
+    id: string,
+    contenido: Buffer | undefined,
+    meta: MetaAuditoria,
+  ) {
+    exigirOperacion(actor.rol, 'PACIENTE_EDITAR');
+    this.archivos.exigirHabilitado();
+    const previo = await this.prisma.paciente.findFirst({
+      where: { id, clinicaId: actor.clinicaId, borradoEn: null },
+      select: { id: true, foto: { select: { claveObjeto: true } } },
+    });
+    if (!previo) throw noEncontrado();
+    const { archivo, resultado } = await this.archivos.subirImagen(
+      {
+        clinicaId: actor.clinicaId,
+        proposito: 'FOTO_PACIENTE',
+        pacienteId: id,
+        usuarioId: actor.id,
+        contenido,
+      },
+      meta,
+      async (tx, a) => {
+        await bloquearClinica(tx, actor.clinicaId);
+        const anterior = await tx.paciente.findFirstOrThrow({
+          where: { id, clinicaId: actor.clinicaId, borradoEn: null },
+          select: { fotoArchivoId: true },
+        });
+        const p = await tx.paciente.update({
+          where: { id, clinicaId: actor.clinicaId },
+          data: { fotoArchivoId: a.id, version: { increment: 1 } },
+        });
+        if (anterior.fotoArchivoId) {
+          await tx.archivo.update({
+            where: { id: anterior.fotoArchivoId },
+            data: { borradoEn: new Date() },
+          });
+        }
+        await this.auditoria.registrar(
+          {
+            clinicaId: actor.clinicaId,
+            usuarioId: actor.id,
+            accion: 'PACIENTE_EDITADO',
+            entidad: 'Paciente',
+            entidadId: id,
+            cambio: { camposCambiados: ['fotoArchivoId'] },
+            ...meta,
+          },
+          tx,
+        );
+        return p.version;
+      },
+    );
+    if (previo.foto) await this.archivos.borrarObjeto(previo.foto.claveObjeto);
+    return { archivoId: archivo.id, version: resultado };
   }
 }
