@@ -37,6 +37,7 @@ import {
 import {
   COOKIE_REFRESH_PORTAL,
   LIMITE_LOGIN_PORTAL,
+  LIMITE_PASSWORD_ACTUAL,
   RUTA_COOKIE_REFRESH_PORTAL,
 } from './portal.constants';
 import { SesionesPortalService } from './sesiones-portal.service';
@@ -156,6 +157,7 @@ export class PortalAuthController {
   }
 
   @PermitidoConPasswordTemporal()
+  @Throttle(LIMITE_PASSWORD_ACTUAL)
   @HttpCode(204)
   @Post('password')
   async cambiarPassword(

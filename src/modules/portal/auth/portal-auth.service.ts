@@ -354,6 +354,25 @@ export class PortalAuthService {
       where: { id: cuentaId },
     });
     if (!cuenta) throw errorApi(401, 'SESION_INVALIDA', 'Sesión no válida');
+    // Bloqueada (cuenta o cuenta+IP): mismo 401 que una clave mala y SIN ejecutar Argon2, para que
+    // un access token robado no pueda seguir adivinando ni consumir CPU.
+    const ahora = new Date();
+    const ipHash = this.hmacIp(ctx.ip);
+    const bloqueoIp = await this.prisma.bloqueoIpPortal.findUnique({
+      where: {
+        cuentaPacienteId_ipHash: { cuentaPacienteId: cuenta.id, ipHash },
+      },
+    });
+    if (
+      (cuenta.bloqueadoHasta && cuenta.bloqueadoHasta > ahora) ||
+      (bloqueoIp?.bloqueadoHasta && bloqueoIp.bloqueadoHasta > ahora)
+    ) {
+      throw errorApi(
+        401,
+        'PASSWORD_ACTUAL_INCORRECTA',
+        'Contraseña actual incorrecta',
+      );
+    }
     const ok = await this.argon.verificar(cuenta.passwordHash, password);
     if (!ok) {
       await this.auditoria.registrar({
@@ -365,7 +384,7 @@ export class PortalAuthService {
         ip: truncarIp(ctx.ip),
         cliente: ctx.cliente,
       });
-      await this.registrarFallo(cuenta.id, this.hmacIp(ctx.ip), ctx);
+      await this.registrarFallo(cuenta.id, ipHash, ctx);
       throw errorApi(
         401,
         'PASSWORD_ACTUAL_INCORRECTA',

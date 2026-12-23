@@ -525,6 +525,38 @@ describe('Portal: registro, login, sesiones y cuenta (e2e)', () => {
         password: 'nueva-clave-segura-77',
       });
     });
+    it('tras 5 fallos en /password la cuenta queda bloqueada: la contraseña correcta siguiente también falla (sin Argon2) y el bloqueo afecta al login', async () => {
+      const cuenta = await crearCuenta(ctx);
+      const s1 = await loginPaciente(ctx, cuenta.celularNormalizado!);
+      const url = '/api/v1/portal/auth/password';
+      for (let i = 0; i < 5; i += 1) {
+        await ctx
+          .http()
+          .post(url)
+          .set('Authorization', bearerPaciente(s1))
+          .send({
+            passwordActual: 'mala-mala-mala',
+            passwordNueva: 'otra-clave-larga-123',
+          })
+          .expect(401);
+      }
+      const res = await ctx
+        .http()
+        .post(url)
+        .set('Authorization', bearerPaciente(s1))
+        .send({
+          passwordActual: PASSWORD_PACIENTE,
+          passwordNueva: 'otra-clave-larga-123',
+        })
+        .expect(401);
+      expect(json<{ codigo: string }>(res).codigo).toBe(
+        'PASSWORD_ACTUAL_INCORRECTA',
+      );
+      const fila = await ctx.prisma.cuentaPaciente.findUnique({
+        where: { id: cuenta.id },
+      });
+      expect(fila?.bloqueadoHasta).not.toBeNull();
+    });
   });
 
   describe('separación de superficies', () => {

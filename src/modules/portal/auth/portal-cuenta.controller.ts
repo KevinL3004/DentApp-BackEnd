@@ -9,10 +9,12 @@ import {
   Post,
   Req,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { contextoPeticion } from '../../../common/contexto';
 import type { CuentaAutenticada } from '../../auth/auth.tipos';
 import { CuentaActual, Portal, Public } from '../../auth/decoradores';
+import { LIMITE_PASSWORD_ACTUAL } from './portal.constants';
 import { ActualizarCuentaDto, EliminarCuentaDto } from './cuenta.dto';
 import { CuentaService } from './cuenta.service';
 import {
@@ -55,6 +57,7 @@ export class PortalCuentaController {
     return this.cuentas.obtener(cuenta.id);
   }
 
+  @Throttle(LIMITE_PASSWORD_ACTUAL)
   @Patch('cuenta')
   actualizar(
     @Body() dto: ActualizarCuentaDto,
@@ -64,6 +67,7 @@ export class PortalCuentaController {
     return this.cuentas.actualizar(cuenta, dto, contextoPeticion(req));
   }
 
+  @Throttle(LIMITE_PASSWORD_ACTUAL)
   @HttpCode(204)
   @Delete('cuenta')
   async eliminar(

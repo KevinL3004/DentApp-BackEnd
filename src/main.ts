@@ -11,7 +11,11 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   const port = app.get(ConfigService).get<number>('PORT', 3001);
-  await app.listen(port);
+  const servidor = await app.listen(port);
+  // Detrás de Cloudflare y del balanceador de Render, un keep-alive de Node (5 s) menor que el
+  // suyo provoca 502 intermitentes: se mantiene la conexión más tiempo que los proxies (>60 s).
+  servidor.keepAliveTimeout = 65_000;
+  servidor.headersTimeout = 66_000;
   Logger.log(`DentApp API escuchando en el puerto ${port}`, 'Bootstrap');
 }
 void bootstrap();

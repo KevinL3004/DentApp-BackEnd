@@ -8,6 +8,9 @@ export const RUTA_COOKIE_REFRESH_PORTAL = '/api/v1/portal/auth';
 /** Login del portal: 10/min por IP (además, 10/15 min por identificador en el servicio). */
 export const LIMITE_LOGIN_PORTAL = { default: { limit: 10, ttl: 60_000 } };
 
+/** Rutas que comprueban la contraseña actual: 10/min por IP (además del bloqueo por fallos). */
+export const LIMITE_PASSWORD_ACTUAL = { default: { limit: 10, ttl: 60_000 } };
+
 export const MS_MIN = 60_000;
 export const MS_HORA = 3_600_000;
 export const MS_DIA = 86_400_000;
