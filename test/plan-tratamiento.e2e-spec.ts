@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { cargoIdDeOp } from '../src/common/uuid';
-import { Contexto, crearApp } from './helpers/app';
+import { bearer, Contexto, crearApp } from './helpers/app';
 import {
   api,
   crearPaciente,
@@ -548,40 +548,119 @@ describe('Plan de tratamiento (B2-plan, e2e)', () => {
         await ctx.prisma.planVersion.count({ where: { planId: id } }),
       ).toBe(fin.version);
     });
-    it('fecha futura o doctor ajeno → 422/404; el tope CARGO_TRATAMIENTO_MAXIMO se respeta', async () => {
-      const { id, p } = await aceptado([
-        { catalogoId: resina, precio: '150000.01', precioMotivo: 'Ortodoncia' },
-        { catalogoId: resina },
-      ]);
-      const [grande, normal] = p.lineas;
-      const fut = await api(e, 'doctor').post(
-        `/planes/${id}/lineas/${normal.id}/realizar`,
-        {
-          opId: nuevoId(),
-          versionEsperada: p.version,
-          realizadaEn: '2999-01-01',
-        },
-      );
-      expect(fut.status).toBe(422);
-      const aj = await api(e, 'doctor').post(
-        `/planes/${id}/lineas/${normal.id}/realizar`,
-        {
+    it('fecha futura, anterior a la creación del plan o doctor ajeno → 422/404', async () => {
+      const { id, p } = await aceptado([{ catalogoId: resina }]);
+      const normal = p.lineas[0];
+      const intento = (extra: object) =>
+        api(e, 'doctor').post(`/planes/${id}/lineas/${normal.id}/realizar`, {
           opId: nuevoId(),
           versionEsperada: p.version,
           realizadaEn: hoy(),
-          realizadaPorId: e.b.usuarios.doctor.id,
-        },
-      );
-      expect(aj.status).toBe(404);
-      const tope = await api(e, 'doctor').post(
-        `/planes/${id}/lineas/${grande.id}/realizar`,
-        { opId: nuevoId(), versionEsperada: p.version, realizadaEn: hoy() },
-      );
-      expect(tope.status).toBe(422);
-      expect(cuerpo(tope).codigo).toBe('MONTO_INVALIDO');
+          ...extra,
+        });
+      expect((await intento({ realizadaEn: '2999-01-01' })).status).toBe(422);
+      expect((await intento({ realizadaEn: '2000-01-01' })).status).toBe(422);
       expect(
-        await ctx.prisma.cargo.count({ where: { planLineaId: grande.id } }),
-      ).toBe(0);
+        (await intento({ realizadaPorId: e.b.usuarios.doctor.id })).status,
+      ).toBe(404);
+    });
+    it('el tope CARGO_TRATAMIENTO_MAXIMO se valida al crear/editar líneas y en el catálogo (422)', async () => {
+      const grande = await nuevoPlan('doctor', [
+        { catalogoId: resina, precio: '150000.01', precioMotivo: 'Ortodoncia' },
+      ]);
+      expect(grande.r.status).toBe(422);
+      expect(cuerpo(grande.r).codigo).toBe('MONTO_INVALIDO');
+      const ok = await nuevoPlan('doctor', [
+        { catalogoId: resina, precio: '150000.00', precioMotivo: 'Ortodoncia' },
+      ]);
+      expect(ok.r.status).toBe(201);
+      const p = cuerpo(ok.r);
+      const ed = await api(e, 'doctor').patch(
+        `/planes/${ok.id}/lineas/${p.lineas[0].id}`,
+        { opId: nuevoId(), versionEsperada: p.version, precio: '150000.01' },
+      );
+      expect(ed.status).toBe(422);
+      await api(e, 'doctor')
+        .post('/tratamientos', {
+          nombre: `Caro ${randomUUID()}`,
+          precioSugerido: '150000.01',
+        })
+        .expect(422);
+    });
+    it('cambiar el precio del catálogo no obliga a justificar al editar otra cosa de la línea (RN-PT-01)', async () => {
+      const cat = cuerpo(
+        await api(e, 'doctor')
+          .post('/tratamientos', {
+            nombre: `Corona ${randomUUID()}`,
+            precioSugerido: '500.00',
+          })
+          .expect(201),
+      );
+      const { id, r } = await nuevoPlan('doctor', [
+        { catalogoId: cat.id },
+        {
+          catalogoId: cat.id,
+          precio: '450.00',
+          precioMotivo: 'Convenio',
+        },
+      ]);
+      const p = cuerpo(r);
+      await api(e, 'doctor')
+        .patch(`/tratamientos/${cat.id}`, {
+          versionEsperada: 1,
+          precioSugerido: '600.00',
+        })
+        .expect(200);
+      let v = p.version;
+      for (const l of p.lineas) {
+        const x = cuerpo(
+          await api(e, 'asistente')
+            .patch(`/planes/${id}/lineas/${l.id}`, {
+              opId: nuevoId(),
+              versionEsperada: v,
+              fechaProgramada: '2027-02-01',
+            })
+            .expect(200),
+        );
+        v = x.version;
+      }
+      const x = cuerpo(
+        await api(e, 'asistente').get(`/planes/${id}`).expect(200),
+      );
+      expect(x.lineas.map((l: any) => l.precio)).toEqual(['500.00', '450.00']);
+      // pero cambiar el precio sí requiere gestor
+      await api(e, 'asistente')
+        .patch(`/planes/${id}/lineas/${p.lineas[0].id}`, {
+          opId: nuevoId(),
+          versionEsperada: v,
+          precio: '510.00',
+        })
+        .expect(403);
+    });
+    it('el mismo opId de realizar desde otro dispositivo y otra línea → 409, nunca 500', async () => {
+      const { id, p } = await aceptado([
+        { catalogoId: resina },
+        { catalogoId: endo },
+      ]);
+      const [l1, l2] = p.lineas;
+      const opId = nuevoId();
+      const a = cuerpo(
+        await api(e, 'doctor')
+          .post(`/planes/${id}/lineas/${l1.id}/realizar`, {
+            opId,
+            versionEsperada: p.version,
+            realizadaEn: hoy(),
+          })
+          .expect(200),
+      );
+      const otro = await ctx
+        .http()
+        .post(`/api/v1/planes/${id}/lineas/${l2.id}/realizar`)
+        .set('Authorization', bearer(e.s.doctor))
+        .set('X-Dispositivo-Id', randomUUID())
+        .send({ opId, versionEsperada: a.version, realizadaEn: hoy() });
+      expect(otro.status).toBe(409);
+      expect(cuerpo(otro).codigo).toBe('OP_ID_EN_USO');
     });
     it('el pago de un cargo cuenta en pagado y saldo del plan', async () => {
       const { id, p } = await aceptado([{ catalogoId: endo }]);
@@ -722,6 +801,15 @@ describe('Plan de tratamiento (B2-plan, e2e)', () => {
       });
       expect(aud.some((a) => (a.cambio as any)?.via === 'PDF')).toBe(true);
     });
+  });
+
+  it('el PDF tiene límite propio: 10 por minuto y usuario → 429', async () => {
+    let ultimo = 0;
+    for (let i = 0; i < 11; i++) {
+      ultimo = (await api(e, 'encargada').get(`/planes/${nuevoId()}/pdf`))
+        .status;
+    }
+    expect(ultimo).toBe(429);
   });
 
   it('sin token: 401; roles no permitidos: 403', async () => {

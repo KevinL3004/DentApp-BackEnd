@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '../../generated/prisma/client';
+import type { CatalogoTratamiento } from '../../generated/prisma/client';
 import {
   bloquearClinica,
   codigoPg,
@@ -75,9 +76,11 @@ export class PlanesService {
    * (`CuentaService.resumen`): hasta entonces `pagado` solo cuenta los pagos directos.
    */
   private cubiertoPorAbono(
-    ...contexto: unknown[]
+    db: Tx | PrismaService,
+    clinicaId: string,
+    pacienteId: string,
   ): Promise<Map<string, number> | undefined> {
-    void contexto;
+    void [db, clinicaId, pacienteId];
     return Promise.resolve(undefined);
   }
 
@@ -251,7 +254,12 @@ export class PlanesService {
               }
               planId = (previa.respuesta as { planId: string }).planId;
             } else {
-              planId = await aplicar(tx);
+              try {
+                planId = await aplicar(tx);
+              } catch (e) {
+                // Antes de `conReintento`: su traducción genérica de PK no distingue estos casos.
+                throw this.traducir(e);
+              }
               await tx.syncOperacion.create({
                 data: {
                   clinicaId: actor.clinicaId,
@@ -291,6 +299,17 @@ export class PlanesService {
       }
       if (t.includes('cargo_unico_por_linea')) {
         return errorAgenda(409, 'LINEA_NO_EDITABLE', 'La línea ya tiene cargo');
+      }
+      if (
+        t.includes('cargos_pkey') ||
+        t.includes('planes_tratamiento_pkey') ||
+        t.includes('planes_lineas_pkey')
+      ) {
+        return errorAgenda(
+          409,
+          'OP_ID_EN_USO',
+          'El opId o el id ya se usaron en otra operación',
+        );
       }
     }
     return e;
@@ -385,10 +404,13 @@ export class PlanesService {
       descuento: number;
       precioMotivo: string | null;
     },
+    precargado?: CatalogoTratamiento,
   ) {
-    const cat = await tx.catalogoTratamiento.findFirst({
-      where: { id: catalogoId, clinicaId: actor.clinicaId, borradoEn: null },
-    });
+    const cat =
+      precargado ??
+      (await tx.catalogoTratamiento.findFirst({
+        where: { id: catalogoId, clinicaId: actor.clinicaId, borradoEn: null },
+      }));
     if (!cat) throw noEncontrado();
     if (!cat.activo && actual?.catalogoId !== cat.id) {
       throw errorAgenda(
@@ -405,12 +427,24 @@ export class PlanesService {
     ) {
       throw accionNoPermitida();
     }
+    if (montos.montoCobrar > this.maximoCargo()) {
+      throw errorAgenda(422, 'MONTO_INVALIDO', 'Monto no válido');
+    }
+    // RN-PT-01: al editar, el motivo solo se exige si precio o descuento cambian respecto de la
+    // línea actual (no respecto del precio de catálogo vigente, que puede haber cambiado).
+    const sinCambio =
+      !!actual &&
+      actual.catalogoId === cat.id &&
+      actual.precio === montos.precio &&
+      actual.descuento === montos.descuento;
     const necesitaMotivo =
       montos.precio !== precioCatalogo || montos.descuento > 0;
-    const precioMotivo = necesitaMotivo
-      ? (dto.precioMotivo ?? actual?.precioMotivo ?? null)
-      : null;
-    if (necesitaMotivo && !precioMotivo) {
+    const precioMotivo = sinCambio
+      ? (dto.precioMotivo ?? actual.precioMotivo)
+      : necesitaMotivo
+        ? (dto.precioMotivo ?? actual?.precioMotivo ?? null)
+        : null;
+    if (!sinCambio && necesitaMotivo && !precioMotivo) {
       throw errorAgenda(
         422,
         'MOTIVO_REQUERIDO',
@@ -472,9 +506,27 @@ export class PlanesService {
           throw idInvalido();
         }
         const filas: Prisma.PlanLineaCreateManyInput[] = [];
+        const catalogo = new Map(
+          (
+            await tx.catalogoTratamiento.findMany({
+              where: {
+                clinicaId: actor.clinicaId,
+                borradoEn: null,
+                id: { in: [...new Set(dto.lineas.map((l) => l.catalogoId))] },
+              },
+            })
+          ).map((c) => [c.id, c]),
+        );
         for (const [i, l] of dto.lineas.entries()) {
           const id = l.id ?? uuidv5(dto.opId, `linea:${i}`);
-          const r = await this.resolverLinea(tx, actor, l, l.catalogoId);
+          const r = await this.resolverLinea(
+            tx,
+            actor,
+            l,
+            l.catalogoId,
+            undefined,
+            catalogo.get(l.catalogoId),
+          );
           filas.push({
             id,
             clinicaId: actor.clinicaId,
@@ -861,16 +913,20 @@ export class PlanesService {
     return this.config.getOrThrow<number>('CARGO_TRATAMIENTO_MAXIMO') * 100;
   }
 
-  private async hoy(tx: Tx, clinicaId: string) {
+  /** Rango válido de `realizadaEn`: desde la creación del plan hasta hoy (zona de la clínica). */
+  private async rangoFecha(tx: Tx, clinicaId: string, creadoEn: Date) {
     const c = await tx.clinica.findUniqueOrThrow({
       where: { id: clinicaId },
       select: { zonaHoraria: true },
     });
-    return fechaLocal(Date.now(), c.zonaHoraria);
+    return {
+      hoy: fechaLocal(Date.now(), c.zonaHoraria),
+      desde: fechaLocal(creadoEn.getTime(), c.zonaHoraria),
+    };
   }
 
-  private exigirFecha(f: string, hoy: string) {
-    if (!esFechaValida(f) || f > hoy) {
+  private exigirFecha(f: string, r: { hoy: string; desde: string }) {
+    if (!esFechaValida(f) || f > r.hoy || f < r.desde) {
       throw errorAgenda(422, 'FECHA_INVALIDA', 'Fecha no válida');
     }
     return new Date(`${f}T00:00:00.000Z`);
@@ -915,7 +971,7 @@ export class PlanesService {
         }
         const fecha = this.exigirFecha(
           dto.realizadaEn,
-          await this.hoy(tx, actor.clinicaId),
+          await this.rangoFecha(tx, actor.clinicaId, plan.creadoEn),
         );
         const quien = dto.realizadaPorId ?? plan.doctorTratanteId;
         await exigirDoctor(tx, actor.clinicaId, quien);
@@ -1022,7 +1078,7 @@ export class PlanesService {
         const fecha = dto.realizadaEn
           ? this.exigirFecha(
               dto.realizadaEn,
-              await this.hoy(tx, actor.clinicaId),
+              await this.rangoFecha(tx, actor.clinicaId, plan.creadoEn),
             )
           : null;
         const cambiaFecha =

@@ -8,6 +8,7 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { LimiteUsuarioService } from '../../common/limite-usuario.service';
 import { metaDeRequest } from '../agenda/meta';
 import { PERSONAL } from '../agenda/permisos';
 import type { RequestAutenticada } from '../auth/auth.tipos';
@@ -16,7 +17,10 @@ import { ReportesService } from './reportes.service';
 
 @Controller()
 export class ReportesController {
-  constructor(private readonly reportes: ReportesService) {}
+  constructor(
+    private readonly reportes: ReportesService,
+    private readonly limite: LimiteUsuarioService,
+  ) {}
 
   /** PDF generado al vuelo; nunca se guarda ni se cachea. El nombre del archivo no lleva datos del paciente. */
   @Get('planes/:id/pdf')
@@ -26,6 +30,8 @@ export class ReportesController {
     @Res({ passthrough: true }) res: Response,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
+    // Generar un PDF cuesta CPU: 10 por minuto y usuario.
+    this.limite.consumir('plan-pdf', req.usuario.id, 1, 10, 60_000);
     const pdf = await this.reportes.planPdf(
       req.usuario,
       id,

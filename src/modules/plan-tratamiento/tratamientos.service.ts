@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '../../generated/prisma/client';
 import type { CatalogoTratamiento } from '../../generated/prisma/client';
 import { codigoPg, nombreRestriccion } from '../../common/bloquear-clinica';
@@ -46,11 +47,17 @@ export class TratamientosService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditar: AuditarAgenda,
+    private readonly config: ConfigService,
   ) {}
 
   /** PT-01: precio ≥ 0 con 2 decimales y sin pasar el tope de un cargo de tratamiento no se valida aquí (lo valida realizar). */
   private precio(texto: string): string {
-    return centavosATexto(montoACentavos(texto));
+    return centavosATexto(
+      montoACentavos(
+        texto,
+        this.config.getOrThrow<number>('CARGO_TRATAMIENTO_MAXIMO') * 100,
+      ),
+    );
   }
 
   async listar(actor: UsuarioAutenticado, q: ListarTratamientosDto) {
