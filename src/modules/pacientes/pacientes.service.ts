@@ -24,6 +24,7 @@ import type { UsuarioAutenticado } from '../auth/auth.tipos';
 import { AuditarAgenda } from '../agenda/auditar';
 import { ComandosService, MetaComando } from '../agenda/comando';
 import {
+  accionNoPermitida,
   errorAgenda,
   idInvalido,
   noEncontrado,
@@ -246,6 +247,14 @@ export class PacientesService {
           const data: Prisma.PacienteUncheckedUpdateInput = {};
           const cambiados: string[] = [];
           if (dpiNuevo !== undefined) {
+            // La ASISTENTE solo registra un DPI que no existía; cambiarlo o borrarlo es de DOCTOR/ENCARGADA.
+            if (
+              p.dpiHmac &&
+              dpiHmacNuevo !== p.dpiHmac &&
+              !esGestor(actor.rol)
+            ) {
+              throw accionNoPermitida();
+            }
             if (dpiHmacNuevo) {
               const otro = await tx.paciente.findFirst({
                 where: {
@@ -580,9 +589,18 @@ export class PacientesService {
       if (!REGEX_TELEFONO.test(celular)) {
         throw errorAgenda(422, 'TELEFONO_INVALIDO', 'Teléfono no válido');
       }
-      const dpi = t.dpi === undefined ? null : normalizarDpi(t.dpi);
-      if (t.dpi !== undefined && !dpi) {
-        throw errorAgenda(422, 'DPI_INVALIDO', 'El DPI debe tener 13 dígitos');
+      // undefined = conservar el DPI actual; null = borrarlo; texto = guardarlo.
+      let dpi: string | null | undefined;
+      if (t.dpi === null) dpi = null;
+      else if (t.dpi !== undefined) {
+        dpi = normalizarDpi(t.dpi);
+        if (!dpi) {
+          throw errorAgenda(
+            422,
+            'DPI_INVALIDO',
+            'El DPI debe tener 13 dígitos',
+          );
+        }
       }
       return { ...t, celular, dpi };
     });
@@ -625,16 +643,30 @@ export class PacientesService {
       }
       for (const t of entrada) {
         const tutorId = t.id ?? randomUUID();
-        const dpiCampos = t.dpi
-          ? {
-              dpiHmac: this.hmac(t.dpi),
-              dpiCifrado: cifrarDato(
-                this.claveDatos(),
-                aadTutor(tutorId),
-                t.dpi,
-              ),
-            }
-          : { dpiHmac: null, dpiCifrado: null };
+        const previo = t.id ? actuales.find((x) => x.id === t.id) : undefined;
+        const dpiHmac = t.dpi ? this.hmac(t.dpi) : t.dpi;
+        // La ASISTENTE solo registra un DPI que no existía; cambiarlo o borrarlo es de DOCTOR/ENCARGADA.
+        if (
+          t.dpi !== undefined &&
+          previo?.dpiHmac &&
+          dpiHmac !== previo.dpiHmac &&
+          !esGestor(actor.rol)
+        ) {
+          throw accionNoPermitida();
+        }
+        const dpiCampos =
+          t.dpi === undefined
+            ? {}
+            : t.dpi === null
+              ? { dpiHmac: null, dpiCifrado: null }
+              : {
+                  dpiHmac,
+                  dpiCifrado: cifrarDato(
+                    this.claveDatos(),
+                    aadTutor(tutorId),
+                    t.dpi,
+                  ),
+                };
         const comunes = {
           nombre: t.nombre,
           parentesco: t.parentesco,
