@@ -73,25 +73,35 @@ export class PlanesService {
 
   // ------------------------------------------------------------------ lecturas
 
-  /**
-   * Abonos del paciente aplicados a los cargos del plan (FIFO). Pendiente de B2-cuenta
-   * (`CuentaService.resumen`): hasta entonces `pagado` solo cuenta los pagos directos.
-   */
   /** Reparto FIFO del crédito del paciente (abonos y anticipos aplicados) entre sus cargos: fuente única `CuentaService`. */
-  private async cubiertoPorAbono(
-    db: Tx | PrismaService,
+  async cubiertoPorAbono(
+    db: Tx,
     clinicaId: string,
     pacienteId: string,
   ): Promise<Map<string, number> | undefined> {
-    // Con el cliente raíz, `resumen` abre su propio snapshot; dentro de una transacción usa la del llamador.
-    const tx = db instanceof PrismaService ? undefined : db;
-    return (await this.cuenta.resumen(clinicaId, pacienteId, tx))
+    return (await this.cuenta.resumen(clinicaId, pacienteId, db))
       .cubiertoPorAbono;
   }
 
-  /** Carga planes de la clínica con líneas, cargos y totales. Los ids ajenos se omiten. */
-  async cargarPlanes(
+  /**
+   * Carga planes de la clínica con líneas, cargos y totales. Con el cliente raíz todo se lee en UNA
+   * transacción REPEATABLE READ (cargos, pagos y reparto de abonos del mismo instante); dentro de
+   * un comando usa la transacción del llamador. Los ids ajenos se omiten.
+   */
+  cargarPlanes(
     db: Tx | PrismaService,
+    clinicaId: string,
+    where: Prisma.PlanTratamientoWhereInput,
+  ): Promise<PlanDto[]> {
+    return db instanceof PrismaService
+      ? db.$transaction((tx) => this.cargarPlanesEn(tx, clinicaId, where), {
+          isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        })
+      : this.cargarPlanesEn(db, clinicaId, where);
+  }
+
+  private async cargarPlanesEn(
+    db: Tx,
     clinicaId: string,
     where: Prisma.PlanTratamientoWhereInput,
   ): Promise<PlanDto[]> {
@@ -445,7 +455,9 @@ export class PlanesService {
     const necesitaMotivo =
       montos.precio !== precioCatalogo || montos.descuento > 0;
     const precioMotivo = sinCambio
-      ? (dto.precioMotivo ?? actual.precioMotivo)
+      ? esGestor(actor.rol)
+        ? (dto.precioMotivo ?? actual.precioMotivo)
+        : actual.precioMotivo
       : necesitaMotivo
         ? (dto.precioMotivo ?? actual?.precioMotivo ?? null)
         : null;

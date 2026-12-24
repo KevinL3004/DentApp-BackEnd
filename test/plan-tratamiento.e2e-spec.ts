@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { cargoIdDeOp } from '../src/common/uuid';
+import { PlanesService } from '../src/modules/plan-tratamiento/planes.service';
+import { CuentaService } from '../src/modules/pagos/cuenta.service';
 import { bearer, Contexto, crearApp } from './helpers/app';
 import {
   api,
@@ -619,6 +621,7 @@ describe('Plan de tratamiento (B2-plan, e2e)', () => {
               opId: nuevoId(),
               versionEsperada: v,
               fechaProgramada: '2027-02-01',
+              precioMotivo: 'cambio no autorizado',
             })
             .expect(200),
         );
@@ -628,6 +631,7 @@ describe('Plan de tratamiento (B2-plan, e2e)', () => {
         await api(e, 'asistente').get(`/planes/${id}`).expect(200),
       );
       expect(x.lineas.map((l: any) => l.precio)).toEqual(['500.00', '450.00']);
+      expect(x.lineas[1].precioMotivo).toBe('Convenio');
       // pero cambiar el precio sí requiere gestor
       await api(e, 'asistente')
         .patch(`/planes/${id}/lineas/${p.lineas[0].id}`, {
@@ -732,6 +736,117 @@ describe('Plan de tratamiento (B2-plan, e2e)', () => {
           .expect(200),
       );
       expect(String(cuenta.saldo)).toBe('500.00');
+    });
+    it('dos planes del mismo paciente y un abono: sin doble conteo y totales = estado de cuenta', async () => {
+      const { id: pacienteId } = await crearPaciente(e, 'asistente');
+      const ids: string[] = [];
+      for (const [doc, cat] of [
+        [doctorId(), resina],
+        [e.a.usuarios.doctor2.id, endo],
+      ] as const) {
+        const id = nuevoId();
+        const c = cuerpo(
+          await api(e, 'doctor')
+            .post(`/pacientes/${pacienteId}/planes`, {
+              opId: nuevoId(),
+              id,
+              doctorTratanteId: doc,
+              lineas: [{ catalogoId: cat }],
+            })
+            .expect(201),
+        );
+        const a = cuerpo(
+          await api(e, 'doctor')
+            .post(`/planes/${id}/aceptar`, {
+              opId: nuevoId(),
+              versionEsperada: c.version,
+              medio: 'EN_PERSONA',
+            })
+            .expect(200),
+        );
+        await api(e, 'doctor')
+          .post(`/planes/${id}/lineas/${a.lineas[0].id}/realizar`, {
+            opId: nuevoId(),
+            versionEsperada: a.version,
+            realizadaEn: hoy(),
+          })
+          .expect(200);
+        ids.push(id);
+      }
+      await api(e, 'asistente')
+        .post(`/pacientes/${pacienteId}/abonos`, {
+          opId: nuevoId(),
+          id: nuevoId(),
+          monto: '400.00',
+          pagadoEn: new Date().toISOString(),
+          medio: 'EFECTIVO',
+        })
+        .expect(201);
+      const [t1, t2] = [
+        (await plan(ids[0])).totales,
+        (await plan(ids[1])).totales,
+      ];
+      // FIFO: el abono cubre primero el cargo más antiguo (Q150) y el resto (Q250) el siguiente.
+      expect(t1).toMatchObject({ pagado: '150.00', saldo: '0.00' });
+      expect(t2).toMatchObject({ pagado: '250.00', saldo: '750.00' });
+      const lista = cuerpo(
+        await api(e, 'doctor')
+          .get(`/pacientes/${pacienteId}/planes`)
+          .expect(200),
+      );
+      const suma = lista.reduce(
+        (s: number, p: any) => s + Number(p.totales.saldo),
+        0,
+      );
+      const cuenta = cuerpo(
+        await api(e, 'doctor')
+          .get(`/pacientes/${pacienteId}/estado-cuenta`)
+          .expect(200),
+      );
+      expect(suma.toFixed(2)).toBe(String(cuenta.saldo));
+    });
+    it('cubiertoPorAbono: con la tx del llamador ve sus cambios sin confirmar; sin ella lee un snapshot propio', async () => {
+      const { id: pacienteId } = await crearPaciente(e, 'asistente');
+      const svc = ctx.app.get(PlanesService);
+      const abono = nuevoId();
+      const dentro = await ctx.prisma.$transaction(async (tx) => {
+        await tx.pago.create({
+          data: {
+            id: abono,
+            clinicaId: e.a.clinicaId,
+            pacienteId,
+            monto: '50.00',
+            pagadoEn: new Date(),
+            medio: 'EFECTIVO',
+            registradoPorId: doctorId(),
+          },
+        });
+        await tx.cargo.create({
+          data: {
+            id: nuevoId(),
+            clinicaId: e.a.clinicaId,
+            pacienteId,
+            tipo: 'ANTICIPO',
+            origen: 'PACIENTE_NUEVO',
+            montoSugerido: '200.00',
+            monto: '200.00',
+            generadoPorId: doctorId(),
+          },
+        });
+        return [
+          ...(await svc.cubiertoPorAbono(
+            tx,
+            e.a.clinicaId,
+            pacienteId,
+          ))!.values(),
+        ];
+      });
+      expect(dentro).toEqual([5000]);
+      // ya confirmado, `resumen` sin tx ve lo mismo
+      const fuera = await ctx.app
+        .get(CuentaService)
+        .resumen(e.a.clinicaId, pacienteId);
+      expect([...fuera.cubiertoPorAbono.values()]).toEqual([5000]);
     });
     it('corregir: solo G; con pagos → 409 CARGO_CON_PAGOS; sin pagos anula el cargo y genera otro', async () => {
       const { id, p } = await aceptado([

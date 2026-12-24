@@ -261,6 +261,18 @@ describe('calcularTotales (PT-04)', () => {
     expect(t.pagado).toBe('70.00');
     expect(t.saldo).toBe('30.00');
   });
+  it('un cargo aplicado como abono no suma al saldo ni al pagado', () => {
+    const t = calcularTotales({
+      lineas: [l('REALIZADA', '100.00', '0.00', '100.00')],
+      cargos: [
+        {
+          ...c('k1', '100.00', ['100.00'], 'PAGADO'),
+          aplicadoComoAbonoEn: new Date(),
+        },
+      ],
+    });
+    expect(t).toMatchObject({ pagado: '0.00', saldo: '0.00' });
+  });
   it('un cargo exonerado no suma al saldo ni al pagado', () => {
     const t = calcularTotales({
       lineas: [l('REALIZADA', '100.00', '0.00', '100.00')],

@@ -127,6 +127,8 @@ export interface CargoTotales {
   estado: string;
   monto: Dec;
   pagos: { monto: Dec; anuladoEn: Date | null }[];
+  /** Como `esVigente` de saldo.ts: un cargo aplicado como abono no suma al saldo. */
+  aplicadoComoAbonoEn?: Date | null;
 }
 
 /**
@@ -160,6 +162,7 @@ export function calcularTotales(p: {
   let pagado = 0;
   let cargado = 0;
   for (const c of p.cargos) {
+    if (c.aplicadoComoAbonoEn) continue;
     if (c.estado !== 'PENDIENTE' && c.estado !== 'PAGADO') continue;
     cargado += decimalACentavos(c.monto);
     pagado += c.pagos.reduce(
