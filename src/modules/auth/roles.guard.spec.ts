@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { Rol } from '../../generated/prisma/enums';
 import {
   CLAVE_PASSWORD_TEMPORAL,
+  CLAVE_PORTAL,
   CLAVE_PUBLICO,
   CLAVE_ROLES,
 } from './decoradores';
@@ -12,6 +13,7 @@ import { estadoDeError } from '../../../test/helpers/llamadas';
 function contexto(
   meta: Record<string, unknown>,
   usuario?: { rol: Rol; debeCambiarPassword: boolean },
+  cuenta?: { debeCambiarPassword: boolean },
 ): ExecutionContext {
   const handler = () => undefined;
   const clase = class {};
@@ -21,13 +23,14 @@ function contexto(
   return {
     getHandler: () => handler,
     getClass: () => clase,
-    switchToHttp: () => ({ getRequest: () => ({ usuario }) }),
+    switchToHttp: () => ({ getRequest: () => ({ usuario, cuenta }) }),
     reflector,
   } as unknown as ExecutionContext;
 }
 
 function guardPara(meta: Record<string, unknown>) {
   const reflector = {
+    get: (clave: string) => meta[clave],
     getAllAndOverride: (clave: string) => meta[clave],
   } as unknown as Reflector;
   return new RolesGuard(reflector);
@@ -94,5 +97,52 @@ describe('RolesGuard', () => {
     expect(
       estadoDeError(() => guardPara(meta).canActivate(contexto(meta))),
     ).toBe(401);
+  });
+
+  it('@Portal con cuenta pasa; sin cuenta 401; usuario del personal no cuenta como cuenta', () => {
+    const meta = { [CLAVE_PORTAL]: true };
+    const cuenta = { debeCambiarPassword: false };
+    expect(guardPara(meta).canActivate(contexto(meta, undefined, cuenta))).toBe(
+      true,
+    );
+    expect(
+      estadoDeError(() => guardPara(meta).canActivate(contexto(meta))),
+    ).toBe(401);
+    expect(
+      estadoDeError(() => guardPara(meta).canActivate(contexto(meta, doctor))),
+    ).toBe(401);
+  });
+
+  it('@Portal con contraseña temporal: 403 CAMBIO_PASSWORD_REQUERIDO salvo rutas permitidas', () => {
+    const meta = { [CLAVE_PORTAL]: true };
+    const temporal = { debeCambiarPassword: true };
+    expect(
+      estadoDeError(() =>
+        guardPara(meta).canActivate(contexto(meta, undefined, temporal)),
+      ),
+    ).toBe(403);
+    const permitido = { ...meta, [CLAVE_PASSWORD_TEMPORAL]: true };
+    expect(
+      guardPara(permitido).canActivate(
+        contexto(permitido, undefined, temporal),
+      ),
+    ).toBe(true);
+  });
+
+  it('dos marcas (@Roles y @Portal) o ninguna → 403 (fail secure)', () => {
+    const doble = { [CLAVE_PORTAL]: true, [CLAVE_ROLES]: [Rol.DOCTOR] };
+    expect(
+      estadoDeError(() =>
+        guardPara(doble).canActivate(
+          contexto(doble, doctor, { debeCambiarPassword: false }),
+        ),
+      ),
+    ).toBe(403);
+    const publicoYPortal = { [CLAVE_PORTAL]: true, [CLAVE_PUBLICO]: true };
+    expect(
+      estadoDeError(() =>
+        guardPara(publicoYPortal).canActivate(contexto(publicoYPortal)),
+      ),
+    ).toBe(403);
   });
 });
