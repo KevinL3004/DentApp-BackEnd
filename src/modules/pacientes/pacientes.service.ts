@@ -420,7 +420,7 @@ export class PacientesService {
       pacienteId: id,
       borradoEn: null,
     };
-    const [pasadas, futuras, cargos] = await Promise.all([
+    const [pasadas, futuras, { cargos, cuenta }] = await Promise.all([
       this.prisma.cita.findMany({
         where: { ...base, inicio: { lt: ahora } },
         orderBy: { inicio: 'desc' },
@@ -430,12 +430,9 @@ export class PacientesService {
         where: { ...base, inicio: { gte: ahora } },
         orderBy: { inicio: 'asc' },
       }),
-      this.prisma.cargo.findMany({
-        where: base,
-        include: { pagos: { where: { borradoEn: null } } },
-      }),
+      this.cuenta.instantanea(actor.clinicaId, id),
     ]);
-    const { saldoCentavos } = await this.cuenta.resumen(actor.clinicaId, id);
+    const { saldoCentavos } = cuenta;
     const resp: Record<string, unknown> = {
       paciente: pacienteDto(p),
       esNuevo: p.primeraAtencionEn === null,

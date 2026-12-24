@@ -36,7 +36,11 @@ describe('anticipo aplicado como abono', () => {
       select: { id: true },
     });
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['c1', 'c2'] }, clinicaId: 'cli' },
+      where: {
+        id: { in: ['c1', 'c2'] },
+        clinicaId: 'cli',
+        aplicadoComoAbonoEn: null,
+      },
       data: { aplicadoComoAbonoEn: ahora, version: { increment: 1 } },
     });
   });

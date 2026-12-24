@@ -43,17 +43,43 @@ function generar(rnd: () => number) {
       const estado = ESTADOS[entero(ESTADOS.length)];
       const aplicable = tipo === 'ANTICIPO' || tipo === 'RESERVA';
       return {
-        id: `c${String(i).padStart(3, '0')}`,
+        id: `c${String((i * 7 + 3) % 11).padStart(3, '0')}-${9 - i}`,
         tipo,
         estado,
         monto: q(),
-        creadoEn: new Date(BASE + entero(90) * 86_400_000),
+        creadoEn: new Date(BASE + entero(3) * 86_400_000),
         aplicadoComoAbonoEn: aplicable && rnd() < 0.5 ? new Date(BASE) : null,
         pagos: pagos(),
       };
     },
   );
   return { cargos, abonos: pagos() };
+}
+
+/** Oráculo ingenuo: no usa saldo.ts; todo en números sencillos. */
+function oraculo(cargos: CargoMovimiento[], abonos: PagoMovimiento[]) {
+  const c = (m: { toString(): string }) =>
+    Math.round(parseFloat(m.toString()) * 100);
+  const vivos = (ps: PagoMovimiento[]) =>
+    ps.filter((p) => p.anuladoEn === null).map((p) => c(p.monto));
+  let deuda = 0;
+  let credito = 0;
+  const saldos: { id: string; creadoEn: number; saldo: number }[] = [];
+  for (const g of cargos) {
+    const pagado = vivos(g.pagos).reduce((a, b) => a + b, 0);
+    const abierto = g.estado === 'PENDIENTE' || g.estado === 'PAGADO';
+    if (abierto && g.aplicadoComoAbonoEn) credito += pagado;
+    else if (abierto) {
+      deuda += c(g.monto) - pagado;
+      saldos.push({
+        id: g.id,
+        creadoEn: g.creadoEn.getTime(),
+        saldo: c(g.monto) - pagado,
+      });
+    }
+  }
+  credito += vivos(abonos).reduce((a, b) => a + b, 0);
+  return { saldo: deuda - credito, credito, saldos };
 }
 
 describe('PT-16: la ficha y el estado de cuenta dan el mismo saldo (propiedad)', () => {
@@ -67,6 +93,32 @@ describe('PT-16: la ficha y el estado de cuenta dan el mismo saldo (propiedad)',
       const ultimo = movs.length
         ? movs[movs.length - 1].saldoAcumulado
         : '0.00';
+      // oráculo independiente
+      const o = oraculo(cargos, abonos);
+      expect(r.saldoCentavos).toBe(o.saldo);
+      expect(r.creditoLibreCentavos).toBe(o.credito);
+      const positivos = o.saldos.filter((x) => x.saldo > 0);
+      const sumaCubierto = [...r.cubiertoPorAbono.values()].reduce(
+        (a, b) => a + b,
+        0,
+      );
+      expect(sumaCubierto).toBe(
+        Math.min(
+          o.credito,
+          positivos.reduce((a, x) => a + x.saldo, 0),
+        ),
+      );
+      // FIFO: antigüedad (creadoEn, id); ningún cargo recibe crédito si uno anterior no quedó cubierto del todo
+      positivos.sort(
+        (a, b) => a.creadoEn - b.creadoEn || (a.id < b.id ? -1 : 1),
+      );
+      let hayHueco = false;
+      for (const x of positivos) {
+        const got = r.cubiertoPorAbono.get(x.id) ?? 0;
+        if (hayHueco) expect(got).toBe(0);
+        expect(got).toBeLessThanOrEqual(x.saldo);
+        if (got < x.saldo) hayHueco = true;
+      }
       // ficha.saldo (saldoPaciente) == estadoCuenta.saldo (calcularCuenta y último acumulado)
       expect(centavosATexto(r.saldoCentavos)).toBe(fichaSaldo);
       expect(ultimo).toBe(fichaSaldo);
@@ -81,6 +133,18 @@ describe('PT-16: la ficha y el estado de cuenta dan el mismo saldo (propiedad)',
         creditoLibre(sinRetenido, abonos),
       );
     }
+  });
+});
+
+describe('cuenta sin movimientos', () => {
+  it('saldo 0, sin crédito ni movimientos', () => {
+    const r = calcularCuenta([], []);
+    expect(r).toEqual({
+      saldoCentavos: 0,
+      creditoLibreCentavos: 0,
+      cubiertoPorAbono: new Map(),
+    });
+    expect(armarMovimientos([], [], r.cubiertoPorAbono, true)).toEqual([]);
   });
 });
 

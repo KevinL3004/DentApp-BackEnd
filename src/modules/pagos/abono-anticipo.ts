@@ -29,7 +29,7 @@ export async function marcarAplicadoComoAbono(
   if (cargos.length === 0) return [];
   const ids = cargos.map((c) => c.id);
   await tx.cargo.updateMany({
-    where: { id: { in: ids }, clinicaId },
+    where: { id: { in: ids }, clinicaId, aplicadoComoAbonoEn: null },
     data: { aplicadoComoAbonoEn: ahora, version: { increment: 1 } },
   });
   return ids;

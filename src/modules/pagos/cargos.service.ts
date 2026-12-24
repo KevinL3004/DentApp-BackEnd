@@ -22,7 +22,11 @@ import {
   RegistrarPagoDto,
 } from './pagos.dto';
 import { pagadoVigente, saldoCargo } from './saldo';
-import { exigirReferenciaLibre, validarDatosPago } from './validar-pago';
+import {
+  exigirReferenciaLibre,
+  maximoPagoCentavos,
+  validarDatosPago,
+} from './validar-pago';
 
 type Tx = Prisma.TransactionClient;
 type Ctx = { actor: UsuarioAutenticado; meta: MetaComando };
@@ -36,7 +40,7 @@ export class CargosService {
   ) {}
 
   private maximoCentavos() {
-    return this.config.getOrThrow<number>('PAGO_MONTO_MAXIMO') * 100;
+    return maximoPagoCentavos(this.config);
   }
 
   // ---------- Generación de cargos (la llama CitasService dentro de su transacción) ----------
@@ -391,6 +395,14 @@ export class CargosService {
         const cg = await this.cargar(tx, actor, id);
         if (cg.version !== dto.versionEsperada)
           throw versionDesactualizada(cargoDto(cg, actor.rol));
+        if (cg.aplicadoComoAbonoEn) {
+          // Sus pagos ya son crédito del paciente: exonerarlo los sacaría del saldo.
+          throw errorAgenda(
+            409,
+            'CARGO_CON_PAGOS',
+            'El cobro tiene pagos aplicados como abono',
+          );
+        }
         if (cg.estado !== 'PENDIENTE' || pagadoVigente(cg.pagos) > 0) {
           throw errorAgenda(
             409,

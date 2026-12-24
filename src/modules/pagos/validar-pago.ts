@@ -72,3 +72,8 @@ export async function exigirReferenciaLibre(
       'Esa referencia ya está registrada',
     );
 }
+
+/** Tope por pago en centavos (`PAGO_MONTO_MAXIMO` en quetzales): única definición. */
+export const maximoPagoCentavos = (config: {
+  getOrThrow<T>(clave: string): T;
+}) => config.getOrThrow<number>('PAGO_MONTO_MAXIMO') * 100;

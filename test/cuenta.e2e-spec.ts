@@ -10,7 +10,7 @@ import { ALMACEN_OBJETOS } from '../src/modules/archivos/almacen-objetos';
 import { PasswordService } from '../src/modules/auth/password.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import {
-  api,
+  api as apiBase,
   crearPaciente,
   cuerpo,
   Entorno,
@@ -18,7 +18,17 @@ import {
   prepararEntorno,
 } from './helpers/agenda';
 import { AlmacenFalso } from './helpers/almacen-falso';
-import { bearer, Contexto } from './helpers/app';
+import { bearer, Contexto, ipNueva } from './helpers/app';
+
+/** Abonos: límite de 10/min por usuario e IP (a propósito); cada prueba usa su usuario y una IP nueva por petición. */
+const api = (e: Entorno, quien: keyof Entorno['s']) => {
+  const b = apiBase(e, quien);
+  return {
+    get: (ruta: string) => b.get(ruta).set('X-Forwarded-For', ipNueva()),
+    post: (ruta: string, cuerpo?: object) =>
+      b.post(ruta, cuerpo).set('X-Forwarded-For', ipNueva()),
+  };
+};
 
 describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2e)', () => {
   let ctx: Contexto;
@@ -131,7 +141,8 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
       for (const quien of ['doctor', 'encargada', 'asistente'] as const) {
         const r = await api(e, quien).post(
           `/pacientes/${id}/abonos`,
-          abonoDto(),
+          // Decisión de Kevin: la ASISTENTE registra abonos de cualquier monto (solo el tope por pago).
+          abonoDto({ monto: '20000.00' }),
         );
         expect(r.status).toBe(201);
       }
@@ -154,6 +165,7 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
       const dto = abonoDto({ medio: 'TRANSFERENCIA', referencia: ref() });
       const r = await api(e, 'asistente').post(`/pacientes/${id}/abonos`, dto);
       expect(r.status).toBe(201);
+      expect(r.headers['cache-control']).toBe('no-store');
       const p = cuerpo(r).entidades.pagos[0];
       expect(p).toMatchObject({
         id: dto.id,
@@ -209,8 +221,12 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
 
     it('validaciones: monto > 0 y ≤ tope por pago, formato, fecha, referencia, duplicada', async () => {
       const id = await nuevoPaciente();
+      let nPost = 0;
       const post = (x: Record<string, unknown>) =>
-        api(e, 'doctor').post(`/pacientes/${id}/abonos`, abonoDto(x));
+        api(e, nPost++ < 5 ? 'doctor2' : 'encargada').post(
+          `/pacientes/${id}/abonos`,
+          abonoDto(x),
+        );
       expect(cuerpo(await post({ monto: '0.00' })).codigo).toBe(
         'MONTO_INVALIDO',
       );
@@ -249,11 +265,12 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
       const ajeno = (await crearPaciente(e, 'otro')).id;
       const dto = abonoDto();
       expect(
-        (await api(e, 'doctor').post(`/pacientes/${ajeno}/abonos`, dto)).status,
+        (await api(e, 'encargada').post(`/pacientes/${ajeno}/abonos`, dto))
+          .status,
       ).toBe(404);
       expect(
         (
-          await api(e, 'doctor').post(
+          await api(e, 'encargada').post(
             `/pacientes/${randomUUID()}/abonos`,
             abonoDto(),
           )
@@ -300,6 +317,7 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
       // deuda: (200 + 300) − crédito (200 + 100) = 200
       const r = await api(e, 'doctor').get(`/pacientes/${id}/estado-cuenta`);
       expect(r.status).toBe(200);
+      expect(r.headers['cache-control']).toBe('no-store');
       const b = cuerpo(r);
       expect(b.saldo).toBe('200.00');
       expect(b.retenido).toBe('200.00');
@@ -459,7 +477,7 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
         .jpeg()
         .toBuffer();
     const subir = (
-      quien: 'doctor' | 'asistente' | 'otro' | 'admin',
+      quien: 'doctor' | 'encargada' | 'asistente' | 'otro' | 'admin',
       pagoId: string,
       buf: Buffer,
       nombre = 'c.jpg',
@@ -476,6 +494,13 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
       const p = await pago(id, c, '100.00');
       const r = await subir('asistente', p, await imagen());
       expect(r.status).toBe(201);
+      expect(r.headers['cache-control']).toBe('no-store');
+      // ya tiene comprobante: ASISTENTE no lo reemplaza; DOCTOR/ENCARGADA sí
+      const rep = await subir('asistente', p, await imagen());
+      expect(rep.status).toBe(403);
+      expect(cuerpo(rep).codigo).toBe('ACCION_NO_PERMITIDA');
+      const reemplazo = await subir('encargada', p, await imagen());
+      expect(reemplazo.status).toBe(201);
       const { comprobanteArchivoId } = cuerpo(r);
       const a = await ctx.prisma.archivo.findUniqueOrThrow({
         where: { id: comprobanteArchivoId },
@@ -490,7 +515,8 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
       expect(
         (await ctx.prisma.pago.findUniqueOrThrow({ where: { id: p } }))
           .comprobanteArchivoId,
-      ).toBe(a.id);
+      ).toBe(cuerpo(reemplazo).comprobanteArchivoId);
+      expect(a.borradoEn).toBeNull();
       // abono (sin cargo) también admite comprobante; el reemplazo conserva el previo
       const ab = await pago(id, null, '30.00');
       const r1 = await subir('doctor', ab, await imagen());
@@ -585,6 +611,55 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
       expect(await ctx.prisma.pago.count({ where: { id: { in: ids } } })).toBe(
         0,
       );
+    });
+  });
+
+  describe('integridad y límites', () => {
+    it('un cargo aplicado como abono no se puede exonerar (409 CARGO_CON_PAGOS)', async () => {
+      const id = await nuevoPaciente();
+      const c = await cargo(id, {
+        tipo: 'RESERVA',
+        estado: 'PENDIENTE',
+        monto: '200.00',
+        aplicado: true,
+      });
+      await pago(id, c, '50.00');
+      const r = await api(e, 'doctor').post(`/cargos/${c}/exonerar`, {
+        opId: nuevoId(),
+        versionEsperada: 1,
+        motivo: 'prueba',
+      });
+      expect(r.status).toBe(409);
+      expect(cuerpo(r).codigo).toBe('CARGO_CON_PAGOS');
+      const fila = await ctx.prisma.cargo.findUniqueOrThrow({
+        where: { id: c },
+      });
+      expect(fila.estado).toBe('PENDIENTE');
+    });
+
+    it('un cargo con pagos vigentes no se puede exonerar ni anular por la API', async () => {
+      const id = await nuevoPaciente();
+      const c = await cargo(id, { monto: '100.00' });
+      await pago(id, c, '40.00');
+      const r = await api(e, 'doctor').post(`/cargos/${c}/exonerar`, {
+        opId: nuevoId(),
+        versionEsperada: 1,
+        motivo: 'prueba',
+      });
+      expect(r.status).toBe(409);
+    });
+
+    it('los abonos tienen límite de frecuencia por usuario (429 a partir del 11.º por minuto)', async () => {
+      const id = await nuevoPaciente();
+      const estados: number[] = [];
+      for (let i = 0; i < 10; i++) {
+        const r = await apiBase(e, 'asistente')
+          .post(`/pacientes/${id}/abonos`, abonoDto({ monto: '1.00' }))
+          .set('X-Forwarded-For', ipNueva());
+        estados.push(r.status);
+      }
+      expect(estados.filter((s) => s === 201).length).toBeLessThanOrEqual(10);
+      expect(estados).toContain(429);
     });
   });
 });

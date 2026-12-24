@@ -8,7 +8,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
 import { AuditarAgenda } from '../agenda/auditar';
 import { ComandosService, MetaComando } from '../agenda/comando';
-import { idInvalido, noEncontrado, errorAgenda } from '../agenda/errores';
+import {
+  accionNoPermitida,
+  errorAgenda,
+  idInvalido,
+  noEncontrado,
+} from '../agenda/errores';
 import { datosDe } from '../agenda/meta';
 import { esGestor } from '../agenda/permisos';
 import { exigirPaciente } from '../agenda/referencias';
@@ -17,13 +22,12 @@ import type { MetaAuditoria } from '../archivos/archivos.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { armarMovimientos } from './estado-cuenta';
 import { RegistrarPagoDto } from './pagos.dto';
+import { calcularCuenta, totalRetenido } from './saldo';
 import {
-  calcularCuenta,
-  ResumenCuenta,
-  saldoPaciente,
-  totalRetenido,
-} from './saldo';
-import { exigirReferenciaLibre, validarDatosPago } from './validar-pago';
+  exigirReferenciaLibre,
+  maximoPagoCentavos,
+  validarDatosPago,
+} from './validar-pago';
 
 type Tx = Prisma.TransactionClient;
 
@@ -46,7 +50,7 @@ export class CuentaService {
     private readonly config: ConfigService,
   ) {}
 
-  private async cargarCuenta(
+  private async leerCuenta(
     db: Tx | PrismaService,
     clinicaId: string,
     pacienteId: string,
@@ -63,18 +67,30 @@ export class CuentaService {
     return { cargos, abonos };
   }
 
+  /** Cargos, abonos y cuenta calculada de UN snapshot (REPEATABLE READ si no se da `tx`): ficha, perfil y estado de cuenta no mezclan lecturas de momentos distintos. */
+  async instantanea(clinicaId: string, pacienteId: string, tx?: Tx) {
+    const leer = async (db: Tx) => {
+      const { cargos, abonos } = await this.leerCuenta(
+        db,
+        clinicaId,
+        pacienteId,
+      );
+      return { cargos, abonos, cuenta: calcularCuenta(cargos, abonos) };
+    };
+    return tx
+      ? leer(tx)
+      : this.prisma.$transaction(leer, {
+          isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        });
+  }
+
   /** Saldo (positivo = debe), crédito libre y reparto FIFO del crédito. Fuente única para ficha, plan y estado de cuenta. */
   async resumen(
     clinicaId: string,
     pacienteId: string,
     tx?: Tx,
   ): Promise<ResumenCuentaPaciente> {
-    const { cargos, abonos } = await this.cargarCuenta(
-      tx ?? this.prisma,
-      clinicaId,
-      pacienteId,
-    );
-    return calcularCuenta(cargos, abonos);
+    return (await this.instantanea(clinicaId, pacienteId, tx)).cuenta;
   }
 
   /** `POST /pacientes/:id/abonos`: pago sin cargo (crédito del paciente). Mismas validaciones que un pago; sin tope por saldo. */
@@ -107,7 +123,7 @@ export class CuentaService {
         await exigirPaciente(tx, actor.clinicaId, pacienteId);
         const { centavos, pagadoEn, referencia } = validarDatosPago(
           dto,
-          this.config.getOrThrow<number>('PAGO_MONTO_MAXIMO') * 100,
+          maximoPagoCentavos(this.config),
         );
         await exigirReferenciaLibre(tx, actor.clinicaId, dto.medio, referencia);
         await tx.pago.create({
@@ -147,13 +163,13 @@ export class CuentaService {
     pacienteId: string,
     meta: MetaAuditoria,
   ) {
-    await exigirPaciente(this.prisma, actor.clinicaId, pacienteId);
-    const { cargos, abonos } = await this.cargarCuenta(
-      this.prisma,
-      actor.clinicaId,
-      pacienteId,
+    const { cargos, abonos, cuenta } = await this.prisma.$transaction(
+      async (tx) => {
+        await exigirPaciente(tx, actor.clinicaId, pacienteId);
+        return this.instantanea(actor.clinicaId, pacienteId, tx);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
-    const r: ResumenCuenta = calcularCuenta(cargos, abonos);
     const g = esGestor(actor.rol);
     await this.auditoria.registrar({
       clinicaId: actor.clinicaId,
@@ -164,8 +180,8 @@ export class CuentaService {
       ...meta,
     });
     return {
-      movimientos: armarMovimientos(cargos, abonos, r.cubiertoPorAbono, g),
-      saldo: centavosATexto(saldoPaciente(cargos, abonos)),
+      movimientos: armarMovimientos(cargos, abonos, cuenta.cubiertoPorAbono, g),
+      saldo: centavosATexto(cuenta.saldoCentavos),
       ...(g ? { retenido: centavosATexto(totalRetenido(cargos)) } : {}),
     };
   }
@@ -183,9 +199,13 @@ export class CuentaService {
       select: {
         pacienteId: true,
         anuladoEn: true,
+        comprobanteArchivoId: true,
       },
     });
     if (!pago) throw noEncontrado();
+    if (pago.comprobanteArchivoId && !esGestor(actor.rol)) {
+      throw accionNoPermitida();
+    }
     if (pago.anuladoEn) {
       throw errorAgenda(
         409,
@@ -215,6 +235,9 @@ export class CuentaService {
             'TRANSICION_INVALIDA',
             'El pago está anulado y no admite comprobante',
           );
+        }
+        if (actual.comprobanteArchivoId && !esGestor(actor.rol)) {
+          throw accionNoPermitida();
         }
         const p = await tx.pago.update({
           where: { id: pagoId, clinicaId: actor.clinicaId },

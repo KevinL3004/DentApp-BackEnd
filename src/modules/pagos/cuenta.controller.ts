@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
@@ -9,6 +10,7 @@ import {
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { LimiteUsuarioService } from '../../common/limite-usuario.service';
 import { metaDeRequest } from '../agenda/meta';
 import { PERSONAL } from '../agenda/permisos';
@@ -28,11 +30,14 @@ export class CuentaController {
 
   @Post('pacientes/:id/abonos')
   @Roles(...PERSONAL)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } }) // por IP: la clínica comparte red; el tope por usuario es 10/min
+  @Header('Cache-Control', 'no-store')
   abonar(
     @Req() req: RequestAutenticada,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: RegistrarPagoDto,
   ) {
+    this.limite.consumir('abono', req.usuario.id, 1, 10, 60_000);
     return this.servicio.registrarAbono(
       req.usuario,
       id,
@@ -43,6 +48,7 @@ export class CuentaController {
 
   @Get('pacientes/:id/estado-cuenta')
   @Roles(...PERSONAL)
+  @Header('Cache-Control', 'no-store')
   estadoCuenta(
     @Req() req: RequestAutenticada,
     @Param('id', ParseUUIDPipe) id: string,
@@ -53,6 +59,7 @@ export class CuentaController {
 
   @Post('pagos/:id/comprobante')
   @Roles(...PERSONAL)
+  @Header('Cache-Control', 'no-store')
   @UseInterceptors(SubidaImagenInterceptor)
   comprobante(
     @Req() req: RequestAutenticada,
