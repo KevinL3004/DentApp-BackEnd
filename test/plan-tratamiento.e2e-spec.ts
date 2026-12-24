@@ -690,6 +690,49 @@ describe('Plan de tratamiento (B2-plan, e2e)', () => {
         saldo: '700.00',
       });
     });
+    it('un abono cubre el plan (FIFO) y corregir un cargo cubierto por abono no lo bloquea ni pierde dinero', async () => {
+      const { id, pacienteId, p } = await aceptado([{ catalogoId: endo }]);
+      const l = p.lineas[0];
+      const r = cuerpo(
+        await api(e, 'doctor')
+          .post(`/planes/${id}/lineas/${l.id}/realizar`, {
+            opId: nuevoId(),
+            versionEsperada: p.version,
+            realizadaEn: hoy(),
+          })
+          .expect(200),
+      );
+      await api(e, 'asistente')
+        .post(`/pacientes/${pacienteId}/abonos`, {
+          opId: nuevoId(),
+          id: nuevoId(),
+          monto: '400.00',
+          pagadoEn: new Date().toISOString(),
+          medio: 'EFECTIVO',
+        })
+        .expect(201);
+      let t = (await plan(id)).totales;
+      expect(t).toMatchObject({ pagado: '400.00', saldo: '600.00' });
+      const c = cuerpo(
+        await api(e, 'doctor')
+          .post(`/planes/${id}/lineas/${l.id}/corregir`, {
+            opId: nuevoId(),
+            versionEsperada: r.version,
+            motivo: 'Ajuste',
+            montoCobrar: '900.00',
+          })
+          .expect(200),
+      );
+      expect(c.totales).toMatchObject({ pagado: '400.00', saldo: '500.00' });
+      t = (await plan(id)).totales;
+      expect(t.saldo).toBe('500.00');
+      const cuenta = cuerpo(
+        await api(e, 'doctor')
+          .get(`/pacientes/${pacienteId}/estado-cuenta`)
+          .expect(200),
+      );
+      expect(String(cuenta.saldo)).toBe('500.00');
+    });
     it('corregir: solo G; con pagos → 409 CARGO_CON_PAGOS; sin pagos anula el cargo y genera otro', async () => {
       const { id, p } = await aceptado([
         { catalogoId: resina },

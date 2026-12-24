@@ -11,4 +11,13 @@ export interface UsuarioAutenticado {
   debeCambiarPassword: boolean;
 }
 
+/** Lo que el guard pone en `req.cuenta` en rutas `@Portal()`: la cuenta de paciente (sin clínica). */
+export interface CuentaAutenticada {
+  id: string;
+  sesionId: string;
+  cliente: Cliente;
+  debeCambiarPassword: boolean;
+}
+
 export type RequestAutenticada = Request & { usuario: UsuarioAutenticado };
+export type RequestPortal = Request & { cuenta: CuentaAutenticada };

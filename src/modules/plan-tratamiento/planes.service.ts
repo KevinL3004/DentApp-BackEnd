@@ -27,6 +27,7 @@ import {
 } from '../agenda/errores';
 import { esGestor } from '../agenda/permisos';
 import { exigirDoctor, exigirPaciente } from '../agenda/referencias';
+import { CuentaService } from '../pagos/cuenta.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
 import { planDto, type CargoConPagos, type PlanDto } from './plan-mapeo';
@@ -67,6 +68,7 @@ export class PlanesService {
     private readonly auditar: AuditarAgenda,
     private readonly auditoria: AuditoriaService,
     private readonly config: ConfigService,
+    private readonly cuenta: CuentaService,
   ) {}
 
   // ------------------------------------------------------------------ lecturas
@@ -75,13 +77,16 @@ export class PlanesService {
    * Abonos del paciente aplicados a los cargos del plan (FIFO). Pendiente de B2-cuenta
    * (`CuentaService.resumen`): hasta entonces `pagado` solo cuenta los pagos directos.
    */
-  private cubiertoPorAbono(
+  /** Reparto FIFO del crédito del paciente (abonos y anticipos aplicados) entre sus cargos: fuente única `CuentaService`. */
+  private async cubiertoPorAbono(
     db: Tx | PrismaService,
     clinicaId: string,
     pacienteId: string,
   ): Promise<Map<string, number> | undefined> {
-    void [db, clinicaId, pacienteId];
-    return Promise.resolve(undefined);
+    // Con el cliente raíz, `resumen` abre su propio snapshot; dentro de una transacción usa la del llamador.
+    const tx = db instanceof PrismaService ? undefined : db;
+    return (await this.cuenta.resumen(clinicaId, pacienteId, tx))
+      .cubiertoPorAbono;
   }
 
   /** Carga planes de la clínica con líneas, cargos y totales. Los ids ajenos se omiten. */
