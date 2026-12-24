@@ -248,11 +248,8 @@ export class PacientesService {
           const cambiados: string[] = [];
           if (dpiNuevo !== undefined) {
             // La ASISTENTE solo registra un DPI que no existía; cambiarlo o borrarlo es de DOCTOR/ENCARGADA.
-            if (
-              p.dpiHmac &&
-              dpiHmacNuevo !== p.dpiHmac &&
-              !esGestor(actor.rol)
-            ) {
+            // Siempre 403, aunque coincida: 200 vs 403 sería un oráculo del DPI.
+            if (p.dpiHmac && !esGestor(actor.rol)) {
               throw accionNoPermitida();
             }
             if (dpiHmacNuevo) {
@@ -635,7 +632,12 @@ export class PacientesService {
       if (entrada.some((t) => t.id && !ids.has(t.id))) throw noEncontrado();
       const conservar = new Set(entrada.flatMap((t) => (t.id ? [t.id] : [])));
       const ahora = new Date();
-      for (const t of actuales.filter((x) => !conservar.has(x.id))) {
+      const retirados = actuales.filter((x) => !conservar.has(x.id));
+      // Un no gestor no retira tutores con DPI (evita borrarlo omitiendo el tutor y recrearlo).
+      if (!esGestor(actor.rol) && retirados.some((x) => x.dpiHmac)) {
+        throw accionNoPermitida();
+      }
+      for (const t of retirados) {
         await tx.tutorPaciente.update({
           where: { id: t.id },
           data: { borradoEn: ahora },
@@ -646,12 +648,7 @@ export class PacientesService {
         const previo = t.id ? actuales.find((x) => x.id === t.id) : undefined;
         const dpiHmac = t.dpi ? this.hmac(t.dpi) : t.dpi;
         // La ASISTENTE solo registra un DPI que no existía; cambiarlo o borrarlo es de DOCTOR/ENCARGADA.
-        if (
-          t.dpi !== undefined &&
-          previo?.dpiHmac &&
-          dpiHmac !== previo.dpiHmac &&
-          !esGestor(actor.rol)
-        ) {
+        if (t.dpi !== undefined && previo?.dpiHmac && !esGestor(actor.rol)) {
           throw accionNoPermitida();
         }
         const dpiCampos =

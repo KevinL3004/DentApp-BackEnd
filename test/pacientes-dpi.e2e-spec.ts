@@ -100,6 +100,26 @@ describe('DPI: ASISTENTE no cambia ni borra un DPI existente (e2e)', () => {
       expect(despues.version).toBe(antes.version);
     });
 
+    it('la ASISTENTE con el mismo DPI recibe 403 y el reintento con el mismo opId repite el 403', async () => {
+      const id = await paciente();
+      const dpi = dpiAleatorio();
+      await editar('doctor', id, 1, dpi).expect(200);
+      const opId = nuevoId();
+      const cuerpoPeticion = { opId, versionEsperada: 2, dpi };
+      const a = await api(e, 'asistente').patch(
+        `/pacientes/${id}`,
+        cuerpoPeticion,
+      );
+      const b = await api(e, 'asistente').patch(
+        `/pacientes/${id}`,
+        cuerpoPeticion,
+      );
+      for (const r of [a, b]) {
+        expect(r.status).toBe(403);
+        expect(cuerpo(r).codigo).toBe('ACCION_NO_PERMITIDA');
+      }
+    });
+
     it('la ASISTENTE puede editar otros campos sin tocar el DPI', async () => {
       const id = await paciente();
       await editar('doctor', id, 1, dpiAleatorio()).expect(200);
@@ -162,7 +182,38 @@ describe('DPI: ASISTENTE no cambia ni borra un DPI existente (e2e)', () => {
       await tutoresPut('asistente', id, 2, [tutor({ id: t.id, dpi })]).expect(
         200,
       );
-      expect((await tutorDe(id)).dpiHmac).not.toBeNull();
+      const perfil = cuerpo(
+        await api(e, 'doctor').get(`/pacientes/${id}/perfil`).expect(200),
+      );
+      expect(perfil.tutores[0].dpi).toBe(dpi);
+    });
+
+    it('la ASISTENTE con el mismo DPI del tutor recibe 403 (sin oráculo)', async () => {
+      const { id, dpi, t } = await conTutorConDpi();
+      const r = await tutoresPut('asistente', id, 2, [
+        tutor({ id: t.id, dpi }),
+      ]);
+      expect(r.status).toBe(403);
+      expect(cuerpo(r).codigo).toBe('ACCION_NO_PERMITIDA');
+    });
+
+    it('la ASISTENTE no retira un tutor con DPI (403, nada cambia) pero sí uno sin DPI', async () => {
+      const { id, t } = await conTutorConDpi();
+      const r = await tutoresPut('asistente', id, 2, [
+        tutor({ nombre: 'Otra' }),
+      ]);
+      expect(r.status).toBe(403);
+      expect(cuerpo(r).codigo).toBe('ACCION_NO_PERMITIDA');
+      const tras = await tutorDe(id);
+      expect(tras.id).toBe(t.id);
+      expect(tras.dpiHmac).toBe(t.dpiHmac);
+      expect((await fila(id)).version).toBe(2);
+      const id2 = await paciente();
+      await tutoresPut('asistente', id2, 1, [tutor()]).expect(200);
+      await tutoresPut('asistente', id2, 2, [
+        tutor({ nombre: 'Nueva', dpi: dpiAleatorio() }),
+      ]).expect(200);
+      expect((await tutorDe(id2)).nombre).toBe('Nueva');
     });
 
     it('la ASISTENTE no cambia ni borra el DPI de un tutor (403) y queda igual', async () => {
