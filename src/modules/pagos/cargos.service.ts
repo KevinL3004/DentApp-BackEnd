@@ -22,8 +22,8 @@ import {
   RegistrarPagoDto,
 } from './pagos.dto';
 import { pagadoVigente, saldoCargo } from './saldo';
+import { exigirReferenciaLibre, validarDatosPago } from './validar-pago';
 
-const MS_DIA = 86_400_000;
 type Tx = Prisma.TransactionClient;
 type Ctx = { actor: UsuarioAutenticado; meta: MetaComando };
 
@@ -459,36 +459,10 @@ export class CargosService {
             'El cobro ya no admite pagos',
           );
         }
-        const centavos = montoACentavos(dto.monto, this.maximoCentavos());
-        if (centavos <= 0)
-          throw errorAgenda(
-            422,
-            'MONTO_INVALIDO',
-            'El monto debe ser mayor que cero',
-          );
-        const pagadoEn = new Date(dto.pagadoEn);
-        const ahora = Date.now();
-        if (
-          pagadoEn.getTime() < ahora - 60 * MS_DIA ||
-          pagadoEn.getTime() > ahora + 5 * 60_000
-        ) {
-          throw errorAgenda(
-            422,
-            'FECHA_PAGO_INVALIDA',
-            'Fecha de pago fuera de rango',
-          );
-        }
-        let referencia: string | null = null;
-        if (dto.medio !== 'EFECTIVO') {
-          if (!dto.referencia)
-            throw errorAgenda(
-              422,
-              'REFERENCIA_REQUERIDA',
-              'Falta la referencia o boleta',
-            );
-        }
-        if (dto.referencia)
-          referencia = dto.referencia.replace(/\s+/g, '').toUpperCase();
+        const { centavos, pagadoEn, referencia } = validarDatosPago(
+          dto,
+          this.maximoCentavos(),
+        );
         const saldo = saldoCargo(cg.monto, cg.pagos);
         if (centavos > saldo && !esGestor(actor.rol)) {
           throw errorAgenda(
@@ -497,24 +471,7 @@ export class CargosService {
             'El monto excede el saldo del cobro',
           );
         }
-        if (dto.medio !== 'EFECTIVO' && referencia) {
-          const dup = await tx.pago.findFirst({
-            where: {
-              clinicaId: actor.clinicaId,
-              medio: dto.medio,
-              referencia,
-              anuladoEn: null,
-              borradoEn: null,
-            },
-            select: { id: true },
-          });
-          if (dup)
-            throw errorAgenda(
-              409,
-              'REFERENCIA_DUPLICADA',
-              'Esa referencia ya está registrada',
-            );
-        }
+        await exigirReferenciaLibre(tx, actor.clinicaId, dto.medio, referencia);
         await tx.pago.create({
           data: {
             id: dto.id,

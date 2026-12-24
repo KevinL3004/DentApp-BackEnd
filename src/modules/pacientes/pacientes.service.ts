@@ -33,7 +33,8 @@ import { cargoDto, citaDto, pacienteDto } from '../agenda/mapeo';
 import { datosDe } from '../agenda/meta';
 import { esGestor, exigirOperacion } from '../agenda/permisos';
 import { exigirEntradaCatalogo, exigirPaciente } from '../agenda/referencias';
-import { saldoPaciente, totalRetenido } from '../pagos/saldo';
+import { CuentaService } from '../pagos/cuenta.service';
+import { totalRetenido } from '../pagos/saldo';
 import { ArchivosService } from '../archivos/archivos.service';
 import type { MetaAuditoria } from '../archivos/archivos.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -58,6 +59,7 @@ export class PacientesService {
     private readonly auditar: AuditarAgenda,
     private readonly auditoria: AuditoriaService,
     private readonly archivos: ArchivosService,
+    private readonly cuenta: CuentaService,
     private readonly config: ConfigService,
   ) {}
 
@@ -433,7 +435,7 @@ export class PacientesService {
         include: { pagos: { where: { borradoEn: null } } },
       }),
     ]);
-    const saldo = saldoPaciente(cargos);
+    const { saldoCentavos } = await this.cuenta.resumen(actor.clinicaId, id);
     const resp: Record<string, unknown> = {
       paciente: pacienteDto(p),
       esNuevo: p.primeraAtencionEn === null,
@@ -443,7 +445,7 @@ export class PacientesService {
       cargosPendientes: cargos
         .filter((c) => c.estado === 'PENDIENTE')
         .map((c) => cargoDto(c, actor.rol)),
-      saldo: centavosATexto(saldo),
+      saldo: centavosATexto(saldoCentavos),
     };
     if (esGestor(actor.rol))
       resp.retenido = centavosATexto(totalRetenido(cargos));
@@ -497,7 +499,7 @@ export class PacientesService {
       pacienteId: id,
       borradoEn: null,
     };
-    const [clinica, tutores, historia, cargos, planesActivos] =
+    const [clinica, tutores, historia, resumenCuenta, planesActivos] =
       await Promise.all([
         this.prisma.clinica.findUniqueOrThrow({
           where: { id: actor.clinicaId },
@@ -511,10 +513,7 @@ export class PacientesService {
           where: base,
           select: { alertas: true },
         }),
-        this.prisma.cargo.findMany({
-          where: base,
-          include: { pagos: { where: { borradoEn: null } } },
-        }),
+        this.cuenta.resumen(actor.clinicaId, id),
         this.prisma.planTratamiento.count({
           where: { ...base, estado: 'ACEPTADO' },
         }),
@@ -559,7 +558,7 @@ export class PacientesService {
         })),
       alertas,
       resumen: {
-        saldo: centavosATexto(saldoPaciente(cargos)),
+        saldo: centavosATexto(resumenCuenta.saldoCentavos),
         planesActivos,
       },
     };
