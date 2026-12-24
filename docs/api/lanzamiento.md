@@ -113,6 +113,8 @@ creditoLibre = Σ pagos vigentes con cargoId null
 saldo        = Σ_{vigente(c)} (c.monto − pagos vigentes de c) − creditoLibre
 ```
 `aplicarCreditosFifo` reparte el crédito del más antiguo al más nuevo (`cubiertoPorAbono`). `RETENIDO` nunca es abono. `ficha.saldo == estadoCuenta.saldo` (prueba de propiedad).
+**Formatos del estado de cuenta (B2)**: `movimientos` va en orden cronológico (cargo antes que pago, luego id) y el último `saldoAcumulado` es `saldo`. `estado`: del cargo (`PENDIENTE|PAGADO|ANULADO|EXONERADO|RETENIDO`) o `APLICADO_COMO_ABONO` (anticipo/reserva aplicado); de un pago/abono: `VIGENTE|ANULADO` (el estado del cargo si éste no es vigente). Los pagos de un anticipo aplicado salen como `tipo: ABONO` con `cargoTipo`; los abonos sin cargo, `ABONO` sin `cargoTipo`. `motivos` (solo G) es un objeto `{ ajuste?, exoneracion?, anulacion? }`. `cubiertoPorAbono` solo en cargos con crédito FIFO > 0. Los abonos solo se crean por REST: el push de sync los rechaza. `POST /pagos/:id/comprobante` no borra el comprobante anterior (evidencia); bitácora `PAGO_COMPROBANTE_ADJUNTADO` con `archivoAnteriorId`.
+
 `aplicadoComoAbonoEn` se fija al ATENDER una cita con `ANTICIPO`/`RESERVA` con pagos, o cuando la **clínica** cancela una cita con reserva/anticipo pagado; se limpia si `corregir-estado` saca la cita de ese estado.
 
 ## 6. Agenda: SOLICITADA, reserva y cancelación — B4

@@ -170,7 +170,7 @@ export class CuentaService {
     };
   }
 
-  /** `POST /pagos/:id/comprobante`: adjunta (o reemplaza) la imagen del comprobante de un pago de la clínica. */
+  /** `POST /pagos/:id/comprobante`: adjunta la imagen del comprobante de un pago de la clínica; al reemplazar se conserva el archivo anterior (evidencia) y la bitácora lo traza. */
   async adjuntarComprobante(
     actor: UsuarioAutenticado,
     pagoId: string,
@@ -183,7 +183,6 @@ export class CuentaService {
       select: {
         pacienteId: true,
         anuladoEn: true,
-        comprobante: { select: { claveObjeto: true } },
       },
     });
     if (!pago) throw noEncontrado();
@@ -221,20 +220,19 @@ export class CuentaService {
           where: { id: pagoId, clinicaId: actor.clinicaId },
           data: { comprobanteArchivoId: a.id, version: { increment: 1 } },
         });
-        if (actual.comprobanteArchivoId) {
-          await tx.archivo.update({
-            where: { id: actual.comprobanteArchivoId },
-            data: { borradoEn: new Date() },
-          });
-        }
         await this.auditoria.registrar(
           {
             clinicaId: actor.clinicaId,
             usuarioId: actor.id,
-            accion: 'ARCHIVO_SUBIDO',
+            accion: 'PAGO_COMPROBANTE_ADJUNTADO',
             entidad: 'Pago',
             entidadId: pagoId,
-            cambio: { archivoId: a.id, proposito: 'COMPROBANTE' },
+            cambio: {
+              archivoId: a.id,
+              ...(actual.comprobanteArchivoId
+                ? { archivoAnteriorId: actual.comprobanteArchivoId }
+                : {}),
+            },
             ...meta,
           },
           tx,
@@ -242,8 +240,6 @@ export class CuentaService {
         return p.version;
       },
     );
-    if (pago.comprobante)
-      await this.archivos.borrarObjeto(pago.comprobante.claveObjeto);
     return {
       pagoId,
       comprobanteArchivoId: archivo.id,

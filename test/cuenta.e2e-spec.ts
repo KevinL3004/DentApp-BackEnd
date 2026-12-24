@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- respuestas HTTP dinámicas, como en las pruebas de agenda */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- respuestas HTTP dinámicas, como en las pruebas de agenda */
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
@@ -491,17 +491,27 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
         (await ctx.prisma.pago.findUniqueOrThrow({ where: { id: p } }))
           .comprobanteArchivoId,
       ).toBe(a.id);
-      // abono (sin cargo) también admite comprobante; reemplazo borra el objeto previo
+      // abono (sin cargo) también admite comprobante; el reemplazo conserva el previo
       const ab = await pago(id, null, '30.00');
       const r1 = await subir('doctor', ab, await imagen());
       const r2 = await subir('doctor', ab, await imagen());
       expect(r1.status).toBe(201);
       expect(r2.status).toBe(201);
+      // el comprobante anterior se conserva (evidencia) y la bitácora lo traza
       const previo = await ctx.prisma.archivo.findUniqueOrThrow({
         where: { id: cuerpo(r1).comprobanteArchivoId },
       });
-      expect(previo.borradoEn).not.toBeNull();
-      expect(almacen.objetos.has(previo.claveObjeto)).toBe(false);
+      expect(previo.borradoEn).toBeNull();
+      expect(almacen.objetos.has(previo.claveObjeto)).toBe(true);
+      expect(
+        (await ctx.prisma.pago.findUniqueOrThrow({ where: { id: ab } }))
+          .comprobanteArchivoId,
+      ).toBe(cuerpo(r2).comprobanteArchivoId);
+      const aud = await ctx.prisma.auditoria.findMany({
+        where: { accion: 'PAGO_COMPROBANTE_ADJUNTADO', entidadId: ab },
+      });
+      expect(aud).toHaveLength(2);
+      expect(JSON.stringify(aud)).toContain(previo.id);
     });
 
     it('rechaza lo que no es JPEG/PNG real, anulados, otra clínica, ADMIN y sin archivo', async () => {
@@ -531,6 +541,50 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
         (await ctx.prisma.pago.findUniqueOrThrow({ where: { id: p } }))
           .comprobanteArchivoId,
       ).toBeNull();
+    });
+  });
+
+  describe('el push de sync nunca crea abonos', () => {
+    it('PAGO_REGISTRAR sin cargoId o con abono:true se rechaza y no escribe', async () => {
+      const id = await nuevoPaciente();
+      const cur = cuerpo(
+        await api(e, 'asistente').get('/sync/inicial').expect(200),
+      ).cursor;
+      const base = {
+        monto: '10.00',
+        pagadoEn: new Date().toISOString(),
+        medio: 'EFECTIVO',
+      };
+      const ids = [nuevoId(), nuevoId(), nuevoId()];
+      const op = (entidadId: string, datos: object) => ({
+        opId: nuevoId(),
+        tipo: 'PAGO_REGISTRAR',
+        entidadId,
+        sinRed: false,
+        realizadaEn: new Date().toISOString(),
+        datos,
+      });
+      const r = cuerpo(
+        await api(e, 'asistente')
+          .post('/sync/operaciones', {
+            dispositivoId: e.disp,
+            cursorBase: cur,
+            operaciones: [
+              op(ids[0], base),
+              op(ids[1], { ...base, pacienteId: id, abono: true }),
+              op(ids[2], { ...base, cargoId: null, abono: true }),
+            ],
+          })
+          .expect(200),
+      );
+      expect(r.resultados.map((x: any) => x.resultado)).toEqual([
+        'RECHAZADA',
+        'RECHAZADA',
+        'RECHAZADA',
+      ]);
+      expect(await ctx.prisma.pago.count({ where: { id: { in: ids } } })).toBe(
+        0,
+      );
     });
   });
 });
