@@ -263,9 +263,13 @@ export class PacientesService {
                 select: { id: true, nombres: true, apellidos: true },
               });
               if (otro) {
-                throw errorAgenda(409, 'DPI_DUPLICADO', 'El DPI ya existe', {
-                  paciente: otro,
-                });
+                // Sin el paciente para un no gestor: no puede averiguar el dueño de un DPI.
+                throw errorAgenda(
+                  409,
+                  'DPI_DUPLICADO',
+                  'El DPI ya existe',
+                  esGestor(actor.rol) ? { paciente: otro } : undefined,
+                );
               }
             }
             data.dpiHmac = dpiHmacNuevo ?? null;
@@ -647,6 +651,14 @@ export class PacientesService {
         const tutorId = t.id ?? randomUUID();
         const previo = t.id ? actuales.find((x) => x.id === t.id) : undefined;
         const dpiHmac = t.dpi ? this.hmac(t.dpi) : t.dpi;
+        // Un no gestor tampoco cambia nombre ni parentesco de un tutor con DPI (el celular sí).
+        if (
+          previo?.dpiHmac &&
+          !esGestor(actor.rol) &&
+          (t.nombre !== previo.nombre || t.parentesco !== previo.parentesco)
+        ) {
+          throw accionNoPermitida();
+        }
         // La ASISTENTE solo registra un DPI que no existía; cambiarlo o borrarlo es de DOCTOR/ENCARGADA.
         if (t.dpi !== undefined && previo?.dpiHmac && !esGestor(actor.rol)) {
           throw accionNoPermitida();

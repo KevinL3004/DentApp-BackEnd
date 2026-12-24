@@ -120,6 +120,20 @@ describe('DPI: ASISTENTE no cambia ni borra un DPI existente (e2e)', () => {
       }
     });
 
+    it('el 409 DPI_DUPLICADO no revela al dueño a la ASISTENTE, pero sí al gestor', async () => {
+      const dpi = dpiAleatorio();
+      const a = await paciente();
+      const b = await paciente();
+      await editar('doctor', a, 1, dpi).expect(200);
+      const asis = await editar('asistente', b, 1, dpi);
+      expect(asis.status).toBe(409);
+      expect(cuerpo(asis).codigo).toBe('DPI_DUPLICADO');
+      expect(JSON.stringify(cuerpo(asis))).not.toContain(a);
+      expect(cuerpo(asis).detalle?.paciente).toBeUndefined();
+      const doc = await editar('doctor', b, 1, dpi);
+      expect(cuerpo(doc).detalle.paciente.id).toBe(a);
+    });
+
     it('la ASISTENTE puede editar otros campos sin tocar el DPI', async () => {
       const id = await paciente();
       await editar('doctor', id, 1, dpiAleatorio()).expect(200);
@@ -159,10 +173,10 @@ describe('DPI: ASISTENTE no cambia ni borra un DPI existente (e2e)', () => {
     it('guardar un tutor sin `dpi` conserva el DPI (ASISTENTE y DOCTOR)', async () => {
       const { id, dpi, t } = await conTutorConDpi();
       await tutoresPut('asistente', id, 2, [
-        tutor({ id: t.id, nombre: 'Marta Díaz' }),
+        tutor({ id: t.id, celular: '55559999' }),
       ]).expect(200);
       const tras = await tutorDe(id);
-      expect(tras.nombre).toBe('Marta Díaz');
+      expect(tras.celular).toBe('+50255559999');
       expect(tras.dpiHmac).toBe(t.dpiHmac);
       expect(tras.dpiCifrado).toBe(t.dpiCifrado);
       await tutoresPut('doctor', id, 3, [tutor({ id: t.id })]).expect(200);
@@ -231,6 +245,29 @@ describe('DPI: ASISTENTE no cambia ni borra un DPI existente (e2e)', () => {
       const tras = await tutorDe(id);
       expect(tras.dpiHmac).toBe(t.dpiHmac);
       expect(tras.dpiCifrado).toBe(t.dpiCifrado);
+    });
+
+    it('la ASISTENTE no cambia nombre ni parentesco de un tutor con DPI (403) pero sí el celular; el gestor sí', async () => {
+      const { id, t } = await conTutorConDpi();
+      for (const cambio of [{ nombre: 'Otra' }, { parentesco: 'PADRE' }]) {
+        const r = await tutoresPut('asistente', id, 2, [
+          tutor({ id: t.id, ...cambio }),
+        ]);
+        expect(r.status).toBe(403);
+        expect(cuerpo(r).codigo).toBe('ACCION_NO_PERMITIDA');
+      }
+      await tutoresPut('asistente', id, 2, [
+        tutor({ id: t.id, celular: '55551111' }),
+      ]).expect(200);
+      const tras = await tutorDe(id);
+      expect([tras.nombre, tras.parentesco, tras.celular]).toEqual([
+        'Marta',
+        'MADRE',
+        '+50255551111',
+      ]);
+      await tutoresPut('doctor', id, 3, [
+        tutor({ id: t.id, nombre: 'Otra', parentesco: 'PADRE' }),
+      ]).expect(200);
     });
 
     it('la ASISTENTE con `dpi: null` en un tutor sin DPI no cambia nada', async () => {
