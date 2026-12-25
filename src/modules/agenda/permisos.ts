@@ -33,10 +33,26 @@ export const ROLES_POR_OPERACION = {
   BLOQUEO_REVALIDAR: GESTORES,
 } as const satisfies Record<string, Rol[]>;
 
-export type TipoOperacion = keyof typeof ROLES_POR_OPERACION;
+/**
+ * Comandos SOLO REST (B4): el personal valida o resuelve lo que pidió el portal. No van al push de
+ * sincronización, por eso no están en `ROLES_POR_OPERACION` ni en `TIPOS_OPERACION`.
+ */
+const ROLES_SOLO_REST = {
+  CITA_ACEPTAR_SIN_PAGO: PERSONAL,
+  CITA_RECHAZAR_SOLICITUD: PERSONAL,
+  COMPROBANTE_VALIDAR: PERSONAL,
+} as const satisfies Record<string, Rol[]>;
+
+export type TipoOperacionSync = keyof typeof ROLES_POR_OPERACION;
+export type TipoOperacion = TipoOperacionSync | keyof typeof ROLES_SOLO_REST;
 export const TIPOS_OPERACION = Object.keys(
   ROLES_POR_OPERACION,
-) as TipoOperacion[];
+) as TipoOperacionSync[];
+
+const ROLES_TODAS: Record<TipoOperacion, readonly Rol[]> = {
+  ...ROLES_POR_OPERACION,
+  ...ROLES_SOLO_REST,
+};
 
 /** Operaciones de configuración y consulta de gestores (no son comandos de sincronización). */
 export function exigirGestor(rol: Rol): void {
@@ -44,7 +60,7 @@ export function exigirGestor(rol: Rol): void {
 }
 
 export function exigirOperacion(rol: Rol, tipo: TipoOperacion): void {
-  if (!(ROLES_POR_OPERACION[tipo] as readonly Rol[]).includes(rol)) {
+  if (!ROLES_TODAS[tipo].includes(rol)) {
     throw accionNoPermitida();
   }
 }

@@ -932,7 +932,7 @@ describe('Agenda: pacientes, citas y cobros (e2e)', () => {
       ).toEqual([]);
     });
 
-    it('anticipo pagado + cancelación → RETENIDO; corregir el estado lo devuelve a PAGADO', async () => {
+    it('anticipo pagado + cancelación → RETENIDO sin cobro de cancelación; corregir el estado lo restaura', async () => {
       const { id: p1 } = await crearPaciente(e, 'doctor');
       const c = cita('asistente', {
         pacienteId: p1,
@@ -963,7 +963,11 @@ describe('Agenda: pacientes, citas y cobros (e2e)', () => {
         r.entidades.cargos.find((x: any) => x.id === anticipo.id).estado,
       ).toBe('RETENIDO');
       const f = cuerpo(await api(e, 'doctor').get(`/pacientes/${p1}/ficha`));
-      expect(f.saldo).toBe('100.00'); // solo debe la cancelación; el anticipo retenido no cuenta
+      // B4 (§10.1): el anticipo pagado retenido REEMPLAZA el cobro de cancelación
+      expect(
+        r.entidades.cargos.filter((x: any) => x.tipo === 'CANCELACION'),
+      ).toEqual([]);
+      expect(f.saldo).toBe('0.00');
       expect(f.retenido).toBe('200.00');
       // la siguiente cita de un paciente aún nuevo pide otro anticipo (RETENIDO no cuenta)
       const c2 = cita('asistente', {
@@ -1000,13 +1004,17 @@ describe('Agenda: pacientes, citas y cobros (e2e)', () => {
         canceladaPor: null,
         correccionMotivo: 'Fue un error',
       });
-      const cancel = corr.entidades.cargos.find(
-        (x: any) => x.tipo === 'CANCELACION',
-      );
-      expect(cancel).toMatchObject({
-        estado: 'ANULADO',
-        anuladoMotivo: 'Fue un error',
-      });
+      // no hay CANCELACION que anular; el anticipo sigue RETENIDO porque ya hay otro vigente
+      expect(
+        corr.entidades.cargos.find((x: any) => x.tipo === 'CANCELACION'),
+      ).toBeUndefined();
+      expect(
+        (
+          await ctx.prisma.cargo.findUniqueOrThrow({
+            where: { id: anticipo.id },
+          })
+        ).estado,
+      ).toBe('RETENIDO');
     });
 
     it('no asistió y atendida: citas ya iniciadas (preparadas en la BD), cobro y paciente deja de ser nuevo', async () => {

@@ -22,7 +22,8 @@ export interface ContextoHorario {
   citas: CitaCtx[];
 }
 
-const ESTADOS_ACTIVOS = ['AGENDADA', 'CONFIRMADA'] as const;
+// SOLICITADA (apartada desde el portal) ocupa horario igual que una cita activa.
+const ESTADOS_ACTIVOS = ['SOLICITADA', 'AGENDADA', 'CONFIRMADA'] as const;
 
 /** Lee horarios, bloqueos y citas activas que tocan [desde, hasta) (todos los de la clínica). */
 export async function cargarContextoHorario(

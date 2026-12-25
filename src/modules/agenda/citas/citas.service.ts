@@ -26,7 +26,9 @@ import {
   exigirTiempo,
 } from '../transiciones';
 import { exigirDentroDelHorizonte } from '../rangos';
+import { notificarCitaAlPaciente } from '../../portal/citas/notificar-cita';
 import {
+  AceptarSinPagoDto,
   AtenderCitaDto,
   AvisoCitaDto,
   CancelarCitaDto,
@@ -35,6 +37,7 @@ import {
   CrearCitaDto,
   EditarCitaDto,
   NoAsistioCitaDto,
+  RechazarSolicitudDto,
   ReprogramarCitaDto,
   RevalidarCitaDto,
 } from './citas.dto';
@@ -400,6 +403,14 @@ export class CitasService {
         const c = await this.cargarCita(tx, actor, id, dto.versionEsperada);
         exigirAccion(c.estado, 'EDITAR');
         const pacienteId = dto.pacienteId ?? c.pacienteId;
+        // Una cita apartada desde el portal tiene su reserva y comprobantes ligados al paciente.
+        if (c.estado === 'SOLICITADA' && pacienteId !== c.pacienteId) {
+          throw errorAgenda(
+            409,
+            'TRANSICION_INVALIDA',
+            'No se puede cambiar el paciente de una cita solicitada',
+          );
+        }
         if (pacienteId !== c.pacienteId)
           await exigirPaciente(tx, actor.clinicaId, pacienteId);
         const doctorId = dto.doctorId ?? c.doctorId;
@@ -578,14 +589,14 @@ export class CitasService {
         const cuenta = dto.cuentaComoCancelacion === true;
         const ids: SalidaComando['ids'] = { citas: [id] };
         if (cuenta) {
-          ids.cargos = await this.cargos.generarCancelacion(
+          ids.cargos = await this.cargos.cobroPorPerdida(
             tx,
             { actor, meta: m },
             {
               opId: dto.opId,
               citaId: id,
               pacienteId: c.pacienteId,
-              origen: 'REPROGRAMACION_COMO_CANCELACION',
+              causa: 'REPROGRAMACION_COMO_CANCELACION',
             },
           );
         }
@@ -731,11 +742,17 @@ export class CitasService {
           });
           ids.pacientes = [paciente.id];
         }
+        // Los pagos del anticipo o de la reserva pasan a contar como abono (RN-PT-06).
+        ids.cargos = await this.cargos.aplicarComoAbono(
+          tx,
+          { actor, meta: m },
+          id,
+        );
         const pendiente = await tx.cargo.findFirst({
           where: {
             clinicaId: actor.clinicaId,
             citaId: id,
-            tipo: 'ANTICIPO',
+            tipo: { in: ['ANTICIPO', 'RESERVA'] },
             estado: 'PENDIENTE',
             borradoEn: null,
           },
@@ -792,17 +809,15 @@ export class CitasService {
           },
         });
         await this.resolvioConflicto(tx, actor, m, c, 'NO_ASISTIO');
-        const cx = { actor, meta: m };
-        const cargos = await this.cargos.generarCancelacion(tx, cx, {
-          opId: dto.opId,
-          citaId: id,
-          pacienteId: c.pacienteId,
-          origen: 'NO_ASISTIO',
-        });
-        const anticipo = await this.cargos.resolverAnticipoAlPerderse(
+        const cargos = await this.cargos.cobroPorPerdida(
           tx,
-          cx,
-          id,
+          { actor, meta: m },
+          {
+            opId: dto.opId,
+            citaId: id,
+            pacienteId: c.pacienteId,
+            causa: 'NO_ASISTIO',
+          },
         );
         await this.auditar.registrar(
           tx,
@@ -816,7 +831,7 @@ export class CitasService {
         return {
           resultado: 'APLICADA',
           avisos: [],
-          ids: { citas: [id], cargos: [...cargos, ...anticipo] },
+          ids: { citas: [id], cargos },
         };
       },
     );
@@ -883,18 +898,25 @@ export class CitasService {
         });
         await this.resolvioConflicto(tx, actor, m, c, 'CANCELADA');
         const ids: SalidaComando['ids'] = { citas: [id], cargos: [] };
-        if (dto.canceladaPor === 'PACIENTE') {
-          const cx = { actor, meta: m };
-          ids.cargos = [
-            ...(await this.cargos.generarCancelacion(tx, cx, {
-              opId: dto.opId,
-              citaId: id,
-              pacienteId: c.pacienteId,
-              origen: 'CANCELACION_PACIENTE',
-              sinCobroMotivo: dto.sinCobro?.motivo,
-            })),
-            ...(await this.cargos.resolverAnticipoAlPerderse(tx, cx, id)),
-          ];
+        ids.cargos = await this.cargos.cobroPorPerdida(
+          tx,
+          { actor, meta: m },
+          {
+            opId: dto.opId,
+            citaId: id,
+            pacienteId: c.pacienteId,
+            causa: dto.canceladaPor === 'PACIENTE' ? 'PACIENTE' : 'CLINICA',
+            sinCobroMotivo: dto.sinCobro?.motivo,
+          },
+        );
+        if (c.canal === 'PORTAL') {
+          await notificarCitaAlPaciente(tx, {
+            clinicaId: actor.clinicaId,
+            pacienteId: c.pacienteId,
+            citaId: id,
+            tipo: 'CITA_CANCELADA',
+            version: c.version + 1,
+          });
         }
         await this.auditar.registrar(
           tx,
@@ -911,6 +933,170 @@ export class CitasService {
           },
         );
         return { resultado: 'APLICADA', avisos: [], ids };
+      },
+    );
+  }
+
+  /**
+   * Cita apartada desde el portal → CONFIRMADA sin pago (PP-29). El cargo de la reserva queda PENDIENTE
+   * (solo DOCTOR o ENCARGADA pueden exonerarlo). REST solamente: no viaja por el push.
+   */
+  aceptarSinPago(
+    actor: UsuarioAutenticado,
+    id: string,
+    dto: AceptarSinPagoDto,
+    meta: MetaComando,
+  ) {
+    const m = { ...meta, opId: dto.opId };
+    return this.comandos.ejecutar(
+      {
+        actor,
+        meta,
+        tipo: 'CITA_ACEPTAR_SIN_PAGO',
+        opId: dto.opId,
+        entidadId: id,
+        versionEsperada: dto.versionEsperada,
+        datos: datosDe(dto),
+      },
+      async (tx): Promise<SalidaComando> => {
+        const c = await this.cargarCita(tx, actor, id, dto.versionEsperada);
+        exigirAccion(c.estado, 'ACEPTAR');
+        await tx.cita.update({
+          where: { id, clinicaId: actor.clinicaId },
+          data: {
+            estado: 'CONFIRMADA',
+            estadoCambiadoEn: new Date(),
+            estadoCambiadoPorId: actor.id,
+            version: { increment: 1 },
+          },
+        });
+        await notificarCitaAlPaciente(tx, {
+          clinicaId: actor.clinicaId,
+          pacienteId: c.pacienteId,
+          citaId: id,
+          tipo: 'CITA_CONFIRMADA',
+          version: c.version + 1,
+        });
+        await this.auditar.registrar(
+          tx,
+          actor,
+          m,
+          'CITA_ACEPTADA_SIN_PAGO',
+          'Cita',
+          id,
+          {},
+        );
+        return { resultado: 'APLICADA', avisos: [], ids: { citas: [id] } };
+      },
+    );
+  }
+
+  /**
+   * Cita apartada desde el portal → CANCELADA por la clínica, sin cobro (PP-29). La reserva sin pagos se
+   * anula; con pagos vigentes queda como saldo a favor. Un comprobante en revisión se rechaza (OTRO).
+   * REST solamente: no viaja por el push.
+   */
+  rechazarSolicitud(
+    actor: UsuarioAutenticado,
+    id: string,
+    dto: RechazarSolicitudDto,
+    meta: MetaComando,
+  ) {
+    const m = { ...meta, opId: dto.opId };
+    return this.comandos.ejecutar(
+      {
+        actor,
+        meta,
+        tipo: 'CITA_RECHAZAR_SOLICITUD',
+        opId: dto.opId,
+        entidadId: id,
+        versionEsperada: dto.versionEsperada,
+        datos: datosDe(dto),
+      },
+      async (tx): Promise<SalidaComando> => {
+        const c = await this.cargarCita(tx, actor, id, dto.versionEsperada);
+        exigirAccion(c.estado, 'RECHAZAR_SOLICITUD');
+        const motivo = await exigirEntradaCatalogo(
+          tx,
+          actor.clinicaId,
+          dto.motivoCancelacionId,
+          'MOTIVO_CANCELACION',
+        );
+        if (motivo.pideTexto && !dto.motivoTexto) {
+          throw errorAgenda(
+            422,
+            'TEXTO_REQUERIDO',
+            'Falta el texto del motivo',
+          );
+        }
+        const ahora = new Date();
+        await tx.cita.update({
+          where: { id, clinicaId: actor.clinicaId },
+          data: {
+            estado: 'CANCELADA',
+            estadoCambiadoEn: ahora,
+            estadoCambiadoPorId: actor.id,
+            canceladaPor: 'CLINICA',
+            motivoCancelacionId: motivo.id,
+            motivoCancelacionTexto: dto.motivoTexto ?? null,
+            anticipacionHoras: Math.floor(
+              (c.inicio.getTime() - ahora.getTime()) / MS_HORA,
+            ),
+            canceladaEn: ahora,
+            avisoEstado: 'PENDIENTE',
+            avisoMotivo: 'CANCELACION',
+            version: { increment: 1 },
+          },
+        });
+        const pendientes = await tx.comprobantePortal.updateMany({
+          where: {
+            clinicaId: actor.clinicaId,
+            citaId: id,
+            estado: 'PENDIENTE',
+            borradoEn: null,
+          },
+          data: {
+            estado: 'RECHAZADO',
+            rechazoMotivo: 'OTRO',
+            revisadoPorId: actor.id,
+            revisadoEn: ahora,
+            version: { increment: 1 },
+          },
+        });
+        const cargos = await this.cargos.cobroPorPerdida(
+          tx,
+          { actor, meta: m },
+          {
+            opId: dto.opId,
+            citaId: id,
+            pacienteId: c.pacienteId,
+            causa: 'CLINICA',
+          },
+        );
+        await notificarCitaAlPaciente(tx, {
+          clinicaId: actor.clinicaId,
+          pacienteId: c.pacienteId,
+          citaId: id,
+          tipo: 'CITA_CANCELADA',
+          version: c.version + 1,
+        });
+        await this.auditar.registrar(
+          tx,
+          actor,
+          m,
+          'CITA_SOLICITUD_RECHAZADA',
+          'Cita',
+          id,
+          {
+            catalogoClave: motivo.codigo,
+            comprobantesRechazados: pendientes.count,
+          },
+        );
+        return {
+          resultado: 'APLICADA',
+          avisos: [],
+          ids: { citas: [id], cargos },
+        };
       },
     );
   }
@@ -970,6 +1156,11 @@ export class CitasService {
         };
         const avisos: string[] = [];
         let eraConflicto = false;
+        if (desde === 'ATENDIDA' || desde === 'CANCELADA') {
+          ids.cargos!.push(
+            ...(await this.cargos.limpiarAbonoAplicado(tx, cx, id)),
+          );
+        }
         if (desde === 'NO_ASISTIO' || desde === 'CANCELADA') {
           const r = await this.cargos.anularCancelacionPendiente(
             tx,
@@ -1013,10 +1204,20 @@ export class CitasService {
           eraConflicto = c.conflicto !== null;
           avisos.push(...ev.avisos);
         }
-        if (esEstadoActivo(hacia) || hacia === 'ATENDIDA') {
+        // Se restaura siempre al salir de una cita perdida: si la nueva causa también la pierde, el
+        // cobro se decide de nuevo con la regla única y no se duplica la reserva retenida.
+        if (
+          esEstadoActivo(hacia) ||
+          hacia === 'ATENDIDA' ||
+          desde === 'NO_ASISTIO' ||
+          desde === 'CANCELADA'
+        ) {
           ids.cargos!.push(
             ...(await this.cargos.restaurarAnticipoRetenido(tx, cx, id)),
           );
+        }
+        if (hacia === 'ATENDIDA') {
+          ids.cargos!.push(...(await this.cargos.aplicarComoAbono(tx, cx, id)));
         }
         if (hacia === 'CANCELADA') {
           Object.assign(data, {
@@ -1026,27 +1227,23 @@ export class CitasService {
             avisoEstado: 'PENDIENTE',
             avisoMotivo: 'CANCELACION',
           });
-          if (dto.canceladaPor === 'PACIENTE') {
-            ids.cargos!.push(
-              ...(await this.cargos.generarCancelacion(tx, cx, {
-                opId: dto.opId,
-                citaId: id,
-                pacienteId: c.pacienteId,
-                origen: 'CANCELACION_PACIENTE',
-              })),
-              ...(await this.cargos.resolverAnticipoAlPerderse(tx, cx, id)),
-            );
-          }
-        }
-        if (hacia === 'NO_ASISTIO') {
           ids.cargos!.push(
-            ...(await this.cargos.generarCancelacion(tx, cx, {
+            ...(await this.cargos.cobroPorPerdida(tx, cx, {
               opId: dto.opId,
               citaId: id,
               pacienteId: c.pacienteId,
-              origen: 'NO_ASISTIO',
+              causa: dto.canceladaPor === 'PACIENTE' ? 'PACIENTE' : 'CLINICA',
             })),
-            ...(await this.cargos.resolverAnticipoAlPerderse(tx, cx, id)),
+          );
+        }
+        if (hacia === 'NO_ASISTIO') {
+          ids.cargos!.push(
+            ...(await this.cargos.cobroPorPerdida(tx, cx, {
+              opId: dto.opId,
+              citaId: id,
+              pacienteId: c.pacienteId,
+              causa: 'NO_ASISTIO',
+            })),
           );
         }
         await tx.cita.update({

@@ -13,11 +13,19 @@ export type AccionCita =
   | 'NO_ASISTIO'
   | 'CANCELAR'
   | 'EDITAR'
-  | 'REPROGRAMAR';
+  | 'REPROGRAMAR'
+  /** SOLICITADA → CONFIRMADA: validar el comprobante o aceptar sin pago (B4). */
+  | 'ACEPTAR'
+  /** SOLICITADA → CANCELADA por la clínica, sin cobro (B4). */
+  | 'RECHAZAR_SOLICITUD';
 
 export const TOLERANCIA_NO_ASISTIO_MIN = 15;
 const ACTIVOS: EstadoCita[] = ['AGENDADA', 'CONFIRMADA'];
 const FINALES: EstadoCita[] = ['ATENDIDA', 'NO_ASISTIO', 'CANCELADA'];
+/** SOLICITADA ocupa horario (doctor y sillón) aunque aún no esté confirmada ni se pueda atender. */
+const OCUPAN_HORARIO: EstadoCita[] = ['SOLICITADA', 'AGENDADA', 'CONFIRMADA'];
+export const ocupaHorario = (e: string) =>
+  OCUPAN_HORARIO.includes(e as EstadoCita);
 export const esEstadoActivo = (e: string) => ACTIVOS.includes(e as EstadoCita);
 export const esEstadoFinal = (e: string) => FINALES.includes(e as EstadoCita);
 
@@ -33,7 +41,13 @@ export function resultadoAccion(
     case 'NO_ASISTIO':
     case 'CANCELAR':
       return esEstadoActivo(estado) ? null : 'TRANSICION_INVALIDA';
+    case 'ACEPTAR':
+    case 'RECHAZAR_SOLICITUD':
+      return estado === 'SOLICITADA' ? null : 'TRANSICION_INVALIDA';
     case 'EDITAR':
+      // PATCH de sillón, doctor y motivo también vale para una SOLICITADA.
+      if (esEstadoActivo(estado) || estado === 'SOLICITADA') return null;
+      return esEstadoFinal(estado) ? 'CITA_NO_EDITABLE' : 'TRANSICION_INVALIDA';
     case 'REPROGRAMAR':
       if (esEstadoActivo(estado)) return null;
       return esEstadoFinal(estado) ? 'CITA_NO_EDITABLE' : 'TRANSICION_INVALIDA';

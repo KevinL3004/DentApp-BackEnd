@@ -1,0 +1,849 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument -- respuestas HTTP dinámicas, como en las pruebas de agenda */
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
+import request from 'supertest';
+import { AppModule } from '../src/app.module';
+import { configurarApp } from '../src/app.setup';
+import { ALMACEN_OBJETOS } from '../src/modules/archivos/almacen-objetos';
+import { PasswordService } from '../src/modules/auth/password.service';
+import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  api,
+  cuerpo,
+  Entorno,
+  nuevoId,
+  prepararEntorno,
+} from './helpers/agenda';
+import { AlmacenFalso } from './helpers/almacen-falso';
+import { bearer, Contexto, ipNueva } from './helpers/app';
+import {
+  bearerPaciente,
+  ClinicaPortal,
+  crearCuenta,
+  crearPaciente,
+  enlazar,
+  loginPaciente,
+} from './helpers/portal';
+
+const png = () =>
+  sharp({
+    create: { width: 40, height: 30, channels: 3, background: '#06c' },
+  })
+    .png()
+    .toBuffer();
+
+describe('B4: portal de pacientes — citas SOLICITADA, comprobantes y lecturas (e2e)', () => {
+  let ctx: Contexto;
+  let e: Entorno;
+  let cl: ClinicaPortal;
+  let motivoId: string;
+  const almacen = new AlmacenFalso();
+  let tramos: string[] = [];
+  let siguiente = 0;
+  let doctorId: string;
+
+  beforeAll(async () => {
+    const mod = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(ALMACEN_OBJETOS)
+      .useValue(almacen)
+      .compile();
+    const app = mod.createNestApplication<NestExpressApplication>();
+    configurarApp(app);
+    await app.init();
+    ctx = {
+      app,
+      prisma: app.get(PrismaService),
+      passwords: app.get(PasswordService),
+      http: () => request(app.getHttpServer()),
+    };
+    e = await prepararEntorno(ctx, 'b4p');
+    const slug = `b4-${e.a.clinicaId.slice(0, 8)}`;
+    await ctx.prisma.clinica.update({
+      where: { id: e.a.clinicaId },
+      data: { portalActivo: true, portalSlug: slug },
+    });
+    const origen = await ctx.prisma.catalogoEntrada.findFirstOrThrow({
+      where: { clinicaId: e.a.clinicaId, catalogo: 'ORIGEN_PACIENTE' },
+    });
+    cl = { ...e.a, slug, origenId: origen.id };
+    doctorId = e.a.usuarios.doctor.id;
+    const cfg = cuerpo(await api(e, 'doctor').get('/agenda/configuracion'));
+    motivoId = cfg.catalogos.MOTIVO_CANCELACION[0].id;
+  });
+  afterAll(() => ctx.app.close());
+
+  /** Paciente + cuenta + enlace + sesión; `h` ya lleva el prefijo del enlace. */
+  async function portal(opciones: { nuevo?: boolean } = {}) {
+    const paciente = await crearPaciente(ctx, cl);
+    if (opciones.nuevo === false) {
+      await ctx.prisma.paciente.update({
+        where: { id: paciente.id },
+        data: { primeraAtencionEn: new Date('2026-01-10T15:00:00Z') },
+      });
+    }
+    const cuenta = await crearCuenta(ctx);
+    const enlace = await enlazar(ctx, cl, cuenta.id, paciente.id);
+    const s = await loginPaciente(ctx, cuenta.celularNormalizado!);
+    const base = `/api/v1/portal/enlaces/${enlace.id}`;
+    const h = {
+      get: (r: string) =>
+        ctx
+          .http()
+          .get(`${base}${r}`)
+          .set('Authorization', bearerPaciente(s))
+          .set('X-Forwarded-For', ipNueva()),
+      post: (r: string, c: object = {}) =>
+        ctx
+          .http()
+          .post(`${base}${r}`)
+          .set('Authorization', bearerPaciente(s))
+          .set('X-Forwarded-For', ipNueva())
+          .send(c),
+      subir: (citaId: string, buf: Buffer, campos: Record<string, string>) => {
+        let r = ctx
+          .http()
+          .post(`${base}/citas/${citaId}/comprobantes`)
+          .set('Authorization', bearerPaciente(s))
+          .set('X-Forwarded-For', ipNueva());
+        for (const [k, v] of Object.entries(campos)) r = r.field(k, v);
+        return r.attach('archivo', buf, 'c.png');
+      },
+    };
+    return { paciente, cuenta, enlace, s, h, base };
+  }
+
+  async function cargarTramos() {
+    if (tramos.length) return;
+    const p = await portal();
+    const hoy = new Date();
+    const f = (d: Date) => d.toISOString().slice(0, 10);
+    const hasta = new Date(hoy.getTime() + 20 * 86_400_000);
+    const r = cuerpo(
+      await p.h
+        .get(`/espacios?desde=${f(hoy)}&hasta=${f(hasta)}&doctorId=${doctorId}`)
+        .expect(200),
+    );
+    tramos = r.dias.flatMap((d: any) => d.tramos.map((t: any) => t.inicio));
+    expect(tramos.length).toBeGreaterThan(40);
+  }
+  /** Tramos separados (de 6 en 6) para que las pruebas no compitan por el mismo horario. */
+  async function tramoNuevo() {
+    await cargarTramos();
+    siguiente += 6;
+    return tramos[siguiente];
+  }
+
+  const apartar = (
+    p: Awaited<ReturnType<typeof portal>>,
+    inicio: string,
+    extra: Record<string, unknown> = {},
+  ) =>
+    p.h.post('/citas', {
+      opId: nuevoId(),
+      id: nuevoId(),
+      inicio,
+      doctorId,
+      ...extra,
+    });
+
+  const datosPago = (extra: Record<string, string> = {}) => ({
+    monto: '200.00',
+    pagadoEn: new Date().toISOString(),
+    medio: 'TRANSFERENCIA',
+    referencia: `REF-${randomUUID().slice(0, 8)}`,
+    ...extra,
+  });
+
+  describe('matriz de rutas y aislamiento', () => {
+    it('sin token 401; personal no entra al portal; paciente no entra a rutas del personal', async () => {
+      const p = await portal();
+      await ctx
+        .http()
+        .get(`${p.base}/citas`)
+        .set('X-Forwarded-For', ipNueva())
+        .expect(401);
+      await ctx
+        .http()
+        .get(`${p.base}/citas`)
+        .set('Authorization', bearer(e.s.doctor))
+        .set('X-Forwarded-For', ipNueva())
+        .expect(403);
+      for (const ruta of ['/agenda/citas', '/admin-portal/comprobantes']) {
+        await ctx
+          .http()
+          .get(`/api/v1${ruta}`)
+          .set('Authorization', bearerPaciente(p.s))
+          .set('X-Forwarded-For', ipNueva())
+          .expect(403);
+      }
+    });
+
+    it('un paciente no ve enlaces ajenos ni ids mal formados (404 uniforme) y las lecturas son no-store', async () => {
+      const a = await portal();
+      const b = await portal();
+      const ajeno = await ctx
+        .http()
+        .get(`/api/v1/portal/enlaces/${b.enlace.id}/citas`)
+        .set('Authorization', bearerPaciente(a.s))
+        .set('X-Forwarded-For', ipNueva());
+      expect(ajeno.status).toBe(404);
+      expect(cuerpo(ajeno).codigo).toBe('NO_ENCONTRADO');
+      const mal = await ctx
+        .http()
+        .get(`/api/v1/portal/enlaces/no-es-uuid/citas`)
+        .set('Authorization', bearerPaciente(a.s))
+        .set('X-Forwarded-For', ipNueva());
+      expect(mal.status).toBe(404);
+      const propio = await a.h.get('/citas');
+      expect(propio.status).toBe(200);
+      expect(propio.headers['cache-control']).toBe('no-store');
+      for (const r of ['/perfil', '/historia', '/notas', '/estado-cuenta']) {
+        const x = await a.h.get(r);
+        expect([r, x.status]).toEqual([r, 200]);
+        expect(x.headers['cache-control']).toBe('no-store');
+      }
+    });
+  });
+
+  describe('apartar una cita (SOLICITADA)', () => {
+    it('paciente nuevo: SOLICITADA por PORTAL, ocupa el horario y genera el anticipo; el opId es idempotente', async () => {
+      const p = await portal();
+      const inicio = await tramoNuevo();
+      const opId = nuevoId();
+      const id = nuevoId();
+      const r = await p.h.post('/citas', {
+        opId,
+        id,
+        inicio,
+        doctorId,
+        motivo: 'Dolor',
+      });
+      expect(r.status).toBe(201);
+      const c = cuerpo(r);
+      expect(c.cita).toMatchObject({
+        id,
+        estado: 'SOLICITADA',
+        estadoPortal: 'APARTADA_PAGO_PENDIENTE',
+        cobroPendiente: expect.anything(),
+      });
+      expect(c.cargo).toMatchObject({ tipo: 'ANTICIPO', monto: '200.00' });
+      const db = await ctx.prisma.cita.findUniqueOrThrow({ where: { id } });
+      expect(db).toMatchObject({
+        estado: 'SOLICITADA',
+        canal: 'PORTAL',
+        pacienteId: p.paciente.id,
+        doctorId,
+        creadoPorId: p.cuenta.id,
+      });
+      const aud = await ctx.prisma.auditoria.findFirst({
+        where: { accion: 'CITA_SOLICITADA', entidadId: id },
+      });
+      expect(aud?.cuentaPacienteId).toBe(p.cuenta.id);
+      expect(aud?.usuarioId).toBeNull();
+      // reintento con el mismo opId: misma respuesta, sin segunda cita ni segundo cargo
+      const otra = await p.h.post('/citas', {
+        opId,
+        id,
+        inicio,
+        doctorId,
+        motivo: 'Dolor',
+      });
+      expect(otra.status).toBe(201);
+      expect(cuerpo(otra).cita.id).toBe(id);
+      expect(
+        await ctx.prisma.cita.count({ where: { pacienteId: p.paciente.id } }),
+      ).toBe(1);
+      expect(
+        await ctx.prisma.cargo.count({ where: { pacienteId: p.paciente.id } }),
+      ).toBe(1);
+      // mismo opId con otro contenido: 409
+      const dist = await p.h.post('/citas', {
+        opId,
+        id,
+        inicio,
+        doctorId,
+        motivo: 'Otro',
+      });
+      expect(dist.status).toBe(409);
+      expect(cuerpo(dist).codigo).toBe('OP_ID_EN_USO');
+      const lista = cuerpo(await p.h.get('/citas').expect(200));
+      expect(lista).toHaveLength(1);
+      expect(Object.keys(lista[0]).sort()).not.toContain('creadoPorId');
+    });
+
+    it('la SOLICITADA ocupa el horario: otra solicitud, el espacio y el personal ya no lo tienen', async () => {
+      const a = await portal();
+      const b = await portal();
+      const inicio = await tramoNuevo();
+      await apartar(a, inicio).expect(201);
+      const r = await apartar(b, inicio);
+      expect(r.status).toBe(409);
+      expect(cuerpo(r).codigo).toBe('HORARIO_NO_DISPONIBLE');
+      const dia = inicio.slice(0, 10);
+      const esp = cuerpo(
+        await b.h
+          .get(`/espacios?desde=${dia}&hasta=${dia}&doctorId=${doctorId}`)
+          .expect(200),
+      );
+      const libres = esp.dias.flatMap((d: any) =>
+        d.tramos.map((t: any) => t.inicio),
+      );
+      expect(libres).not.toContain(inicio);
+      const staff = await api(e, 'doctor').post('/agenda/citas', {
+        opId: nuevoId(),
+        id: nuevoId(),
+        pacienteId: (await crearPaciente(ctx, cl)).id,
+        doctorId,
+        inicio,
+      });
+      expect(staff.status).toBe(409);
+    });
+
+    it('paciente con atención previa paga RESERVA; un id de cita ajeno o inválido no pasa', async () => {
+      const p = await portal({ nuevo: false });
+      const inicio = await tramoNuevo();
+      const r = await apartar(p, inicio);
+      expect(r.status).toBe(201);
+      expect(cuerpo(r).cargo).toMatchObject({
+        tipo: 'RESERVA',
+        monto: '200.00',
+      });
+      const mal = await p.h.post('/citas', {
+        opId: nuevoId(),
+        id: 'no-uuid',
+        inicio: await tramoNuevo(),
+        doctorId,
+      });
+      expect(mal.status).toBe(422);
+      const fuera = await apartar(await portal(), '2020-01-01T15:00:00.000Z');
+      expect(fuera.status).toBe(409);
+      expect(cuerpo(fuera).codigo).toBe('HORARIO_NO_DISPONIBLE');
+    });
+
+    it('una cuenta no puede crear citas para otro paciente (el paciente sale del enlace)', async () => {
+      const a = await portal();
+      const b = await portal();
+      const inicio = await tramoNuevo();
+      const r = await apartar(a, inicio, { pacienteId: b.paciente.id });
+      expect(r.status).toBe(400);
+      expect(
+        await ctx.prisma.cita.count({ where: { pacienteId: b.paciente.id } }),
+      ).toBe(0);
+    });
+
+    it('límite de 1 SOLICITADA por paciente (LIMITE_CITAS)', async () => {
+      const p = await portal();
+      await apartar(p, await tramoNuevo()).expect(201);
+      const r = await apartar(p, await tramoNuevo());
+      expect(r.status).toBe(409);
+      expect(cuerpo(r).codigo).toBe('LIMITE_CITAS');
+    });
+  });
+
+  describe('comprobantes: subir, validar y rechazar', () => {
+    async function conCita(opciones: { nuevo?: boolean } = {}) {
+      const p = await portal(opciones);
+      const r = await apartar(p, await tramoNuevo()).expect(201);
+      const c = cuerpo(r);
+      return {
+        ...p,
+        citaId: c.cita.id as string,
+        cargoId: c.cargo.id as string,
+      };
+    }
+    const pendientes = (staff: 'doctor' | 'asistente' = 'asistente') =>
+      api(e, staff).get('/admin-portal/comprobantes');
+
+    it('sube un comprobante PNG: queda PENDIENTE y la cita en revisión; un segundo se rechaza', async () => {
+      const p = await conCita();
+      const campos = datosPago();
+      const r = await p.h.subir(p.citaId, await png(), campos);
+      expect(r.status).toBe(201);
+      const comp = await ctx.prisma.comprobantePortal.findFirstOrThrow({
+        where: { citaId: p.citaId },
+      });
+      expect(comp).toMatchObject({
+        estado: 'PENDIENTE',
+        cuentaPacienteId: p.cuenta.id,
+        pacienteId: p.paciente.id,
+        cargoId: p.cargoId,
+        referencia: campos.referencia.toUpperCase(),
+      });
+      const a = await ctx.prisma.archivo.findUniqueOrThrow({
+        where: { id: comp.archivoId },
+      });
+      expect(a).toMatchObject({
+        proposito: 'COMPROBANTE',
+        pacienteId: p.paciente.id,
+        subidoPorCuentaId: p.cuenta.id,
+        mime: 'image/png',
+        estado: 'LISTO',
+      });
+      expect(cuerpo(await p.h.get('/citas').expect(200))[0]).toMatchObject({
+        estadoPortal: 'APARTADA_EN_REVISION',
+      });
+      const dup = await p.h.subir(p.citaId, await png(), datosPago());
+      expect(dup.status).toBe(409);
+      expect(cuerpo(dup).codigo).toBe('COMPROBANTE_EN_REVISION');
+      const aud = await ctx.prisma.auditoria.findFirst({
+        where: { accion: 'PORTAL_COMPROBANTE_SUBIDO', entidadId: comp.id },
+      });
+      expect(aud?.cuentaPacienteId).toBe(p.cuenta.id);
+    });
+
+    it('valida por bytes (no por extensión), rechaza EFECTIVO y la cita o cargo ajenos', async () => {
+      const p = await conCita();
+      const otro = await portal();
+      const falso = await p.h.subir(
+        p.citaId,
+        Buffer.from('%PDF-1.4 hola'),
+        datosPago(),
+      );
+      expect(falso.status).toBeGreaterThanOrEqual(400);
+      expect(falso.status).toBeLessThan(500);
+      const efectivo = await p.h.subir(
+        p.citaId,
+        await png(),
+        datosPago({ medio: 'EFECTIVO' }),
+      );
+      expect(efectivo.status).toBe(400);
+      const ajena = await otro.h.subir(p.citaId, await png(), datosPago());
+      expect(ajena.status).toBe(404);
+      expect(
+        await ctx.prisma.comprobantePortal.count({
+          where: { citaId: p.citaId },
+        }),
+      ).toBe(0);
+    });
+
+    it('el personal valida: pago registrado con comprobante, cargo PAGADO, cita CONFIRMADA y aviso al paciente', async () => {
+      const p = await conCita();
+      const campos = datosPago();
+      await p.h.subir(p.citaId, await png(), campos).expect(201);
+      const lista = cuerpo(await pendientes().expect(200));
+      const fila = lista.find((x: any) => x.cita.id === p.citaId);
+      expect(fila).toMatchObject({
+        estado: 'PENDIENTE',
+        monto: '200.00',
+        paciente: { id: p.paciente.id },
+      });
+      expect(Object.keys(fila.paciente).sort()).toEqual([
+        'apellidos',
+        'id',
+        'nombres',
+      ]);
+      const opId = nuevoId();
+      const v = await api(e, 'asistente').post(
+        `/admin-portal/comprobantes/${fila.id}/validar`,
+        {
+          opId,
+          versionEsperada: fila.version,
+          ...campos,
+        },
+      );
+      expect(v.status).toBe(200);
+      const cita = await ctx.prisma.cita.findUniqueOrThrow({
+        where: { id: p.citaId },
+      });
+      expect(cita.estado).toBe('CONFIRMADA');
+      const cargo = await ctx.prisma.cargo.findUniqueOrThrow({
+        where: { id: p.cargoId },
+      });
+      expect(cargo.estado).toBe('PAGADO');
+      const comp = await ctx.prisma.comprobantePortal.findUniqueOrThrow({
+        where: { id: fila.id },
+      });
+      expect(comp).toMatchObject({
+        estado: 'VALIDADO',
+        revisadoPorId: e.a.usuarios.asistente.id,
+      });
+      const pago = await ctx.prisma.pago.findUniqueOrThrow({
+        where: { id: comp.pagoId! },
+      });
+      expect(pago).toMatchObject({
+        cargoId: p.cargoId,
+        comprobanteArchivoId: comp.archivoId,
+        referencia: campos.referencia.toUpperCase(),
+      });
+      const n = await ctx.prisma.notificacionPaciente.findMany({
+        where: { citaId: p.citaId, cuentaPacienteId: p.cuenta.id },
+      });
+      expect(n.map((x) => x.tipo)).toEqual(
+        expect.arrayContaining(['COMPROBANTE_RECIBIDO', 'CITA_CONFIRMADA']),
+      );
+      expect(cuerpo(await p.h.get('/citas').expect(200))[0].estadoPortal).toBe(
+        'CONFIRMADA',
+      );
+      // ya revisado: otro intento 409 (y no duplica el pago)
+      const otra = await api(e, 'asistente').post(
+        `/admin-portal/comprobantes/${fila.id}/validar`,
+        {
+          opId: nuevoId(),
+          versionEsperada: comp.version,
+          ...campos,
+        },
+      );
+      expect(otra.status).toBe(409);
+      expect(
+        await ctx.prisma.pago.count({ where: { cargoId: p.cargoId } }),
+      ).toBe(1);
+      for (const accion of [
+        'PORTAL_COMPROBANTE_VALIDADO',
+        'PAGO_REGISTRADO',
+        'CITA_CONFIRMADA',
+      ] as const) {
+        const a = await ctx.prisma.auditoria.findFirst({
+          where: { accion, usuarioId: e.a.usuarios.asistente.id },
+        });
+        expect([accion, !!a]).toEqual([accion, true]);
+      }
+    });
+
+    it('el personal rechaza: la cita sigue SOLICITADA y el paciente puede subir otro; otra clínica no puede', async () => {
+      const p = await conCita();
+      await p.h.subir(p.citaId, await png(), datosPago()).expect(201);
+      const fila = cuerpo(await pendientes('doctor').expect(200)).find(
+        (x: any) => x.cita.id === p.citaId,
+      )!;
+      const ajeno = await api(e, 'otro').post(
+        `/admin-portal/comprobantes/${fila.id}/rechazar`,
+        {
+          versionEsperada: fila.version,
+          motivo: 'OTRO',
+        },
+      );
+      expect(ajeno.status).toBe(404);
+      const r = await api(e, 'doctor').post(
+        `/admin-portal/comprobantes/${fila.id}/rechazar`,
+        {
+          versionEsperada: fila.version,
+          motivo: 'OTRO',
+        },
+      );
+      expect(r.status).toBe(200);
+      expect(
+        (await ctx.prisma.cita.findUniqueOrThrow({ where: { id: p.citaId } }))
+          .estado,
+      ).toBe('SOLICITADA');
+      const lista = cuerpo(await p.h.get('/citas').expect(200));
+      expect(lista[0]).toMatchObject({
+        estadoPortal: 'APARTADA_PAGO_PENDIENTE',
+      });
+      expect(lista[0].comprobante).toMatchObject({ estado: 'RECHAZADO' });
+      expect(
+        await ctx.prisma.notificacionPaciente.count({
+          where: { citaId: p.citaId, tipo: 'COMPROBANTE_RECHAZADO' },
+        }),
+      ).toBe(1);
+      await p.h.subir(p.citaId, await png(), datosPago()).expect(201);
+    });
+
+    it('permisos: el paciente no usa la bandeja y ADMIN_TECNICO no la ve', async () => {
+      const p = await portal();
+      await ctx
+        .http()
+        .post(`/api/v1/admin-portal/comprobantes/${randomUUID()}/validar`)
+        .set('Authorization', bearerPaciente(p.s))
+        .set('X-Forwarded-For', ipNueva())
+        .send({})
+        .expect(403);
+      await api(e, 'admin').get('/admin-portal/comprobantes').expect(403);
+    });
+  });
+
+  describe('solicitudes sin pago, rechazo de solicitud y abono aplicado', () => {
+    async function solicitud() {
+      const p = await portal();
+      const c = cuerpo(await apartar(p, await tramoNuevo()).expect(201));
+      return {
+        ...p,
+        citaId: c.cita.id as string,
+        cargoId: c.cargo.id as string,
+      };
+    }
+
+    it('aceptar sin pago: CONFIRMADA, reserva sigue PENDIENTE; rechazar-solicitud: CANCELADA sin cobro', async () => {
+      const a = await solicitud();
+      const v = (
+        await ctx.prisma.cita.findUniqueOrThrow({ where: { id: a.citaId } })
+      ).version;
+      const r = await api(e, 'asistente').post(
+        `/agenda/citas/${a.citaId}/aceptar-sin-pago`,
+        {
+          opId: nuevoId(),
+          versionEsperada: v,
+        },
+      );
+      expect(r.status).toBe(200);
+      expect(
+        (await ctx.prisma.cita.findUniqueOrThrow({ where: { id: a.citaId } }))
+          .estado,
+      ).toBe('CONFIRMADA');
+      expect(
+        (await ctx.prisma.cargo.findUniqueOrThrow({ where: { id: a.cargoId } }))
+          .estado,
+      ).toBe('PENDIENTE');
+      expect(
+        await ctx.prisma.auditoria.count({
+          where: { accion: 'CITA_ACEPTADA_SIN_PAGO', entidadId: a.citaId },
+        }),
+      ).toBe(1);
+
+      const b = await solicitud();
+      const vb = (
+        await ctx.prisma.cita.findUniqueOrThrow({ where: { id: b.citaId } })
+      ).version;
+      const x = await api(e, 'asistente').post(
+        `/agenda/citas/${b.citaId}/rechazar-solicitud`,
+        {
+          opId: nuevoId(),
+          versionEsperada: vb,
+          motivoCancelacionId: motivoId,
+        },
+      );
+      expect(x.status).toBe(200);
+      const cita = await ctx.prisma.cita.findUniqueOrThrow({
+        where: { id: b.citaId },
+      });
+      expect(cita).toMatchObject({
+        estado: 'CANCELADA',
+        canceladaPor: 'CLINICA',
+      });
+      expect(
+        (await ctx.prisma.cargo.findUniqueOrThrow({ where: { id: b.cargoId } }))
+          .estado,
+      ).toBe('ANULADO');
+      expect(
+        await ctx.prisma.cargo.count({
+          where: { pacienteId: b.paciente.id, tipo: 'CANCELACION' },
+        }),
+      ).toBe(0);
+      expect(cuerpo(await b.h.get('/citas').expect(200))[0].estadoPortal).toBe(
+        'CANCELADA',
+      );
+      // ya no admite aceptar
+      const otra = await api(e, 'asistente').post(
+        `/agenda/citas/${b.citaId}/aceptar-sin-pago`,
+        {
+          opId: nuevoId(),
+          versionEsperada: cita.version,
+        },
+      );
+      expect(otra.status).toBe(409);
+    });
+
+    it('atender aplica el pago como abono y corregir-estado lo limpia', async () => {
+      const p = await solicitud();
+      const campos = datosPago();
+      await p.h.subir(p.citaId, await png(), campos).expect(201);
+      const fila = cuerpo(
+        await api(e, 'doctor').get('/admin-portal/comprobantes').expect(200),
+      ).find((x: any) => x.cita.id === p.citaId)!;
+      await api(e, 'doctor')
+        .post(`/admin-portal/comprobantes/${fila.id}/validar`, {
+          opId: nuevoId(),
+          versionEsperada: fila.version,
+          ...campos,
+        })
+        .expect(200);
+      // llevar la cita al pasado para poder atenderla
+      const pasado =
+        Math.floor((Date.now() - 3_600_000) / 1_800_000) * 1_800_000;
+      await ctx.prisma.cita.update({
+        where: { id: p.citaId },
+        data: {
+          inicio: new Date(pasado),
+          fin: new Date(pasado + 1_800_000),
+        },
+      });
+      let cita = await ctx.prisma.cita.findUniqueOrThrow({
+        where: { id: p.citaId },
+      });
+      const at = await api(e, 'doctor').post(
+        `/agenda/citas/${p.citaId}/atender`,
+        {
+          opId: nuevoId(),
+          versionEsperada: cita.version,
+        },
+      );
+      expect(at.status).toBe(200);
+      expect(
+        (await ctx.prisma.cargo.findUniqueOrThrow({ where: { id: p.cargoId } }))
+          .aplicadoComoAbonoEn,
+      ).not.toBeNull();
+      cita = await ctx.prisma.cita.findUniqueOrThrow({
+        where: { id: p.citaId },
+      });
+      const co = await api(e, 'doctor').post(
+        `/agenda/citas/${p.citaId}/corregir-estado`,
+        {
+          opId: nuevoId(),
+          versionEsperada: cita.version,
+          estadoNuevo: 'CONFIRMADA',
+          motivo: 'Marcada por error',
+        },
+      );
+      expect(co.status).toBe(200);
+      expect(
+        (await ctx.prisma.cargo.findUniqueOrThrow({ where: { id: p.cargoId } }))
+          .aplicadoComoAbonoEn,
+      ).toBeNull();
+    });
+
+    it('cancelar por la clínica con el pago validado lo deja como abono aplicado', async () => {
+      const p = await solicitud();
+      const campos = datosPago();
+      await p.h.subir(p.citaId, await png(), campos).expect(201);
+      const fila = (
+        (await api(e, 'doctor').get('/admin-portal/comprobantes').expect(200))
+          .body as any[]
+      ).find((x: any) => x.cita.id === p.citaId);
+      await api(e, 'doctor')
+        .post(`/admin-portal/comprobantes/${fila.id}/validar`, {
+          opId: nuevoId(),
+          versionEsperada: fila.version,
+          ...campos,
+        })
+        .expect(200);
+      const cita = await ctx.prisma.cita.findUniqueOrThrow({
+        where: { id: p.citaId },
+      });
+      await api(e, 'doctor')
+        .post(`/agenda/citas/${p.citaId}/cancelar`, {
+          opId: nuevoId(),
+          versionEsperada: cita.version,
+          canceladaPor: 'CLINICA',
+          motivoCancelacionId: motivoId,
+        })
+        .expect(200);
+      const cargo = await ctx.prisma.cargo.findUniqueOrThrow({
+        where: { id: p.cargoId },
+      });
+      expect(cargo.estado).toBe('PAGADO');
+      expect(cargo.aplicadoComoAbonoEn).not.toBeNull();
+    });
+
+    it('el paciente que cancela con anticipo pagado lo pierde (RETENIDO) sin cargo de cancelación', async () => {
+      const p = await solicitud();
+      const campos = datosPago();
+      await p.h.subir(p.citaId, await png(), campos).expect(201);
+      const fila = cuerpo(
+        await api(e, 'doctor').get('/admin-portal/comprobantes').expect(200),
+      ).find((x: any) => x.cita.id === p.citaId)!;
+      await api(e, 'doctor')
+        .post(`/admin-portal/comprobantes/${fila.id}/validar`, {
+          opId: nuevoId(),
+          versionEsperada: fila.version,
+          ...campos,
+        })
+        .expect(200);
+      const cita = await ctx.prisma.cita.findUniqueOrThrow({
+        where: { id: p.citaId },
+      });
+      await api(e, 'doctor')
+        .post(`/agenda/citas/${p.citaId}/cancelar`, {
+          opId: nuevoId(),
+          versionEsperada: cita.version,
+          canceladaPor: 'PACIENTE',
+          motivoCancelacionId: motivoId,
+        })
+        .expect(200);
+      expect(
+        (await ctx.prisma.cargo.findUniqueOrThrow({ where: { id: p.cargoId } }))
+          .estado,
+      ).toBe('RETENIDO');
+      expect(
+        await ctx.prisma.cargo.count({
+          where: { pacienteId: p.paciente.id, tipo: 'CANCELACION' },
+        }),
+      ).toBe(0);
+    });
+  });
+
+  describe('lecturas del paciente', () => {
+    it('perfil sin DPI completo, historia solo con bloques visibles, notas COMPARTIDA, estado de cuenta; todo auditado con la cuenta', async () => {
+      const p = await portal();
+      await ctx.prisma.historiaClinica.create({
+        data: {
+          clinicaId: cl.clinicaId,
+          pacienteId: p.paciente.id,
+          datos: {
+            antecedentesMedicos: { diabetes: true },
+            alergias: { penicilina: true },
+            medicamentos: { tomaActual: 'ninguno' },
+            observacionInterna: 'SECRETO-CLINICO',
+          },
+          alertas: [
+            {
+              clave: 'ALERGIA_PENICILINA',
+              origen: 'MANUAL',
+              visiblePaciente: true,
+            },
+            { clave: 'INTERNA', origen: 'MANUAL', visiblePaciente: false },
+          ],
+          actualizadoPorId: doctorId,
+        },
+      });
+      const perfil = await p.h.get('/perfil').expect(200);
+      const txt = JSON.stringify(perfil.body);
+      expect(cuerpo(perfil)).toMatchObject({
+        id: p.paciente.id,
+        nombres: 'Lucia',
+      });
+      expect(txt).not.toContain('dpiCifrado');
+      expect(txt).not.toContain('dpiHmac');
+      expect(txt).not.toContain('busqueda');
+      const h = cuerpo(await p.h.get('/historia').expect(200));
+      expect(h.alertas).toEqual(['ALERGIA_PENICILINA']);
+      expect(JSON.stringify(h)).not.toContain('SECRETO-CLINICO');
+      expect(h.alergias).toBeDefined();
+      const n = cuerpo(await p.h.get('/notas').expect(200));
+      expect(n.items).toEqual([]);
+      const ec = cuerpo(await p.h.get('/estado-cuenta').expect(200));
+      expect(ec).toMatchObject({ saldo: '0.00', movimientos: [] });
+      for (const accion of [
+        'PACIENTE_PERFIL_LEIDO',
+        'HISTORIA_LEIDA',
+        'NOTAS_LEIDAS',
+        'ESTADO_CUENTA_LEIDO',
+      ]) {
+        const a = await ctx.prisma.auditoria.findFirst({
+          where: { accion: accion as any, cuentaPacienteId: p.cuenta.id },
+        });
+        expect([accion, !!a]).toEqual([accion, true]);
+        expect(a?.usuarioId).toBeNull();
+      }
+    });
+
+    it('URL de archivo: solo los comprobantes propios; el de otro paciente o un id ajeno es 404', async () => {
+      const a = await portal();
+      const b = await portal();
+      const ca = cuerpo(await apartar(a, await tramoNuevo()).expect(201));
+      const cb = cuerpo(await apartar(b, await tramoNuevo()).expect(201));
+      await a.h.subir(ca.cita.id, await png(), datosPago()).expect(201);
+      await b.h.subir(cb.cita.id, await png(), datosPago()).expect(201);
+      const archA = (
+        await ctx.prisma.comprobantePortal.findFirstOrThrow({
+          where: { citaId: ca.cita.id },
+        })
+      ).archivoId;
+      const archB = (
+        await ctx.prisma.comprobantePortal.findFirstOrThrow({
+          where: { citaId: cb.cita.id },
+        })
+      ).archivoId;
+      const ok = await a.h.get(`/archivos/${archA}/url`);
+      expect(ok.status).toBe(200);
+      expect(cuerpo(ok).url).toContain(archA);
+      expect(ok.headers['cache-control']).toBe('no-store');
+      expect((await a.h.get(`/archivos/${archB}/url`)).status).toBe(404);
+      expect((await a.h.get(`/archivos/${randomUUID()}/url`)).status).toBe(404);
+      const aud = await ctx.prisma.auditoria.findFirst({
+        where: { accion: 'ARCHIVO_URL_EMITIDA', entidadId: archA },
+      });
+      expect(aud?.cuentaPacienteId).toBe(a.cuenta.id);
+    });
+  });
+});

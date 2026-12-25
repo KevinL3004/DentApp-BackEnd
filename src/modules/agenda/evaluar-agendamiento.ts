@@ -11,7 +11,8 @@ export type TipoConflicto =
 
 export interface PeticionAgendamiento {
   clinicaId: string;
-  actor: UsuarioAutenticado;
+  /** Solo se usa `id` (cupo de conflictos): el portal pasa la cuenta del paciente. */
+  actor: Pick<UsuarioAutenticado, 'id'>;
   meta: MetaComando;
   citaId?: string;
   pacienteId: string;
@@ -187,7 +188,7 @@ async function sillonesOcupados(
     where: {
       clinicaId,
       borradoEn: null,
-      estado: { in: ['AGENDADA', 'CONFIRMADA'] },
+      estado: { in: ['SOLICITADA', 'AGENDADA', 'CONFIRMADA'] },
       sillonId: { not: null },
       inicio: {
         lt: fin,
@@ -232,7 +233,11 @@ async function sugerenciasDoctor(
 /** Tope de citas o bloqueos en conflicto sin resolver por usuario (S15). */
 export async function exigirCupoConflictos(
   tx: Prisma.TransactionClient,
-  p: { clinicaId: string; actor: UsuarioAutenticado; maxConflictos: number },
+  p: {
+    clinicaId: string;
+    actor: Pick<UsuarioAutenticado, 'id'>;
+    maxConflictos: number;
+  },
 ) {
   const [c, b] = await Promise.all([
     tx.cita.count({

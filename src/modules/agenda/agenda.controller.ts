@@ -28,6 +28,7 @@ import {
   RevalidarBloqueoDto,
 } from './bloqueos/bloqueos.dto';
 import {
+  AceptarSinPagoDto,
   AtenderCitaDto,
   AvisoCitaDto,
   CancelarCitaDto,
@@ -36,6 +37,7 @@ import {
   CrearCitaDto,
   EditarCitaDto,
   NoAsistioCitaDto,
+  RechazarSolicitudDto,
   ReprogramarCitaDto,
   RevalidarCitaDto,
 } from './citas/citas.dto';
@@ -338,6 +340,33 @@ export class AgendaController {
     @Body() dto: CancelarCitaDto,
   ) {
     return this.citas.cancelar(req.usuario, id, dto, metaDeRequest(req));
+  }
+
+  @Post('citas/:id/aceptar-sin-pago')
+  @HttpCode(200)
+  @P()
+  aceptarSinPago(
+    @Req() req: RequestAutenticada,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AceptarSinPagoDto,
+  ) {
+    return this.citas.aceptarSinPago(req.usuario, id, dto, metaDeRequest(req));
+  }
+
+  @Post('citas/:id/rechazar-solicitud')
+  @HttpCode(200)
+  @P()
+  rechazarSolicitud(
+    @Req() req: RequestAutenticada,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RechazarSolicitudDto,
+  ) {
+    return this.citas.rechazarSolicitud(
+      req.usuario,
+      id,
+      dto,
+      metaDeRequest(req),
+    );
   }
 
   @Post('citas/:id/corregir-estado')
