@@ -177,7 +177,7 @@ export class GoogleImportacionService {
               where: {
                 clinicaId: imp.clinicaId,
                 borradoEn: null,
-                estado: { in: ['AGENDADA', 'CONFIRMADA'] },
+                estado: { in: ['SOLICITADA', 'AGENDADA', 'CONFIRMADA'] },
                 inicio: {
                   lt: new Date(maxFin),
                   gt: new Date(minInicio - MARGEN_DURACION_MAX_MS),

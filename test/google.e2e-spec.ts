@@ -654,11 +654,43 @@ describe('Google Calendar: importación única (e2e, con Google simulada)', () =
         ctx.prisma.$transaction((tx) =>
           exigirCupoConflictos(tx, {
             clinicaId: e.a.clinicaId,
-            actor: { id: d1 } as never,
+            actor: { id: d1 },
             maxConflictos: 1,
           }),
         ),
       ).resolves.toBeUndefined();
+    });
+
+    it('una cita SOLICITADA (portal) también ocupa el horario: el evento que la cruza queda en conflicto', async () => {
+      await reiniciar();
+      const { id: p } = await crearPaciente(e, 'doctor');
+      const choque = hora(3);
+      const cid = nuevoId();
+      await api(e, 'doctor')
+        .post('/agenda/citas', {
+          opId: nuevoId(),
+          id: cid,
+          pacienteId: p,
+          doctorId: d1,
+          inicio: choque,
+          duracionMin: 30,
+        })
+        .expect(201);
+      await ctx.prisma.cita.update({
+        where: { id: cid },
+        data: { estado: 'SOLICITADA' },
+      });
+      await configurar([timed('choca-solicitada', choque, 60)]);
+      await guardar().expect(200);
+      expect(await tick()).toBeGreaterThan(0);
+      const est = cuerpo(
+        await api(e, 'doctor').get('/agenda/google').expect(200),
+      );
+      expect(est.importacion).toMatchObject({
+        estado: 'TERMINADA',
+        importados: 1,
+        enConflicto: 1,
+      });
     });
 
     it('terminada la importación no se puede reconectar ni reimportar (una sola vez)', async () => {

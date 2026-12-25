@@ -4,6 +4,7 @@ import { AgendaBaseModule } from '../agenda/agenda-base.module';
 import { ArchivosModule } from '../archivos/archivos.module';
 import { AuthModule } from '../auth/auth.module';
 import { HistoriaClinicaModule } from '../historia-clinica/historia-clinica.module';
+import { PlanTratamientoModule } from '../plan-tratamiento/plan-tratamiento.module';
 import { PagosModule } from '../pagos/pagos.module';
 import { AdminPortalController } from './admin/admin-portal.controller';
 import { AdminPortalService } from './admin/admin-portal.service';
@@ -35,6 +36,7 @@ import { LecturasPortalService } from './lecturas/lecturas-portal.service';
     PagosModule,
     ArchivosModule,
     HistoriaClinicaModule,
+    PlanTratamientoModule,
   ],
   controllers: [
     PortalAuthController,

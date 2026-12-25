@@ -333,6 +333,21 @@ describe('B4: portal de pacientes — citas SOLICITADA, comprobantes y lecturas 
       ).toBe(0);
     });
 
+    it('la búsqueda del personal muestra la próxima cita aunque esté SOLICITADA', async () => {
+      const p = await portal();
+      const clave = `busq${randomUUID().slice(0, 8)}`;
+      await ctx.prisma.paciente.update({
+        where: { id: p.paciente.id },
+        data: { busqueda: clave },
+      });
+      await apartar(p, await tramoNuevo()).expect(201);
+      const r = cuerpo(
+        await api(e, 'asistente').get(`/pacientes?q=${clave}`).expect(200),
+      );
+      expect(r).toHaveLength(1);
+      expect(r[0].proximaCita).not.toBeNull();
+    });
+
     it('límite de 1 SOLICITADA por paciente (LIMITE_CITAS)', async () => {
       const p = await portal();
       await apartar(p, await tramoNuevo()).expect(201);
@@ -815,6 +830,54 @@ describe('B4: portal de pacientes — citas SOLICITADA, comprobantes y lecturas 
         expect([accion, !!a]).toEqual([accion, true]);
         expect(a?.usuarioId).toBeNull();
       }
+    });
+
+    it('plan: lista blanca sin motivos internos, solo del propio paciente, auditado con la cuenta', async () => {
+      const a = await portal();
+      const b = await portal();
+      const trat = cuerpo(
+        await api(e, 'encargada')
+          .post('/tratamientos', {
+            nombre: `Resina ${randomUUID()}`,
+            precioSugerido: '300',
+          })
+          .expect(201),
+      );
+      const mk = async (pacienteId: string) => {
+        const id = nuevoId();
+        await api(e, 'doctor')
+          .post(`/pacientes/${pacienteId}/planes`, {
+            opId: nuevoId(),
+            id,
+            doctorTratanteId: doctorId,
+            lineas: [
+              {
+                catalogoId: trat.id,
+                precio: '250',
+                precioMotivo: 'MOTIVO-INTERNO',
+              },
+            ],
+          })
+          .expect(201);
+        return id;
+      };
+      const planA = await mk(a.paciente.id);
+      const planB = await mk(b.paciente.id);
+      const lista = await a.h.get('/planes');
+      expect(lista.status).toBe(200);
+      expect(lista.headers['cache-control']).toBe('no-store');
+      expect(cuerpo(lista)).toHaveLength(1);
+      expect(JSON.stringify(lista.body)).not.toContain('MOTIVO-INTERNO');
+      expect(JSON.stringify(lista.body)).not.toContain('precioMotivo');
+      const uno = await a.h.get(`/planes/${planA}`);
+      expect(uno.status).toBe(200);
+      expect(cuerpo(uno).lineas[0]).toMatchObject({ precio: '250.00' });
+      expect((await a.h.get(`/planes/${planB}`)).status).toBe(404);
+      expect(
+        await ctx.prisma.auditoria.count({
+          where: { accion: 'PLAN_LEIDO', cuentaPacienteId: a.cuenta.id },
+        }),
+      ).toBe(2);
     });
 
     it('URL de archivo: solo los comprobantes propios; el de otro paciente o un id ajeno es 404', async () => {

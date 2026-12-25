@@ -10,6 +10,8 @@ import type { CuentaAutenticada } from '../../auth/auth.tipos';
 import { HistoriaClinicaService } from '../../historia-clinica/historia-clinica.service';
 import { NotasService } from '../../historia-clinica/notas.service';
 import { armarMovimientos } from '../../pagos/estado-cuenta';
+import { PlanesService } from '../../plan-tratamiento/planes.service';
+import type { PlanDto } from '../../plan-tratamiento/plan-mapeo';
 import { CuentaService as CuentaPagosService } from '../../pagos/cuenta.service';
 import type { MetaPortal } from '../citas/citas-portal.service';
 import {
@@ -40,6 +42,7 @@ export class LecturasPortalService {
     private readonly notas: NotasService,
     private readonly cuentaPagos: CuentaPagosService,
     private readonly archivos: ArchivosService,
+    private readonly planes: PlanesService,
   ) {}
 
   private async auditar(
@@ -220,5 +223,78 @@ export class LecturasPortalService {
         ],
       },
     );
+  }
+
+  /** Lista blanca del plan para el paciente: sin motivos de precio/rechazo/quitada, ids internos ni medio de aceptación (§6.5, M6). */
+  private planPortal(p: PlanDto) {
+    return {
+      id: p.id,
+      estado: p.estado,
+      doctorTratante: { nombre: p.doctorTratante.nombre },
+      creadoEn: p.creadoEn,
+      aceptadoEn: p.aceptadoEn,
+      venceEn: p.venceEn,
+      lineas: p.lineas
+        .filter((l) => l.estado !== 'QUITADA')
+        .map((l) => ({
+          id: l.id,
+          nombre: l.nombre,
+          piezas: l.piezas,
+          fechaProgramada: l.fechaProgramada,
+          precio: l.precio,
+          descuento: l.descuento,
+          montoCobrar: l.montoCobrar,
+          estado: l.estado,
+          realizadaEn: l.realizadaEn,
+          orden: l.orden,
+        })),
+      totales: p.totales,
+    };
+  }
+
+  async listarPlanes(
+    cuenta: CuentaAutenticada,
+    enlaceId: string,
+    meta: MetaPortal,
+  ) {
+    const c = await this.contexto.contextoPortal(cuenta, enlaceId);
+    const planes = await this.planes.cargarPlanes(this.prisma, c.clinicaId, {
+      pacienteId: c.pacienteId,
+    });
+    await this.auditoria.registrar({
+      clinicaId: c.clinicaId,
+      cuentaPacienteId: cuenta.id,
+      accion: 'PLAN_LEIDO',
+      entidad: 'Paciente',
+      entidadId: c.pacienteId,
+      cambio: { via: 'LISTA' },
+      ...meta,
+    });
+    return planes.map((p) => this.planPortal(p));
+  }
+
+  async leerPlan(
+    cuenta: CuentaAutenticada,
+    enlaceId: string,
+    planId: string,
+    meta: MetaPortal,
+  ) {
+    const c = await this.contexto.contextoPortal(cuenta, enlaceId);
+    // El plan debe ser del paciente del enlace: otro paciente de la misma clínica es 404 uniforme.
+    const [plan] = await this.planes.cargarPlanes(this.prisma, c.clinicaId, {
+      id: planId,
+      pacienteId: c.pacienteId,
+    });
+    if (!plan) throw noEncontrado();
+    await this.auditoria.registrar({
+      clinicaId: c.clinicaId,
+      cuentaPacienteId: cuenta.id,
+      accion: 'PLAN_LEIDO',
+      entidad: 'PlanTratamiento',
+      entidadId: planId,
+      cambio: { via: 'API' },
+      ...meta,
+    });
+    return this.planPortal(plan);
   }
 }

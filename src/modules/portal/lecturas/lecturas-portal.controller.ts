@@ -77,4 +77,30 @@ export class LecturasPortalController {
       metaPortal(req),
     );
   }
+
+  @Get('planes')
+  planes(
+    @CuentaActual() cuenta: CuentaAutenticada,
+    @Param('e') e: string,
+    @Req() req: RequestPortal,
+  ) {
+    limitarLectura(this.limite, cuenta);
+    return this.lecturas.listarPlanes(cuenta, idRuta(e), metaPortal(req));
+  }
+
+  @Get('planes/:p')
+  plan(
+    @CuentaActual() cuenta: CuentaAutenticada,
+    @Param('e') e: string,
+    @Param('p') p: string,
+    @Req() req: RequestPortal,
+  ) {
+    limitarLectura(this.limite, cuenta);
+    return this.lecturas.leerPlan(
+      cuenta,
+      idRuta(e),
+      idRuta(p),
+      metaPortal(req),
+    );
+  }
 }
