@@ -73,7 +73,7 @@ Marcas: **[APROBADO]** = sale de `requisitos.md` o de criterios aprobados antes 
 ### HU-PT-2 Crear y editar el plan
 - **PT-03** Dado el perfil de un paciente, cuando el personal crea un plan, entonces elige doctor tratante y agrega tratamientos por búsqueda en el catálogo [APROBADO: búsqueda manual]; cada línea lleva pieza(s) FDI opcional, fecha programada, precio (copiado del catálogo), descuento y **monto a cobrar** (= "monto cobrado" del requisito 4: precio − descuento, editable; editar uno recalcula el otro). **Lo pagado sale de los pagos registrados, nunca se escribe a mano** (CTO).
 - **PT-04** Los totales del plan (total, descuento, realizado, pendiente por realizar, pagado y saldo) se recalculan solos al cambiar cualquier línea [APROBADO]; dinero en centavos, nunca float [APROBADO, regla del backend].
-- **PT-05** El plan se edita en cualquier momento [APROBADO]: agregar, quitar (borrado lógico con motivo) o cambiar líneas no realizadas. Cada cambio guarda versión, autor y fecha.
+- **PT-05** El plan se edita mientras esté PROPUESTO o ACEPTADO [APROBADO; decisión del CTO]: agregar, quitar (borrado lógico con motivo) o cambiar líneas no realizadas. Cada cambio guarda versión, autor y fecha.
 - **PT-06** Precio distinto al del catálogo o descuento: solo DOCTOR y ENCARGADA, con motivo (coherente con P10 de Agenda). La ASISTENTE arma el plan con precios de catálogo.
 - **PT-07** Un paciente puede tener varios planes; solo uno en estado PROPUESTO o ACEPTADO a la vez por doctor tratante.
 
@@ -85,7 +85,7 @@ Estados: **PROPUESTO → ACEPTADO → COMPLETADO**; **PROPUESTO → RECHAZADO**;
 - **PT-11** COMPLETADO cuando todas las líneas activas están realizadas.
 
 ### HU-PT-4 Realizar tratamientos y estado de cuenta
-- **PT-12** Marcar una línea como realizada pide fecha de realización y doctor que la hizo (por defecto el tratante); genera un **cargo `TRATAMIENTO`** por el monto a cobrar, ligado a la línea y al paciente. Corregir una línea realizada: solo DOCTOR o ENCARGADA, con motivo; anula ese cargo (si no tiene pagos) y genera otro.
+- **PT-12** Marcar una línea como realizada pide fecha de realización y doctor que la hizo (por defecto el tratante); genera un **cargo `TRATAMIENTO`** por el monto a cobrar, ligado a la línea y al paciente. Corregir una línea realizada: solo DOCTOR o ENCARGADA, con motivo; anula ese cargo (si no tiene pagos) y genera otro **solo si cambia el monto** (si solo cambia la fecha, el cargo no se toca) [decisión del CTO].
 - **PT-13** Pagos: se registran como hoy (AG-47, `POST /cargos/:id/pagos`, mismas validaciones y topes [APROBADO]). Además se permite un **abono a cuenta** sin cargo concreto (pago por adelantado del plan); el abono se aplica solo a los cargos pendientes más antiguos.
 - **PT-14** El anticipo o la reserva del portal pagados de una cita ATENDIDA cuentan como abono a la cuenta del paciente [APROBADO, P12 de Agenda; D3]. Un anticipo o reserva `RETENIDO` no es abono [APROBADO].
 - **PT-15** **Estado de cuenta**: lista cronológica de cargos (tratamientos, anticipos, reservas, cobros por cancelación) y pagos/abonos con saldo acumulado; saldo final con la convención existente (positivo = debe, negativo = a favor) [APROBADO, §5.4 del contrato]. Los cargos `ANULADO`, `EXONERADO` y `RETENIDO` se muestran tachados y no suman.
@@ -236,7 +236,7 @@ ADMIN_TECNICO sigue sin habilitar y nunca ve datos de pacientes [APROBADO].
 - RN-PT-01 Precio y descuento se copian a la línea; el catálogo no altera planes existentes.
 - RN-PT-02 Solo DOCTOR y ENCARGADA cambian precios o aplican descuentos, con motivo.
 - RN-PT-03 "Monto cobrado" = monto a cobrar de la línea; lo pagado sale de los pagos (CTO).
-- RN-PT-04 El plan vence a los 6 meses desde la última cita ATENDIDA o, si no hubo, desde su creación (CTO); rechazo con motivo [APROBADO].
+- RN-PT-04 El plan vence a los 6 meses desde la última cita ATENDIDA o, si no hubo, desde su creación (CTO), y si el plan se reactivó, desde la reactivación (`base = max(última ATENDIDA, creación, reactivadoEn)`) [decisión del CTO]; rechazo con motivo [APROBADO].
 - RN-PT-05 Una línea realizada genera exactamente un cargo `TRATAMIENTO`; el estado de cuenta = cargos vigentes − pagos/abonos vigentes, con la convención de signo existente.
 - RN-PT-06 Anticipo o reserva pagados de una cita atendida = abono; `RETENIDO` nunca es abono.
 - RN-PT-07 Un pago nunca se edita: se anula con motivo y se registra otro [APROBADO, RN-AG-18].
