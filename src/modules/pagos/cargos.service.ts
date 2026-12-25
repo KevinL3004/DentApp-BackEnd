@@ -39,7 +39,7 @@ import {
 type Tx = Prisma.TransactionClient;
 type Ctx = { actor: UsuarioAutenticado; meta: MetaComando };
 
-/** Motivo con que se anula una reserva o anticipo sin pagos al perderse la cita (la corrección lo reconoce). */
+/** Motivo visible de la anulación al perderse la cita. La corrección se guía por `anuladoPorCita`, no por este texto. */
 const MOTIVO_CITA_CANCELADA = 'Cita cancelada';
 
 const ORIGEN_CANCELACION = {
@@ -189,8 +189,9 @@ export class CargosService {
 
   /**
    * Regla única de cobro al perderse una cita (contrato lanzamiento §6; `decidirCobroPorPerdida`):
-   * el ANTICIPO/RESERVA vivo de la cita se anula, se retiene o pasa a saldo a favor, y el cobro
-   * `CANCELACION` solo se genera cuando la reserva no queda retenida. Lo usan REST y push.
+   * el ANTICIPO/RESERVA vivo de la cita se anula, se retiene, pasa a saldo a favor o no cambia, y el
+   * cobro `CANCELACION` se genera salvo que cancele la clínica o que una RESERVA pagada quede retenida
+   * (el ANTICIPO retenido sí lo genera). Lo usan REST y push.
    * Devuelve los ids de cargo tocados (primero la cancelación, luego la reserva).
    */
   async cobroPorPerdida(

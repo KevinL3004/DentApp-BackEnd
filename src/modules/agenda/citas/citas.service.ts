@@ -769,6 +769,7 @@ export class CitasService {
         );
         return {
           resultado: 'APLICADA',
+          // También con una RESERVA pendiente: el código no se renombra porque el móvil ya lo usa.
           avisos: pendiente ? ['ANTICIPO_PENDIENTE'] : [],
           ids,
         };
@@ -939,7 +940,8 @@ export class CitasService {
 
   /**
    * Cita apartada desde el portal → CONFIRMADA sin pago (PP-29). El cargo de la reserva queda PENDIENTE
-   * (solo DOCTOR o ENCARGADA pueden exonerarlo). REST solamente: no viaja por el push.
+   * (solo DOCTOR o ENCARGADA pueden exonerarlo). Con un comprobante PENDIENTE → 409 `COMPROBANTE_PENDIENTE`.
+   * REST solamente: no viaja por el push.
    */
   aceptarSinPago(
     actor: UsuarioAutenticado,
@@ -961,6 +963,23 @@ export class CitasService {
       async (tx): Promise<SalidaComando> => {
         const c = await this.cargarCita(tx, actor, id, dto.versionEsperada);
         exigirAccion(c.estado, 'ACEPTAR');
+        // Con un comprobante en revisión, el personal lo valida o lo rechaza antes (no se pierde el pago).
+        const enRevision = await tx.comprobantePortal.findFirst({
+          where: {
+            clinicaId: actor.clinicaId,
+            citaId: id,
+            estado: 'PENDIENTE',
+            borradoEn: null,
+          },
+          select: { id: true },
+        });
+        if (enRevision) {
+          throw errorAgenda(
+            409,
+            'COMPROBANTE_PENDIENTE',
+            'La cita tiene un comprobante en revisión: valídalo o recházalo primero',
+          );
+        }
         await tx.cita.update({
           where: { id, clinicaId: actor.clinicaId },
           data: {
@@ -992,8 +1011,9 @@ export class CitasService {
   }
 
   /**
-   * Cita apartada desde el portal → CANCELADA por la clínica, sin cobro (PP-29). La reserva sin pagos se
-   * anula; con pagos vigentes queda como saldo a favor. Un comprobante en revisión se rechaza (OTRO).
+   * Cita apartada desde el portal → CANCELADA por la clínica, sin cobro (PP-29). La RESERVA sin pagos se
+   * anula y con pagos vigentes queda como saldo a favor; el ANTICIPO no cambia (`cobros-cancelacion.ts`).
+   * Un comprobante en revisión se rechaza (OTRO).
    * REST solamente: no viaja por el push.
    */
   rechazarSolicitud(

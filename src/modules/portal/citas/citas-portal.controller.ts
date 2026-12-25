@@ -59,7 +59,7 @@ export class CitasPortalController {
     return this.citas.listar(cuenta, idRuta(e));
   }
 
-  /** Apartar una cita: 5/h por cuenta (y un tope por IP). */
+  /** Apartar una cita: 5/h por cuenta (`LimiteUsuarioService`, en el servicio) y 30/h por IP (`@Throttle`). */
   @Throttle({ default: { limit: 30, ttl: 3_600_000 } })
   @Post('citas')
   apartar(

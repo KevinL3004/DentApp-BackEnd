@@ -27,6 +27,8 @@ export interface MetaPortal {
 }
 
 const MAX_SOLICITADAS = 1;
+/** SOLICITADA simultáneas por cuenta y clínica, sumando todos sus enlaces (sin autoexpiración). */
+const MAX_SOLICITADAS_POR_CUENTA = 2;
 const MAX_FUTURAS_ACTIVAS = 3;
 const DURACION_MIN = 30;
 const horarioNoDisponible = () =>
@@ -150,8 +152,6 @@ export class CitasPortalService {
     meta: MetaPortal,
   ) {
     const c = await this.ctx(cuenta, enlaceId);
-    // 5 citas apartadas por hora y cuenta (§2.5); después de validar el enlace para no gastar cupo con ids ajenos.
-    this.limite.consumir('portal-citas', cuenta.id, 1, 5, 3_600_000);
     let salida;
     try {
       salida = await this.comandos.ejecutar(
@@ -170,6 +170,9 @@ export class CitasPortalService {
           },
         },
         (tx) => this.crearEnTx(tx, cuenta, c, dto, meta),
+        // 5 citas apartadas por hora y cuenta (§2.5; el @Throttle del controlador es el tope por IP).
+        // Se consume tras validar el enlace y descartar el reenvío del mismo opId.
+        () => this.limite.consumir('portal-citas', cuenta.id, 1, 5, 3_600_000),
       );
     } catch (e) {
       // Un solo código para solape, bloqueo, fuera de horario y anticipación: no revela el porqué.
@@ -216,9 +219,10 @@ export class CitasPortalService {
         where: { id: c.pacienteId, clinicaId: c.clinicaId, borradoEn: null },
       }),
     ]);
-    // PP-24: máximo 1 SOLICITADA y 3 citas futuras activas por paciente.
+    // PP-24: máximo 1 SOLICITADA y 3 citas futuras activas por paciente, y 2 SOLICITADA por cuenta en la
+    // clínica entre todos sus enlaces (recurso agotable: cada una ocupa horario). Bajo el candado de clínica.
     const ahora = new Date();
-    const [solicitadas, futuras] = await Promise.all([
+    const [solicitadas, futuras, deLaCuenta] = await Promise.all([
       tx.cita.count({
         where: {
           clinicaId: c.clinicaId,
@@ -236,8 +240,21 @@ export class CitasPortalService {
           borradoEn: null,
         },
       }),
+      tx.cita.count({
+        where: {
+          clinicaId: c.clinicaId,
+          canal: 'PORTAL',
+          creadoPorId: cuenta.id,
+          estado: 'SOLICITADA',
+          borradoEn: null,
+        },
+      }),
     ]);
-    if (solicitadas >= MAX_SOLICITADAS || futuras >= MAX_FUTURAS_ACTIVAS) {
+    if (
+      solicitadas >= MAX_SOLICITADAS ||
+      futuras >= MAX_FUTURAS_ACTIVAS ||
+      deLaCuenta >= MAX_SOLICITADAS_POR_CUENTA
+    ) {
       throw errorAgenda(
         409,
         'LIMITE_CITAS',
@@ -341,6 +358,8 @@ export class CitasPortalService {
   /**
    * Cobro al apartar (§6): paciente nuevo sin anticipo vigente → ANTICIPO; nuevo con anticipo
    * vigente → nada; paciente existente → RESERVA. Nunca reserva y anticipo a la vez. Monto 0 = sin cargo.
+   * Un anticipo ya aplicado como abono no es vigente (su pago ya es crédito): ese paciente paga RESERVA,
+   * porque el índice `anticipo_unico_por_paciente` no admite un segundo ANTICIPO.
    */
   private async generarCobro(
     tx: Prisma.TransactionClient,
@@ -353,11 +372,9 @@ export class CitasPortalService {
       montoReserva: Prisma.Decimal;
     },
   ): Promise<string | null> {
-    const tipo = p.esNuevo ? 'ANTICIPO' : 'RESERVA';
-    const monto = p.esNuevo ? p.montoAnticipo : p.montoReserva;
-    if (Number(monto) === 0) return null;
+    let anticipo = p.esNuevo;
     if (p.esNuevo) {
-      const vigente = await tx.cargo.findFirst({
+      const previo = await tx.cargo.findFirst({
         where: {
           clinicaId: c.clinicaId,
           pacienteId: c.pacienteId,
@@ -365,10 +382,15 @@ export class CitasPortalService {
           estado: { notIn: ['ANULADO', 'RETENIDO'] },
           borradoEn: null,
         },
-        select: { id: true },
+        select: { aplicadoComoAbonoEn: true },
       });
-      if (vigente) return null;
+      // Vigente = vivo y sin aplicar como abono: cubre esta cita, no se cobra nada más.
+      if (previo && previo.aplicadoComoAbonoEn === null) return null;
+      if (previo) anticipo = false;
     }
+    const tipo = anticipo ? 'ANTICIPO' : 'RESERVA';
+    const monto = anticipo ? p.montoAnticipo : p.montoReserva;
+    if (Number(monto) === 0) return null;
     const id = cargoIdDeOp(dto.opId);
     await tx.cargo.create({
       data: {
@@ -377,7 +399,7 @@ export class CitasPortalService {
         pacienteId: c.pacienteId,
         citaId: dto.id,
         tipo,
-        origen: p.esNuevo ? 'PACIENTE_NUEVO' : 'RESERVA_PORTAL',
+        origen: anticipo ? 'PACIENTE_NUEVO' : 'RESERVA_PORTAL',
         montoSugerido: monto,
         monto,
         generadoPorId: cuenta.id,

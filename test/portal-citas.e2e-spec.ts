@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument -- respuestas HTTP dinámicas, como en las pruebas de agenda */
+// Primero el entorno de prueba (TRUST_PROXY=1, etc.): ConfigModule lo lee al importar AppModule.
+import './helpers/entorno';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
@@ -355,6 +357,93 @@ describe('B4: portal de pacientes — citas SOLICITADA, comprobantes y lecturas 
       expect(r.status).toBe(409);
       expect(cuerpo(r).codigo).toBe('LIMITE_CITAS');
     });
+
+    it('tope de 2 SOLICITADA por cuenta en la clínica, sumando todos sus enlaces', async () => {
+      const cuenta = await crearCuenta(ctx);
+      // titular + dos hijos menores (el enlace TUTOR solo vale con un menor de edad)
+      const menor = { fechaNacimiento: '2018-05-10' };
+      const pacientes = [
+        await crearPaciente(ctx, cl),
+        await crearPaciente(ctx, cl, menor),
+        await crearPaciente(ctx, cl, menor),
+      ];
+      const enlaces = [
+        await enlazar(ctx, cl, cuenta.id, pacientes[0].id),
+        await enlazar(ctx, cl, cuenta.id, pacientes[1].id, 'TUTOR'),
+        await enlazar(ctx, cl, cuenta.id, pacientes[2].id, 'TUTOR'),
+      ];
+      const s = await loginPaciente(ctx, cuenta.celularNormalizado!);
+      const pedir = async (enlaceId: string) =>
+        ctx
+          .http()
+          .post(`/api/v1/portal/enlaces/${enlaceId}/citas`)
+          .set('Authorization', bearerPaciente(s))
+          .set('X-Forwarded-For', ipNueva())
+          .send({
+            opId: nuevoId(),
+            id: nuevoId(),
+            inicio: await tramoNuevo(),
+            doctorId,
+          });
+      expect((await pedir(enlaces[0].id)).status).toBe(201);
+      expect((await pedir(enlaces[1].id)).status).toBe(201);
+      const r = await pedir(enlaces[2].id);
+      expect(r.status).toBe(409);
+      expect(cuerpo(r).codigo).toBe('LIMITE_CITAS');
+      expect(
+        await ctx.prisma.cita.count({ where: { pacienteId: pacientes[2].id } }),
+      ).toBe(0);
+    });
+
+    it('reenviar el mismo opId no gasta el cupo de 5 citas/h de la cuenta', async () => {
+      const p = await portal();
+      const cuerpoOp = {
+        opId: nuevoId(),
+        id: nuevoId(),
+        inicio: await tramoNuevo(),
+        doctorId,
+      };
+      // 1 operación nueva + 6 reenvíos: con el cupo gastado en cada uno, el 6.º daría 429.
+      for (let i = 0; i < 7; i++) {
+        const r = await p.h.post('/citas', cuerpoOp);
+        expect([i, r.status]).toEqual([i, 201]);
+      }
+      expect(
+        await ctx.prisma.cita.count({ where: { pacienteId: p.paciente.id } }),
+      ).toBe(1);
+    });
+
+    it('paciente nuevo: el anticipo ya aplicado como abono no cuenta como vigente (paga RESERVA)', async () => {
+      const cargoAnticipo = (pacienteId: string, aplicado: boolean) =>
+        ctx.prisma.cargo.create({
+          data: {
+            id: randomUUID(),
+            clinicaId: cl.clinicaId,
+            pacienteId,
+            tipo: 'ANTICIPO',
+            origen: 'PACIENTE_NUEVO',
+            montoSugerido: '200.00',
+            monto: '200.00',
+            estado: aplicado ? 'PAGADO' : 'PENDIENTE',
+            aplicadoComoAbonoEn: aplicado ? new Date() : null,
+            generadoPorId: doctorId,
+          },
+        });
+      const aplicado = await portal();
+      await cargoAnticipo(aplicado.paciente.id, true);
+      const r = cuerpo(await apartar(aplicado, await tramoNuevo()).expect(201));
+      expect(r.cargo).toMatchObject({ tipo: 'RESERVA' });
+      // control: con el anticipo vigente (sin aplicar) no se cobra nada más
+      const vigente = await portal();
+      await cargoAnticipo(vigente.paciente.id, false);
+      const v = cuerpo(await apartar(vigente, await tramoNuevo()).expect(201));
+      expect(v.cargo).toBeUndefined();
+      expect(
+        await ctx.prisma.cargo.count({
+          where: { pacienteId: vigente.paciente.id },
+        }),
+      ).toBe(1);
+    });
   });
 
   describe('comprobantes: subir, validar y rechazar', () => {
@@ -566,18 +655,112 @@ describe('B4: portal de pacientes — citas SOLICITADA, comprobantes y lecturas 
         .expect(403);
       await api(e, 'admin').get('/admin-portal/comprobantes').expect(403);
     });
+
+    it('dos validaciones simultáneas del mismo comprobante: una gana y la otra recibe 409', async () => {
+      const p = await conCita();
+      const campos = datosPago();
+      await p.h.subir(p.citaId, await png(), campos).expect(201);
+      const comp = await ctx.prisma.comprobantePortal.findFirstOrThrow({
+        where: { citaId: p.citaId, estado: 'PENDIENTE' },
+      });
+      const validar = (staff: 'doctor' | 'asistente') =>
+        api(e, staff).post(`/admin-portal/comprobantes/${comp.id}/validar`, {
+          opId: nuevoId(),
+          versionEsperada: comp.version,
+          ...campos,
+        });
+      const rs = await Promise.all([validar('doctor'), validar('asistente')]);
+      expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(
+        await ctx.prisma.pago.count({ where: { cargoId: p.cargoId } }),
+      ).toBe(1);
+      expect(
+        (await ctx.prisma.cita.findUniqueOrThrow({ where: { id: p.citaId } }))
+          .estado,
+      ).toBe('CONFIRMADA');
+    });
+
+    it('tope de 5 comprobantes rechazados por cita: el siguiente responde 409 COMPROBANTE_RECHAZOS_AGOTADOS', async () => {
+      const p = await conCita();
+      for (let i = 0; i < 5; i++) {
+        await p.h.subir(p.citaId, await png(), datosPago()).expect(201);
+        const comp = await ctx.prisma.comprobantePortal.findFirstOrThrow({
+          where: { citaId: p.citaId, estado: 'PENDIENTE' },
+        });
+        await api(e, 'doctor')
+          .post(`/admin-portal/comprobantes/${comp.id}/rechazar`, {
+            versionEsperada: comp.version,
+            motivo: 'ILEGIBLE',
+          })
+          .expect(200);
+      }
+      const r = await p.h.subir(p.citaId, await png(), datosPago());
+      expect(r.status).toBe(409);
+      expect(cuerpo(r).codigo).toBe('COMPROBANTE_RECHAZOS_AGOTADOS');
+      expect(
+        await ctx.prisma.comprobantePortal.count({
+          where: { citaId: p.citaId },
+        }),
+      ).toBe(5);
+    });
   });
 
   describe('solicitudes sin pago, rechazo de solicitud y abono aplicado', () => {
-    async function solicitud() {
-      const p = await portal();
+    /** `nuevo: false` → paciente con atención previa: la cita lleva RESERVA; por defecto, ANTICIPO. */
+    async function solicitud(opciones: { nuevo?: boolean } = {}) {
+      const p = await portal(opciones);
       const c = cuerpo(await apartar(p, await tramoNuevo()).expect(201));
+      expect(c.cargo.tipo).toBe(
+        opciones.nuevo === false ? 'RESERVA' : 'ANTICIPO',
+      );
       return {
         ...p,
         citaId: c.cita.id as string,
         cargoId: c.cargo.id as string,
       };
     }
+
+    /** Sube y valida el comprobante: el cargo queda PAGADO y la cita CONFIRMADA. */
+    async function pagada(opciones: { nuevo?: boolean } = {}) {
+      const p = await solicitud(opciones);
+      const campos = datosPago();
+      await p.h.subir(p.citaId, await png(), campos).expect(201);
+      const comp = await ctx.prisma.comprobantePortal.findFirstOrThrow({
+        where: { citaId: p.citaId, estado: 'PENDIENTE' },
+      });
+      await api(e, 'doctor')
+        .post(`/admin-portal/comprobantes/${comp.id}/validar`, {
+          opId: nuevoId(),
+          versionEsperada: comp.version,
+          ...campos,
+        })
+        .expect(200);
+      return p;
+    }
+    const cita = (id: string) =>
+      ctx.prisma.cita.findUniqueOrThrow({ where: { id } });
+    const cargo = (id: string) =>
+      ctx.prisma.cargo.findUniqueOrThrow({ where: { id } });
+    const cancelaciones = (pacienteId: string) =>
+      ctx.prisma.cargo.count({ where: { pacienteId, tipo: 'CANCELACION' } });
+    /** Lleva la cita al pasado (3 h antes, lejos del tramo que usa la prueba de atender) para marcar NO_ASISTIO. */
+    const alPasado = (id: string) => {
+      const pasado =
+        Math.floor((Date.now() - 3 * 3_600_000) / 1_800_000) * 1_800_000;
+      return ctx.prisma.cita.update({
+        where: { id },
+        data: { inicio: new Date(pasado), fin: new Date(pasado + 1_800_000) },
+      });
+    };
+    const cancelar = async (id: string, canceladaPor: 'PACIENTE' | 'CLINICA') =>
+      api(e, 'doctor')
+        .post(`/agenda/citas/${id}/cancelar`, {
+          opId: nuevoId(),
+          versionEsperada: (await cita(id)).version,
+          canceladaPor,
+          motivoCancelacionId: motivoId,
+        })
+        .expect(200);
 
     it('aceptar sin pago: CONFIRMADA, reserva sigue PENDIENTE; rechazar-solicitud: CANCELADA sin cobro', async () => {
       const a = await solicitud();
@@ -606,7 +789,7 @@ describe('B4: portal de pacientes — citas SOLICITADA, comprobantes y lecturas 
         }),
       ).toBe(1);
 
-      const b = await solicitud();
+      const b = await solicitud({ nuevo: false });
       const vb = (
         await ctx.prisma.cita.findUniqueOrThrow({ where: { id: b.citaId } })
       ).version;
@@ -707,73 +890,121 @@ describe('B4: portal de pacientes — citas SOLICITADA, comprobantes y lecturas 
       ).toBeNull();
     });
 
-    it('cancelar por la clínica con el pago validado lo deja como abono aplicado', async () => {
-      const p = await solicitud();
-      const campos = datosPago();
-      await p.h.subir(p.citaId, await png(), campos).expect(201);
-      const fila = (
-        (await api(e, 'doctor').get('/admin-portal/comprobantes').expect(200))
-          .body as any[]
-      ).find((x: any) => x.cita.id === p.citaId);
-      await api(e, 'doctor')
-        .post(`/admin-portal/comprobantes/${fila.id}/validar`, {
-          opId: nuevoId(),
-          versionEsperada: fila.version,
-          ...campos,
-        })
-        .expect(200);
-      const cita = await ctx.prisma.cita.findUniqueOrThrow({
-        where: { id: p.citaId },
-      });
-      await api(e, 'doctor')
-        .post(`/agenda/citas/${p.citaId}/cancelar`, {
-          opId: nuevoId(),
-          versionEsperada: cita.version,
-          canceladaPor: 'CLINICA',
-          motivoCancelacionId: motivoId,
-        })
-        .expect(200);
-      const cargo = await ctx.prisma.cargo.findUniqueOrThrow({
-        where: { id: p.cargoId },
-      });
-      expect(cargo.estado).toBe('PAGADO');
-      expect(cargo.aplicadoComoAbonoEn).not.toBeNull();
+    it('aceptar sin pago con un comprobante en revisión: 409 COMPROBANTE_PENDIENTE y la cita sigue SOLICITADA', async () => {
+      const p = await solicitud({ nuevo: false });
+      await p.h.subir(p.citaId, await png(), datosPago()).expect(201);
+      const r = await api(e, 'doctor').post(
+        `/agenda/citas/${p.citaId}/aceptar-sin-pago`,
+        { opId: nuevoId(), versionEsperada: (await cita(p.citaId)).version },
+      );
+      expect(r.status).toBe(409);
+      expect(cuerpo(r).codigo).toBe('COMPROBANTE_PENDIENTE');
+      expect((await cita(p.citaId)).estado).toBe('SOLICITADA');
     });
 
-    it('el paciente que cancela con anticipo pagado lo pierde (RETENIDO) sin cargo de cancelación', async () => {
-      const p = await solicitud();
-      const campos = datosPago();
-      await p.h.subir(p.citaId, await png(), campos).expect(201);
-      const fila = cuerpo(
-        await api(e, 'doctor').get('/admin-portal/comprobantes').expect(200),
-      ).find((x: any) => x.cita.id === p.citaId)!;
+    it('RESERVA pagada: si cancela la clínica queda como abono aplicado, sin cobro de cancelación', async () => {
+      const p = await pagada({ nuevo: false });
+      await cancelar(p.citaId, 'CLINICA');
+      const c = await cargo(p.cargoId);
+      expect(c.estado).toBe('PAGADO');
+      expect(c.aplicadoComoAbonoEn).not.toBeNull();
+      expect(await cancelaciones(p.paciente.id)).toBe(0);
+    });
+
+    it('RESERVA pagada: si cancela el paciente se RETIENE y no hay cargo de cancelación', async () => {
+      const p = await pagada({ nuevo: false });
+      await cancelar(p.citaId, 'PACIENTE');
+      expect((await cargo(p.cargoId)).estado).toBe('RETENIDO');
+      expect(await cancelaciones(p.paciente.id)).toBe(0);
+    });
+
+    it('RESERVA pagada: NO_ASISTIO la RETIENE sin cargo de cancelación', async () => {
+      const p = await pagada({ nuevo: false });
+      await alPasado(p.citaId);
       await api(e, 'doctor')
-        .post(`/admin-portal/comprobantes/${fila.id}/validar`, {
+        .post(`/agenda/citas/${p.citaId}/no-asistio`, {
           opId: nuevoId(),
-          versionEsperada: fila.version,
-          ...campos,
+          versionEsperada: (await cita(p.citaId)).version,
         })
         .expect(200);
-      const cita = await ctx.prisma.cita.findUniqueOrThrow({
-        where: { id: p.citaId },
-      });
-      await api(e, 'doctor')
-        .post(`/agenda/citas/${p.citaId}/cancelar`, {
+      expect((await cargo(p.cargoId)).estado).toBe('RETENIDO');
+      expect(await cancelaciones(p.paciente.id)).toBe(0);
+    });
+
+    it('RESERVA pagada: reprogramar como cancelación la RETIENE sin cargo de cancelación', async () => {
+      const p = await pagada({ nuevo: false });
+      await api(e, 'asistente')
+        .post(`/agenda/citas/${p.citaId}/reprogramar`, {
           opId: nuevoId(),
-          versionEsperada: cita.version,
-          canceladaPor: 'PACIENTE',
+          versionEsperada: (await cita(p.citaId)).version,
+          inicio: await tramoNuevo(),
+          cuentaComoCancelacion: true,
+        })
+        .expect(200);
+      expect((await cargo(p.cargoId)).estado).toBe('RETENIDO');
+      expect(await cancelaciones(p.paciente.id)).toBe(0);
+    });
+
+    it('ANTICIPO pagado (regla anterior): si cancela el paciente se RETIENE y además se genera la cancelación', async () => {
+      const p = await pagada();
+      await cancelar(p.citaId, 'PACIENTE');
+      expect((await cargo(p.cargoId)).estado).toBe('RETENIDO');
+      expect(await cancelaciones(p.paciente.id)).toBe(1);
+    });
+
+    it('ANTICIPO: si cancela o rechaza la clínica no se toca (sin abono ni anulación) y no hay cobro', async () => {
+      const p = await pagada();
+      await cancelar(p.citaId, 'CLINICA');
+      const c = await cargo(p.cargoId);
+      expect(c.estado).toBe('PAGADO');
+      expect(c.aplicadoComoAbonoEn).toBeNull();
+      expect(await cancelaciones(p.paciente.id)).toBe(0);
+      // rechazar la solicitud con el anticipo sin pagar: sigue PENDIENTE (sirve para la siguiente cita)
+      const s2 = await solicitud();
+      await api(e, 'asistente')
+        .post(`/agenda/citas/${s2.citaId}/rechazar-solicitud`, {
+          opId: nuevoId(),
+          versionEsperada: (await cita(s2.citaId)).version,
           motivoCancelacionId: motivoId,
         })
         .expect(200);
-      expect(
-        (await ctx.prisma.cargo.findUniqueOrThrow({ where: { id: p.cargoId } }))
-          .estado,
-      ).toBe('RETENIDO');
-      expect(
-        await ctx.prisma.cargo.count({
-          where: { pacienteId: p.paciente.id, tipo: 'CANCELACION' },
-        }),
-      ).toBe(0);
+      expect((await cargo(s2.cargoId)).estado).toBe('PENDIENTE');
+      expect(await cancelaciones(s2.paciente.id)).toBe(0);
+    });
+
+    it('RESERVA sin pagar anulada al cancelar el paciente: corregir-estado la restaura por la marca estructural', async () => {
+      const p = await solicitud({ nuevo: false });
+      await api(e, 'doctor')
+        .post(`/agenda/citas/${p.citaId}/aceptar-sin-pago`, {
+          opId: nuevoId(),
+          versionEsperada: (await cita(p.citaId)).version,
+        })
+        .expect(200);
+      await cancelar(p.citaId, 'PACIENTE');
+      const anulado = await cargo(p.cargoId);
+      expect(anulado).toMatchObject({
+        estado: 'ANULADO',
+        anuladoPorCita: true,
+      });
+      expect(await cancelaciones(p.paciente.id)).toBe(1);
+      await api(e, 'doctor')
+        .post(`/agenda/citas/${p.citaId}/corregir-estado`, {
+          opId: nuevoId(),
+          versionEsperada: (await cita(p.citaId)).version,
+          estadoNuevo: 'CONFIRMADA',
+          motivo: 'Cita cancelada',
+        })
+        .expect(200);
+      expect(await cargo(p.cargoId)).toMatchObject({
+        estado: 'PENDIENTE',
+        anuladoPorCita: false,
+        anuladoMotivo: null,
+      });
+      // la CANCELACION pendiente se anula con el texto 'Cita cancelada', pero no lleva la marca: no se restaura
+      const canc = await ctx.prisma.cargo.findFirstOrThrow({
+        where: { pacienteId: p.paciente.id, tipo: 'CANCELACION' },
+      });
+      expect(canc).toMatchObject({ estado: 'ANULADO', anuladoPorCita: false });
     });
   });
 

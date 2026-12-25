@@ -87,7 +87,7 @@ Minutos desde la medianoche **en la zona de la clínica**; múltiplos de 15; `0 
 { "resultado": "APLICADA", "repetida": false, "avisos": ["PACIENTE_CON_OTRA_CITA"],
   "entidades": { "pacientes": [], "citas": [], "cargos": [], "pagos": [], "bloqueos": [] } }
 ```
-`resultado`: `APLICADA` o `CONFLICTO_HORARIO` (la cita o el bloqueo se guardó marcado como conflicto, §7.4). `repetida: true` si es la repetición idempotente de una operación ya aplicada (se devuelve el estado **actual** de las entidades). `avisos`: `PACIENTE_CON_OTRA_CITA`, `POSIBLE_DUPLICADO`, `ANTICIPO_PENDIENTE` (al marcar ATENDIDA una cita con anticipo pendiente), `CARGO_PAGADO_NO_ANULADO` (al corregir una cita cuyo cobro ya estaba pagado), `ANTICIPO_YA_EXISTENTE`. `entidades` lleva las filas que cambiaron (la cita, los cargos que se generaron o cambiaron, el paciente, etc.).
+`resultado`: `APLICADA` o `CONFLICTO_HORARIO` (la cita o el bloqueo se guardó marcado como conflicto, §7.4). `repetida: true` si es la repetición idempotente de una operación ya aplicada (se devuelve el estado **actual** de las entidades). `avisos`: `PACIENTE_CON_OTRA_CITA`, `POSIBLE_DUPLICADO`, `ANTICIPO_PENDIENTE` (al marcar ATENDIDA una cita con anticipo **o reserva del portal** pendiente; el nombre se conserva por compatibilidad con el móvil), `CARGO_PAGADO_NO_ANULADO` (al corregir una cita cuyo cobro ya estaba pagado), `ANTICIPO_YA_EXISTENTE`. `entidades` lleva las filas que cambiaron (la cita, los cargos que se generaron o cambiaron, el paciente, etc.).
 
 ## 4. Configuración (web de administración; móvil solo bloqueos) — rol G
 

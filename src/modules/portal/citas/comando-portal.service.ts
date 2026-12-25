@@ -31,7 +31,13 @@ export class ComandoPortalService {
       datos: Record<string, unknown>;
     },
     aplicar: (tx: Prisma.TransactionClient) => Promise<IdsPortal>,
+    /**
+     * Se llama una sola vez, solo si la operación es nueva (tras descartar el reenvío idempotente y antes
+     * de `aplicar`): aquí se consume el cupo del limitador, para que reintentar el mismo `opId` no lo gaste.
+     */
+    antesDeAplicar?: () => void,
   ): Promise<{ ids: IdsPortal; repetida: boolean }> {
+    let cupoConsumido = false;
     const hash = hashOperacion({
       tipo: p.tipo,
       entidadId: p.entidadId,
@@ -63,6 +69,10 @@ export class ComandoPortalService {
               ids: previa.respuesta as unknown as IdsPortal,
               repetida: true,
             };
+          }
+          if (antesDeAplicar && !cupoConsumido) {
+            cupoConsumido = true;
+            antesDeAplicar();
           }
           const ids = await aplicar(tx);
           await tx.syncOperacion.create({

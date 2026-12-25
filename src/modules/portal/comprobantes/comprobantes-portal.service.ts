@@ -29,6 +29,14 @@ const noAdmite = () =>
     'CITA_NO_ADMITE_COMPROBANTE',
     'Esta cita no admite un comprobante',
   );
+/** Tope de comprobantes RECHAZADOS por cita: a partir de ahí el paciente debe hablar con la clínica. */
+export const MAX_RECHAZADOS_POR_CITA = 5;
+const rechazosAgotados = () =>
+  errorAgenda(
+    409,
+    'COMPROBANTE_RECHAZOS_AGOTADOS',
+    'Esta cita ya no admite más comprobantes: comunícate con la clínica',
+  );
 
 /** `POST /portal/enlaces/:e/citas/:id/comprobantes` (PP-23): el paciente sube el comprobante de su reserva. */
 @Injectable()
@@ -42,7 +50,10 @@ export class ComprobantesPortalService {
     private readonly config: ConfigService,
   ) {}
 
-  /** Cita SOLICITADA del paciente del enlace y su reserva/anticipo PENDIENTE; si no, 404 o 409. */
+  /**
+   * Cita SOLICITADA del paciente del enlace, su reserva/anticipo PENDIENTE, sin comprobante en revisión y
+   * con menos de `MAX_RECHAZADOS_POR_CITA` rechazados; si no, 404 o 409.
+   */
   private async cargarObjetivo(
     db: Pick<PrismaService, 'cita' | 'cargo' | 'comprobantePortal'>,
     clinicaId: string,
@@ -73,6 +84,10 @@ export class ComprobantesPortalService {
       select: { id: true },
     });
     if (pendiente) throw enRevision();
+    const rechazados = await db.comprobantePortal.count({
+      where: { citaId, clinicaId, estado: 'RECHAZADO', borradoEn: null },
+    });
+    if (rechazados >= MAX_RECHAZADOS_POR_CITA) throw rechazosAgotados();
     return { cargoId: cargo.id };
   }
 
