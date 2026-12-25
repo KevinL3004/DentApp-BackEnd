@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -32,14 +33,24 @@ const uuid = new ParseUUIDPipe();
 export class PlanesController {
   constructor(private readonly planes: PlanesService) {}
 
+  /** Declarada antes de `planes/:id` para que `opciones` no se tome como id. */
+  @Get('planes/opciones')
+  @Roles(...PERSONAL)
+  @Header('Cache-Control', 'no-store')
+  opciones(@Req() req: RequestAutenticada) {
+    return this.planes.opciones(req.usuario);
+  }
+
   @Get('pacientes/:id/planes')
   @Roles(...PERSONAL)
+  @Header('Cache-Control', 'no-store')
   listar(@Req() req: RequestAutenticada, @Param('id', uuid) id: string) {
     return this.planes.listar(req.usuario, id, metaDeRequest(req));
   }
 
   @Get('planes/:id')
   @Roles(...PERSONAL)
+  @Header('Cache-Control', 'no-store')
   leer(@Req() req: RequestAutenticada, @Param('id', uuid) id: string) {
     return this.planes.leer(req.usuario, id, metaDeRequest(req));
   }

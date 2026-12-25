@@ -171,6 +171,33 @@ export class PlanesService {
     });
   }
 
+  /**
+   * `GET /planes/opciones` (todo PERSONAL): lo mínimo para crear y rechazar planes. Doctores activos
+   * (mismo criterio que `exigirDoctor`) y motivos de rechazo activos de la clínica de la sesión; sin
+   * datos de contacto. `pideTexto` dice qué motivo exige `motivoTexto` (OTRO).
+   */
+  async opciones(actor: UsuarioAutenticado) {
+    const clinicaId = actor.clinicaId;
+    const [doctores, motivosRechazo] = await Promise.all([
+      this.prisma.usuario.findMany({
+        where: { clinicaId, rol: 'DOCTOR', borradoEn: null },
+        select: { id: true, nombre: true },
+        orderBy: [{ nombre: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.catalogoEntrada.findMany({
+        where: {
+          clinicaId,
+          catalogo: 'MOTIVO_RECHAZO_PLAN',
+          activo: true,
+          borradoEn: null,
+        },
+        select: { id: true, nombre: true, pideTexto: true },
+        orderBy: [{ orden: 'asc' }, { nombre: 'asc' }],
+      }),
+    ]);
+    return { doctores, motivosRechazo };
+  }
+
   async listar(actor: UsuarioAutenticado, pacienteId: string, meta: Lectura) {
     const p = await this.prisma.paciente.findFirst({
       where: { id: pacienteId, clinicaId: actor.clinicaId, borradoEn: null },

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -26,6 +27,7 @@ export class TratamientosController {
 
   @Get()
   @Roles(...PERSONAL)
+  @Header('Cache-Control', 'no-store') // lleva precios
   listar(@Req() req: RequestAutenticada, @Query() q: ListarTratamientosDto) {
     return this.servicio.listar(req.usuario, q);
   }

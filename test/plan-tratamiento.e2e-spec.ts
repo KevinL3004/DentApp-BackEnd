@@ -3,6 +3,7 @@ import { cargoIdDeOp } from '../src/common/uuid';
 import { PlanesService } from '../src/modules/plan-tratamiento/planes.service';
 import { CuentaService } from '../src/modules/pagos/cuenta.service';
 import { bearer, Contexto, crearApp } from './helpers/app';
+import { bearerPaciente, crearCuenta, loginPaciente } from './helpers/portal';
 import {
   api,
   crearPaciente,
@@ -968,6 +969,120 @@ describe('Plan de tratamiento (B2-plan, e2e)', () => {
         .status;
     }
     expect(ultimo).toBe(429);
+  });
+
+  describe('GET /planes/opciones (B2-ajustes)', () => {
+    it('todo PERSONAL ve solo id y nombre de doctores activos y motivos de rechazo activos de su clínica, con no-store', async () => {
+      const c = e.a.clinicaId;
+      const baja = await ctx.prisma.usuario.create({
+        data: {
+          clinicaId: c,
+          nombre: `Doctor de baja ${randomUUID()}`,
+          correo: `baja.${randomUUID()}@prueba.gt`,
+          passwordHash: 'x',
+          rol: 'DOCTOR',
+          borradoEn: new Date(),
+        },
+      });
+      const inactivo = await ctx.prisma.catalogoEntrada.create({
+        data: {
+          clinicaId: c,
+          catalogo: 'MOTIVO_RECHAZO_PLAN',
+          codigo: `INACT_${Date.now()}`,
+          nombre: 'Inactivo',
+          activo: false,
+        },
+      });
+      const borrado = await ctx.prisma.catalogoEntrada.create({
+        data: {
+          clinicaId: c,
+          catalogo: 'MOTIVO_RECHAZO_PLAN',
+          codigo: `BORR_${Date.now()}`,
+          nombre: 'Borrado',
+          borradoEn: new Date(),
+        },
+      });
+      for (const quien of ['asistente', 'encargada', 'doctor'] as const) {
+        const r = await api(e, quien).get('/planes/opciones').expect(200);
+        expect(r.headers['cache-control']).toBe('no-store');
+        const o = cuerpo<Record<string, any[]>>(r);
+        expect(Object.keys(o).sort()).toEqual(['doctores', 'motivosRechazo']);
+        const ids = o.doctores.map((d: any) => d.id);
+        expect(ids).toEqual(
+          expect.arrayContaining([doctorId(), e.a.usuarios.doctor2.id]),
+        );
+        expect(ids).not.toContain(baja.id);
+        expect(ids).not.toContain(e.b.usuarios.doctor.id);
+        expect(ids).not.toContain(e.a.usuarios.encargada.id);
+        for (const d of o.doctores as object[]) {
+          expect(Object.keys(d).sort()).toEqual(['id', 'nombre']);
+        }
+        const motivos = o.motivosRechazo as object[];
+        for (const m of motivos) {
+          expect(Object.keys(m).sort()).toEqual(['id', 'nombre', 'pideTexto']);
+        }
+        const mids = motivos.map((m: any) => m.id);
+        expect(mids).not.toContain(inactivo.id);
+        expect(mids).not.toContain(borrado.id);
+        expect(motivos).toHaveLength(4);
+        expect(motivos.filter((m: any) => m.pideTexto)).toHaveLength(1);
+        expect(JSON.stringify(o)).not.toMatch(/correo|colegiado|@prueba/);
+      }
+    });
+
+    it('la ASISTENTE puede rechazar con un motivo de las opciones', async () => {
+      const { id } = await nuevoPlan('asistente');
+      const { motivosRechazo } = cuerpo(
+        await api(e, 'asistente').get('/planes/opciones').expect(200),
+      );
+      const m = motivosRechazo.find((x: any) => !x.pideTexto);
+      const p = await plan(id, 'asistente');
+      await api(e, 'asistente')
+        .post(`/planes/${id}/rechazar`, {
+          opId: nuevoId(),
+          versionEsperada: p.version,
+          motivoId: m.id,
+        })
+        .expect(200);
+    });
+
+    it('otra clínica solo ve lo suyo; ADMIN y PACIENTE 403; sin sesión 401', async () => {
+      const o = cuerpo(
+        await api(e, 'otro').get('/planes/opciones').expect(200),
+      );
+      expect(o.doctores.map((d: any) => d.id)).toEqual([
+        e.b.usuarios.doctor.id,
+      ]);
+      const propios = await ctx.prisma.catalogoEntrada.findMany({
+        where: { clinicaId: e.b.clinicaId, catalogo: 'MOTIVO_RECHAZO_PLAN' },
+        select: { id: true },
+      });
+      expect(o.motivosRechazo.map((m: any) => m.id).sort()).toEqual(
+        propios.map((m) => m.id).sort(),
+      );
+      await api(e, 'admin').get('/planes/opciones').expect(403);
+      await ctx.http().get('/api/v1/planes/opciones').expect(401);
+      const cuenta = await crearCuenta(ctx);
+      const ses = await loginPaciente(ctx, cuenta.celularNormalizado!);
+      await ctx
+        .http()
+        .get('/api/v1/planes/opciones')
+        .set('Authorization', bearerPaciente(ses))
+        .expect(403);
+    });
+  });
+
+  it('no-store en la lista y el detalle de planes y en el catálogo con precios', async () => {
+    const { pacienteId, id, r } = await nuevoPlan();
+    expect(r.status).toBe(201);
+    for (const ruta of [
+      `/pacientes/${pacienteId}/planes`,
+      `/planes/${id}`,
+      '/tratamientos',
+    ]) {
+      const res = await api(e, 'asistente').get(ruta).expect(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+    }
   });
 
   it('sin token: 401; roles no permitidos: 403', async () => {

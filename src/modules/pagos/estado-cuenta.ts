@@ -4,6 +4,8 @@ import { CargoCuenta, esVigente, PagoSaldo } from './saldo';
 export interface PagoMovimiento extends PagoSaldo {
   id: string;
   pagadoEn: Date;
+  version?: number;
+  comprobanteArchivoId?: string | null;
   anuladoMotivo?: string | null;
 }
 export interface CargoMovimiento extends Omit<CargoCuenta, 'pagos'> {
@@ -22,7 +24,23 @@ export interface Movimiento {
   cubiertoPorAbono?: string;
   saldoAcumulado: string;
   motivos?: Record<string, string>;
+  /** Solo en filas PAGO/ABONO: para adjuntar comprobante (`POST /pagos/:id/comprobante`) y anular (`POST /pagos/:id/anular`). */
+  pagoId?: string;
+  pagoVersion?: number;
+  tieneComprobante?: boolean;
+  /** Id del comprobante vigente (para `GET /archivos/:id/url`); nunca la clave del objeto. Solo si `tieneComprobante`. */
+  comprobanteArchivoId?: string;
 }
+
+/** Campos de una fila de pago o abono que la UI necesita para actuar sobre el pago. */
+const datosPago = (p: PagoMovimiento) => ({
+  pagoId: p.id,
+  ...(p.version !== undefined ? { pagoVersion: p.version } : {}),
+  tieneComprobante: !!p.comprobanteArchivoId,
+  ...(p.comprobanteArchivoId
+    ? { comprobanteArchivoId: p.comprobanteArchivoId }
+    : {}),
+});
 
 interface Fila {
   fecha: Date;
@@ -101,6 +119,7 @@ export function armarMovimientos(
               : c.estado,
           monto: centavosATexto(monto),
           ...(mp ? { motivos: mp } : {}),
+          ...datosPago(p),
         },
       });
     }
@@ -120,6 +139,7 @@ export function armarMovimientos(
         estado: anulado ? 'ANULADO' : 'VIGENTE',
         monto: centavosATexto(monto),
         ...(mp ? { motivos: mp } : {}),
+        ...datosPago(p),
       },
     });
   }
