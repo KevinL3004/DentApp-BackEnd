@@ -70,7 +70,8 @@ export class TutorDto {
   @TextoRequerido(120) @MinLength(1) nombre!: string;
   @IsEnum(Parentesco) parentesco!: Parentesco;
   @IsString() @MaxLength(20) celular!: string;
-  @IsOptional() @IsString() @MaxLength(20) dpi?: string;
+  /** Ausente conserva el DPI; `null` lo borra (solo DOCTOR/ENCARGADA); texto lo guarda. */
+  @IsOptional() @IsString() @MaxLength(20) dpi?: string | null;
 }
 
 export class EditarTutoresDto {
