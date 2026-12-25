@@ -60,13 +60,18 @@ const motivos = (m: Record<string, string | null | undefined>) => {
  * Lista cronológica de cargos, pagos y abonos con saldo acumulado (positivo = debe). Cada fila lleva
  * su aporte al saldo con las mismas reglas que `saldo.ts`: el último `saldoAcumulado` es el saldo.
  * Los cargos ANULADO/EXONERADO/RETENIDO y los pagos anulados se muestran pero no suman.
+ * `opciones.datosPago` (solo el personal, `CuentaService.estadoCuenta`) añade a las filas de pago
+ * `pagoId`, `pagoVersion`, `tieneComprobante` y `comprobanteArchivoId`; por defecto NO van (portal).
  */
 export function armarMovimientos(
   cargos: CargoMovimiento[],
   abonos: PagoMovimiento[],
   cubiertoPorAbono: Map<string, number>,
   verMotivos: boolean,
+  opciones: { datosPago?: boolean } = {},
 ): Movimiento[] {
+  const extraPago = (p: PagoMovimiento) =>
+    opciones.datosPago ? datosPago(p) : {};
   const filas: Fila[] = [];
   for (const c of cargos) {
     const vigente = esVigente(c);
@@ -119,7 +124,7 @@ export function armarMovimientos(
               : c.estado,
           monto: centavosATexto(monto),
           ...(mp ? { motivos: mp } : {}),
-          ...datosPago(p),
+          ...extraPago(p),
         },
       });
     }
@@ -139,7 +144,7 @@ export function armarMovimientos(
         estado: anulado ? 'ANULADO' : 'VIGENTE',
         monto: centavosATexto(monto),
         ...(mp ? { motivos: mp } : {}),
-        ...datosPago(p),
+        ...extraPago(p),
       },
     });
   }

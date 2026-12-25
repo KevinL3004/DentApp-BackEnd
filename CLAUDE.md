@@ -136,5 +136,5 @@ Decidido por Kevin el 2026-12-02:
 
 ### B2-ajustes (decisiones)
 - `GET /planes/opciones` (todo PERSONAL, `no-store`): doctores activos `{id, nombre}` y motivos de rechazo activos `{id, nombre, pideTexto}` de la clínica de la sesión, para que la ASISTENTE cree y rechace planes sin `/agenda/configuracion` (solo G). `pideTexto` se incluye porque la UI lo necesita para pedir el texto de OTRO. Va declarada antes de `planes/:id`.
-- Estado de cuenta: las filas PAGO/ABONO llevan `pagoId`, `pagoVersion`, `tieneComprobante` y `comprobanteArchivoId` (solo si existe; nunca `claveObjeto`) para adjuntar, ver y anular con las rutas existentes.
+- Estado de cuenta: las filas PAGO/ABONO llevan `pagoId`, `pagoVersion`, `tieneComprobante` y `comprobanteArchivoId` (solo si existe; nunca `claveObjeto`) para adjuntar, ver y anular con las rutas existentes. Solo con `armarMovimientos(..., { datosPago: true })`, que usa únicamente `CuentaService.estadoCuenta` (personal); por defecto no van (el portal del paciente nunca los recibe).
 - `no-store` también en `GET /pacientes/:id/planes`, `GET /planes/:id` y `GET /tratamientos` (precios).

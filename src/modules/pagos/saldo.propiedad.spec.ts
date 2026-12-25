@@ -198,7 +198,7 @@ describe('armarMovimientos', () => {
     expect(a.some((m) => m.motivos)).toBe(false);
   });
 
-  it('las filas de pago y abono llevan pagoId, pagoVersion y tieneComprobante; los cargos no', () => {
+  it('con datosPago las filas de pago y abono llevan pagoId, pagoVersion y tieneComprobante (los cargos no); sin la opción, ninguna', () => {
     const cargos: CargoMovimiento[] = [
       {
         id: 'c1',
@@ -234,6 +234,7 @@ describe('armarMovimientos', () => {
       abonos,
       r.cubiertoPorAbono,
       false,
+      { datosPago: true },
     );
     expect(cargo).not.toHaveProperty('pagoId');
     expect(cargo).not.toHaveProperty('tieneComprobante');
@@ -250,5 +251,22 @@ describe('armarMovimientos', () => {
       estado: 'ANULADO',
     });
     expect(abono).not.toHaveProperty('comprobanteArchivoId');
+
+    // Por defecto (portal del paciente) ninguna fila lleva datos del pago ni del comprobante.
+    for (const m of armarMovimientos(
+      cargos,
+      abonos,
+      r.cubiertoPorAbono,
+      false,
+    )) {
+      for (const k of [
+        'pagoId',
+        'pagoVersion',
+        'tieneComprobante',
+        'comprobanteArchivoId',
+      ]) {
+        expect(m).not.toHaveProperty(k);
+      }
+    }
   });
 });
