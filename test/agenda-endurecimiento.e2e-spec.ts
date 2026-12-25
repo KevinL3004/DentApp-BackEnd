@@ -448,7 +448,7 @@ describe('Agenda: endurecimiento tras la revisión (e2e)', () => {
       expect(await enConflicto()).toBe(0);
     });
 
-    it('cancelar por la clínica con el anticipo pagado lo deja como saldo a favor (B4)', async () => {
+    it('cancelar por la clínica conserva el anticipo para la siguiente cita del paciente nuevo', async () => {
       const { id: p } = await crearPaciente(e, 'doctor');
       const a = cuerpo(
         await api(e, 'asistente')
@@ -481,13 +481,14 @@ describe('Agenda: endurecimiento tras la revisión (e2e)', () => {
           })
           .expect(200),
       );
-      // ni cobro de cancelación ni anticipo perdido: el pago pasa a contar como abono
-      expect(c.entidades.cargos.map((x: any) => x.id)).toEqual([anticipo.id]);
-      const guardado = await ctx.prisma.cargo.findUniqueOrThrow({
-        where: { id: anticipo.id },
-      });
-      expect(guardado.estado).toBe('PAGADO');
-      expect(guardado.aplicadoComoAbonoEn).not.toBeNull();
+      expect(c.entidades.cargos).toEqual([]); // ni cobro ni cambio del anticipo
+      expect(
+        (
+          await ctx.prisma.cargo.findUniqueOrThrow({
+            where: { id: anticipo.id },
+          })
+        ).estado,
+      ).toBe('PAGADO');
       const b = cuerpo(
         await api(e, 'asistente')
           .post('/agenda/citas', {

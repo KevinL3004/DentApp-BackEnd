@@ -253,6 +253,7 @@ export class CargosService {
             estado: 'ANULADO',
             anuladoEn: new Date(),
             anuladoMotivo: MOTIVO_CITA_CANCELADA,
+            anuladoPorCita: true,
             version: { increment: 1 },
           },
     });
@@ -376,7 +377,7 @@ export class CargosService {
         borradoEn: null,
         OR: [
           { estado: 'RETENIDO' },
-          { estado: 'ANULADO', anuladoMotivo: MOTIVO_CITA_CANCELADA },
+          { estado: 'ANULADO', anuladoPorCita: true },
         ],
       },
       include: { pagos: { where: { borradoEn: null } } },
@@ -398,6 +399,7 @@ export class CargosService {
         estado: saldoCargo(r.monto, r.pagos) <= 0 ? 'PAGADO' : 'PENDIENTE',
         anuladoEn: null,
         anuladoMotivo: null,
+        anuladoPorCita: false,
         version: { increment: 1 },
       },
     });

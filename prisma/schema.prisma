@@ -576,6 +576,8 @@ model Cargo {
   /// Lanzamiento: se fija al atender una cita cuyo ANTICIPO/RESERVA tiene pagos (o si la clínica cancela
   /// una reserva pagada): sus pagos pasan a contar como crédito (abono). Ver docs/api/lanzamiento.md §Saldo.
   aplicadoComoAbonoEn DateTime?
+  /// ANULADO por perderse la cita (marca estructural; `corregir-estado` lo restaura). No depende del texto del motivo.
+  anuladoPorCita      Boolean     @default(false)
   creadoEn            DateTime    @default(now())
   actualizadoEn       DateTime    @updatedAt
   version             Int         @default(1)

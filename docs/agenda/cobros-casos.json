@@ -1,6 +1,6 @@
 {
  "version": 1,
- "descripcion": "Casos compartidos de la regla única de cobro al perderse una cita (backend y móvil). Fuente: DentApp-BackEnd/docs/agenda/cobros-casos.json. `causa`: quién la pierde (PACIENTE cancela, NO_ASISTIO, REPROGRAMACION_COMO_CANCELACION o CLINICA cancela). `reserva`: el cargo ANTICIPO o RESERVA vivo de la cita (estado PENDIENTE|PAGADO) y si tiene algún pago vigente; null si no hay. `reserva` del resultado: NINGUNA (sin cambio), ANULAR (ANULADO), RETENER (RETENIDO, no se devuelve) o APLICAR_COMO_ABONO (aplicadoComoAbonoEn: queda como saldo a favor). `generaCancelacion`: si se genera el cargo CANCELACION normal (la reserva pagada lo reemplaza; la clínica nunca lo genera).",
+ "descripcion": "Casos compartidos de la regla única de cobro al perderse una cita (backend y móvil). Fuente: DentApp-BackEnd/docs/agenda/cobros-casos.json. `causa`: quién la pierde (PACIENTE cancela, NO_ASISTIO, REPROGRAMACION_COMO_CANCELACION o CLINICA cancela). `reserva`: el cargo ANTICIPO o RESERVA vivo de la cita (estado PENDIENTE|PAGADO) y si tiene algún pago vigente; null si no hay. `reserva` del resultado: NINGUNA (sin cambio), ANULAR (ANULADO), RETENER (RETENIDO, no se devuelve) o APLICAR_COMO_ABONO (aplicadoComoAbonoEn: queda como saldo a favor). `generaCancelacion`: si se genera el cargo CANCELACION normal (solo la RESERVA pagada lo reemplaza; el ANTICIPO retenido sí lo genera; la clínica nunca lo genera). Cancela la clínica: la RESERVA pagada pasa a abono, la sin pagar se ANULA; el ANTICIPO no se toca.",
  "casos": [
   {
    "nombre": "PACIENTE: sin reserva ni anticipo",
@@ -34,7 +34,7 @@
    },
    "esperado": {
     "reserva": "RETENER",
-    "generaCancelacion": false
+    "generaCancelacion": true
    }
   },
   {
@@ -47,7 +47,7 @@
    },
    "esperado": {
     "reserva": "RETENER",
-    "generaCancelacion": false
+    "generaCancelacion": true
    }
   },
   {
@@ -121,7 +121,7 @@
    },
    "esperado": {
     "reserva": "RETENER",
-    "generaCancelacion": false
+    "generaCancelacion": true
    }
   },
   {
@@ -134,7 +134,7 @@
    },
    "esperado": {
     "reserva": "RETENER",
-    "generaCancelacion": false
+    "generaCancelacion": true
    }
   },
   {
@@ -208,7 +208,7 @@
    },
    "esperado": {
     "reserva": "RETENER",
-    "generaCancelacion": false
+    "generaCancelacion": true
    }
   },
   {
@@ -221,7 +221,7 @@
    },
    "esperado": {
     "reserva": "RETENER",
-    "generaCancelacion": false
+    "generaCancelacion": true
    }
   },
   {
@@ -281,7 +281,7 @@
     "conPagoVigente": false
    },
    "esperado": {
-    "reserva": "ANULAR",
+    "reserva": "NINGUNA",
     "generaCancelacion": false
    }
   },
@@ -294,7 +294,7 @@
     "conPagoVigente": true
    },
    "esperado": {
-    "reserva": "APLICAR_COMO_ABONO",
+    "reserva": "NINGUNA",
     "generaCancelacion": false
    }
   },
