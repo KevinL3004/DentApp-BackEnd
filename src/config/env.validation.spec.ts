@@ -93,8 +93,26 @@ describe('validateEnv', () => {
       ...base(),
       NODE_ENV: 'production',
       ORIGEN_SECRETO: b64(32),
+      TRUST_PROXY: '2',
     });
     expect(env.COOKIE_SECURE).toBe(true);
+  });
+
+  it('TRUST_PROXY: en producción debe estar definido de forma explícita (0 incluido); fuera, 0 por defecto', () => {
+    const prod = { ...base(), NODE_ENV: 'production', ORIGEN_SECRETO: b64(32) };
+    expect(() => validateEnv(prod)).toThrow('TRUST_PROXY');
+    expect(() => validateEnv({ ...prod, TRUST_PROXY: '' })).toThrow(
+      'TRUST_PROXY',
+    );
+    expect(() => validateEnv({ ...prod, TRUST_PROXY: '  ' })).toThrow(
+      'TRUST_PROXY',
+    );
+    expect(() => validateEnv({ ...prod, TRUST_PROXY: '-1' })).toThrow(
+      'TRUST_PROXY',
+    );
+    expect(validateEnv({ ...prod, TRUST_PROXY: '2' }).TRUST_PROXY).toBe(2);
+    expect(validateEnv({ ...prod, TRUST_PROXY: '0' }).TRUST_PROXY).toBe(0);
+    expect(validateEnv(base()).TRUST_PROXY).toBe(0);
   });
 
   it('REFRESH_GRACIA_S acepta 0 (desactivada) y hasta 120; rechaza negativos y mayores', () => {
@@ -202,7 +220,7 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
   });
 
   it('ORIGEN_SECRETO: obligatorio (mín. 32 caracteres) solo en producción; admite varios para rotar', () => {
-    const prod = { ...base(), NODE_ENV: 'production' };
+    const prod = { ...base(), NODE_ENV: 'production', TRUST_PROXY: '2' };
     expect(() => validateEnv(prod)).toThrow('ORIGEN_SECRETO');
     expect(() => validateEnv({ ...prod, ORIGEN_SECRETO: 'corto' })).toThrow(
       'ORIGEN_SECRETO',
@@ -216,7 +234,7 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
   });
 
   it('ORIGEN_SECRETO: ignora vacíos y exige que TODOS los valores tengan ≥ 32 caracteres', () => {
-    const prod = { ...base(), NODE_ENV: 'production' };
+    const prod = { ...base(), NODE_ENV: 'production', TRUST_PROXY: '2' };
     const largo = b64(32);
     expect(() =>
       validateEnv({ ...prod, ORIGEN_SECRETO: `${largo},corto` }),

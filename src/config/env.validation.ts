@@ -330,6 +330,18 @@ export function validateEnv(config: Record<string, unknown>) {
     propiedades.push('COOKIE_SECURE (debe ser true en producción)');
   }
   if (validated.NODE_ENV === 'production') {
+    // Sin valor explícito, `req.ip` (límites por IP y bitácora) depende de un 0 por defecto que detrás de
+    // Cloudflare + Render sería la IP del proxy: en producción no se arranca sin definirlo.
+    const trustProxy = config.TRUST_PROXY;
+    if (
+      trustProxy === undefined ||
+      trustProxy === null ||
+      (typeof trustProxy === 'string' && trustProxy.trim() === '')
+    ) {
+      propiedades.push(
+        'TRUST_PROXY (obligatorio y explícito en producción: saltos de proxy de confianza)',
+      );
+    }
     // Se descartan los vacíos (p. ej. "a,,b" o "a,") y TODOS los valores deben tener ≥ 32 caracteres.
     const secretos = validated.ORIGEN_SECRETO.split(',')
       .map((v) => v.trim())
