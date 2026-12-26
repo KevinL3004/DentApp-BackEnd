@@ -12,9 +12,10 @@ un token del portal en una ruta del personal (o al revés) responde 403 `ACCESO_
 
 ## 0. Decisiones vigentes (diseño §2.7 y §10; prevalecen)
 
-1. Reserva/anticipo **pagado** y la cita se cancela, no asiste o se reprograma como cancelación → el cargo `RETENIDO`
-   **reemplaza** el `CANCELACION` (no se genera). Aplica a `RESERVA` **y** al `ANTICIPO` de paciente nuevo. Sin pago vigente → se anula y se genera `CANCELACION` como hoy.
-2. La **clínica** cancela una cita con reserva/anticipo pagado → el pago queda como saldo a favor (`aplicadoComoAbonoEn`).
+1. `RESERVA` **pagada** y la cita se cancela, no asiste o se reprograma como cancelación → el cargo `RETENIDO`
+   **reemplaza** el `CANCELACION` (no se genera). Aplica **solo a `RESERVA`** (diseño §1.5, criterios H.7). Sin pago vigente → se anula y se genera `CANCELACION` como hoy.
+   El `ANTICIPO` de paciente nuevo conserva la regla de la agenda (`docs/api/agenda.md` §5.4): cancelar o no asistir → `ANULADO` sin pagos o `RETENIDO` con pagos, **y** siempre `CANCELACION`; reprogramar (también como cancelación) → el anticipo sigue en la cita, con `CANCELACION` si cuenta como cancelación.
+2. La **clínica** cancela una cita con `RESERVA` pagada → el pago queda como saldo a favor (`aplicadoComoAbonoEn`); sin pagar → `ANULADO`. El `ANTICIPO` no se toca (sigue `PENDIENTE`/`PAGADO`, sin `aplicadoComoAbonoEn`, y sirve para la siguiente cita).
 3. El autor cambia la visibilidad de su nota después de 24 h (a `EQUIPO`/`SOLO_DOCTORES`; auditado). `COMPARTIDA` solo con el comando explícito.
 4. Tope de pago Q 20,000 **por pago** (`PAGO_MONTO_MAXIMO`); cargos `TRATAMIENTO` tope propio `CARGO_TRATAMIENTO_MAXIMO` (Q 150,000).
 5. Correo opcional con adaptador nulo (`CORREO_SMTP_URL` vacío); nada depende de él.
@@ -116,23 +117,29 @@ saldo        = Σ_{vigente(c)} (c.monto − pagos vigentes de c) − creditoLibr
 `aplicarCreditosFifo` reparte el crédito del más antiguo al más nuevo (`cubiertoPorAbono`). `RETENIDO` nunca es abono. `ficha.saldo == estadoCuenta.saldo` (prueba de propiedad).
 **Formatos del estado de cuenta (B2)**: `movimientos` va en orden cronológico (cargo antes que pago, luego id) y el último `saldoAcumulado` es `saldo`. `estado`: del cargo (`PENDIENTE|PAGADO|ANULADO|EXONERADO|RETENIDO`) o `APLICADO_COMO_ABONO` (anticipo/reserva aplicado); de un pago/abono: `VIGENTE|ANULADO` (el estado del cargo si éste no es vigente). Los pagos de un anticipo aplicado salen como `tipo: ABONO` con `cargoTipo`; los abonos sin cargo, `ABONO` sin `cargoTipo`. `motivos` (solo G) es un objeto `{ ajuste?, exoneracion?, anulacion? }`. `cubiertoPorAbono` solo en cargos con crédito FIFO > 0. Las filas `PAGO`/`ABONO` (nunca las `CARGO`) llevan `pagoId`, `pagoVersion` y `tieneComprobante`, y `comprobanteArchivoId` solo si lo tiene: con ellos la UI adjunta (`POST /pagos/:id/comprobante`), ve (`GET /archivos/:id/url`) y anula (`POST /pagos/:id/anular`, G, `versionEsperada = pagoVersion`) con las rutas y roles de siempre; la clave del objeto en el almacén nunca se expone (B2-ajustes). Los abonos solo se crean por REST: el push de sync los rechaza. `POST /pagos/:id/comprobante` no borra el comprobante anterior (evidencia); bitácora `PAGO_COMPROBANTE_ADJUNTADO` con `archivoAnteriorId`.
 
-`aplicadoComoAbonoEn` se fija al ATENDER una cita con `ANTICIPO`/`RESERVA` con pagos, o cuando la **clínica** cancela una cita con reserva/anticipo pagado; se limpia si `corregir-estado` saca la cita de ese estado.
+`aplicadoComoAbonoEn` se fija al ATENDER una cita con `ANTICIPO`/`RESERVA` con pagos, o cuando la **clínica** cancela una cita con `RESERVA` pagada; se limpia si `corregir-estado` saca la cita de ese estado.
 
 ## 6. Agenda: SOLICITADA, reserva y cancelación — B4
 
 - `SOLICITADA` **ocupa horario** (doctor y sillón): constraints y espacios la cuentan como activa. Casos compartidos: `docs/agenda/espacios-casos.json` (caso P). El móvil debe sumar `SOLICITADA` a `activa` en `espacios.dart`.
 - Transiciones: `(portal) → SOLICITADA`; `SOLICITADA → CONFIRMADA` (validar comprobante o aceptar sin pago); `SOLICITADA → CANCELADA` (clínica, sin cobro). Desde SOLICITADA: `atender`, `no-asistio`, `confirmar`, `reprogramar` → 409 `TRANSICION_INVALIDA`; `PATCH` de sillón/doctor/motivo sí. **Nunca cambia sola** (ni por pasar la hora).
 - `canal = PORTAL`; `creadoPorId = estadoCambiadoPorId = cuentaPacienteId` (sin FK; la UI distingue por `canal`).
-- **Cobro al apartar**: paciente nuevo sin anticipo vigente → `ANTICIPO/PACIENTE_NUEVO` por `montoAnticipo`; nuevo con anticipo vigente → nada; existente → `RESERVA/RESERVA_PORTAL` por `montoReserva` (copia). Monto 0 → sin cargo.
+- **Cobro al apartar**: paciente nuevo sin anticipo vigente → `ANTICIPO/PACIENTE_NUEVO` por `montoAnticipo`; nuevo con anticipo vigente (vivo y **sin** `aplicadoComoAbonoEn`) → nada; nuevo cuyo anticipo ya se aplicó como abono, o existente → `RESERVA/RESERVA_PORTAL` por `montoReserva` (copia). Monto 0 → sin cargo.
 - **Cancelación** (regla única de agenda, usada por REST y push; el móvil debe reproducirla igual):
 
-| Cargo ANTICIPO/RESERVA de la cita | Paciente cancela / NO_ASISTIO / reprogramar-como-cancelación | Clínica cancela |
+| Cargo RESERVA de la cita | Paciente cancela / NO_ASISTIO / reprogramar-como-cancelación | Clínica cancela |
 |---|---|---|
 | Sin pagos vigentes | → `ANULADO` y se genera `CANCELACION` normal (`sinCobro` solo G) | → `ANULADO`, sin cargo |
 | Con pago vigente | → `RETENIDO` y **no** se genera `CANCELACION` | → `aplicadoComoAbonoEn` (saldo a favor) |
 
-  Corregir el estado saliendo de CANCELADA/NO_ASISTIO: el cargo `RETENIDO` vuelve a `PAGADO`/`PENDIENTE`; no hay `CANCELACION` que anular.
-- Comandos solo REST (no van al push): `POST /agenda/citas/:id/aceptar-sin-pago` `{ opId, versionEsperada }` (SOLICITADA → CONFIRMADA, reserva PENDIENTE) y `POST /agenda/citas/:id/rechazar-solicitud` `{ opId, versionEsperada, motivoCancelacionId }` (P; SOLICITADA → CANCELADA por CLINICA, sin cobro; reserva sin pago → ANULADO). Roles P.
+| Cargo ANTICIPO de la cita | Paciente cancela / NO_ASISTIO | Reprogramar como cancelación | Clínica cancela |
+|---|---|---|---|
+| Sin pagos vigentes | → `ANULADO` + `CANCELACION` | sin cambio + `CANCELACION` | sin cambio, sin cargo |
+| Con pago vigente | → `RETENIDO` + `CANCELACION` | sin cambio + `CANCELACION` | sin cambio, sin cargo |
+
+  Casos compartidos: `docs/agenda/cobros-casos.json`. Corregir el estado saliendo de CANCELADA/NO_ASISTIO: el cargo `RETENIDO`, o el `ANULADO` por perderse la cita (columna `cargos.anuladoPorCita`, no el texto del motivo), vuelve a `PAGADO`/`PENDIENTE`; la `CANCELACION` pendiente se anula.
+- El aviso `ANTICIPO_PENDIENTE` (al ATENDER) **no se renombra** (lo usa el móvil): también se emite cuando la cita tiene una `RESERVA` pendiente.
+- Comandos solo REST (no van al push): `POST /agenda/citas/:id/aceptar-sin-pago` `{ opId, versionEsperada }` (SOLICITADA → CONFIRMADA, reserva PENDIENTE; con un comprobante PENDIENTE → 409 `COMPROBANTE_PENDIENTE`: validarlo o rechazarlo antes) y `POST /agenda/citas/:id/rechazar-solicitud` `{ opId, versionEsperada, motivoCancelacionId }` (P; SOLICITADA → CANCELADA por CLINICA, sin cobro; `RESERVA` sin pago → ANULADO, con pago → abono; `ANTICIPO` sin cambio). Roles P.
 - Pendiente de B4: `evaluar-agendamiento.ts`, `horario-contexto.ts`, `bloqueos.service.ts`, `configuracion.service.ts` y `pacientes.service.ts` filtran `estado IN ('AGENDADA','CONFIRMADA')`: deben incluir `SOLICITADA`.
 
 ## 7. Portal — gestión por el personal (`/admin-portal`) — B3/B4/B5
@@ -171,8 +178,8 @@ Públicas (sin token): `GET /portal/clinicas/:slug`, `POST /portal/registro`, `P
 | `GET /portal/enlaces/:e/doctores` | `[{ id, nombre }]` |
 | `GET /portal/enlaces/:e/espacios?desde&hasta&doctorId?` | ≤ 30 días, desde `now + anticipación`; `{ dias [{ fecha, tramos [{ inicio, doctorIds }] }] }`, sin datos de pacientes |
 | `GET /portal/enlaces/:e/citas` | `[{ id, inicio, fin, doctor, estado, estadoPortal: APARTADA_PAGO_PENDIENTE\|APARTADA_EN_REVISION\|CONFIRMADA\|…, cobroPendiente? }]` |
-| `POST /portal/enlaces/:e/citas` | `{ opId, id, inicio, doctorId? (null = cualquiera), motivo? }` → `{ cita, cargo? }` · 409 `HORARIO_NO_DISPONIBLE` (un solo código para solape/bloqueo/fuera de horario/anticipación), `LIMITE_CITAS` · 5/h por cuenta |
-| `POST /portal/enlaces/:e/citas/:id/comprobantes` | multipart `archivo` (**solo JPEG/PNG**) + `monto, pagadoEn, medio, referencia` · 409 `COMPROBANTE_EN_REVISION`, `CITA_NO_ADMITE_COMPROBANTE` · 10/h |
+| `POST /portal/enlaces/:e/citas` | `{ opId, id, inicio, doctorId? (null = cualquiera), motivo? }` → `{ cita, cargo? }` · 409 `HORARIO_NO_DISPONIBLE` (un solo código para solape/bloqueo/fuera de horario/anticipación), `LIMITE_CITAS` (1 SOLICITADA y 3 futuras por paciente; 2 SOLICITADA por cuenta en la clínica sumando todos sus enlaces, sin autoexpiración) · 5/h por cuenta (reenviar el mismo `opId` no gasta cupo) y 30/h por IP |
+| `POST /portal/enlaces/:e/citas/:id/comprobantes` | multipart `archivo` (**solo JPEG/PNG**) + `monto, pagadoEn, medio, referencia` · 409 `COMPROBANTE_EN_REVISION`, `CITA_NO_ADMITE_COMPROBANTE`, `COMPROBANTE_RECHAZOS_AGOTADOS` (5 rechazados en la cita) · 10/h por cuenta y 30/h por IP |
 | `GET /portal/enlaces/:e/perfil` | datos personales con `dpiFinal` |
 | `GET /portal/enlaces/:e/historia` | antecedentes, alergias, medicamentos y alertas con `visiblePaciente` |
 | `GET /portal/enlaces/:e/notas` | solo `COMPARTIDA` (+ adendas compartidas): `{ fechaAtencion, doctor, piezas, comentario }` |
@@ -185,7 +192,7 @@ Públicas (sin token): `GET /portal/clinicas/:slug`, `POST /portal/registro`, `P
 
 ## 9. Errores nuevos (lista cerrada)
 
-`DPI_DUPLICADO`, `DPI_INVALIDO`, `MUNICIPIO_INVALIDO`, `TUTOR_REQUERIDO`, `TUTOR_NO_REGISTRADO`, `FORMULARIO_INVALIDO`, `PIEZA_INVALIDA`, `CITA_NO_VALIDA`, `NOTA_NO_EDITABLE`, `VISIBILIDAD_INVALIDA`, `PLAN_ACTIVO_EXISTE`, `LINEA_NO_EDITABLE`, `CARGO_CON_PAGOS`, `SLUG_EN_USO`, `PACIENTE_YA_ENLAZADO`, `SOLICITUD_RESUELTA`, `CUENTA_NO_DISPONIBLE`, `IDENTIDAD_NO_COINCIDE`, `MENOR_DE_EDAD`, `PASSWORD_DEBIL`, `TERMINOS_DESACTUALIZADOS`, `IDENTIFICADOR_NO_DISPONIBLE`, `CAMBIO_PASSWORD_PENDIENTE`, `HORARIO_NO_DISPONIBLE`, `LIMITE_CITAS`, `COMPROBANTE_EN_REVISION`, `CITA_NO_ADMITE_COMPROBANTE`, `REFERENCIA_DUPLICADA`, `ARCHIVO_TIPO_NO_PERMITIDO` (422), `ARCHIVO_MUY_GRANDE` (413). Se reutilizan: `CREDENCIALES_INVALIDAS`, `SESION_INVALIDA`, `CAMBIO_PASSWORD_REQUERIDO` (403), `DEMASIADOS_INTENTOS` (429), `VERSION_DESACTUALIZADA`, `ACCESO_DENEGADO`, `TRANSICION_INVALIDA`.
+`DPI_DUPLICADO`, `DPI_INVALIDO`, `MUNICIPIO_INVALIDO`, `TUTOR_REQUERIDO`, `TUTOR_NO_REGISTRADO`, `FORMULARIO_INVALIDO`, `PIEZA_INVALIDA`, `CITA_NO_VALIDA`, `NOTA_NO_EDITABLE`, `VISIBILIDAD_INVALIDA`, `PLAN_ACTIVO_EXISTE`, `LINEA_NO_EDITABLE`, `CARGO_CON_PAGOS`, `SLUG_EN_USO`, `PACIENTE_YA_ENLAZADO`, `SOLICITUD_RESUELTA`, `CUENTA_NO_DISPONIBLE`, `IDENTIDAD_NO_COINCIDE`, `MENOR_DE_EDAD`, `PASSWORD_DEBIL`, `TERMINOS_DESACTUALIZADOS`, `IDENTIFICADOR_NO_DISPONIBLE`, `CAMBIO_PASSWORD_PENDIENTE`, `HORARIO_NO_DISPONIBLE`, `LIMITE_CITAS`, `COMPROBANTE_EN_REVISION`, `CITA_NO_ADMITE_COMPROBANTE`, `COMPROBANTE_PENDIENTE`, `COMPROBANTE_RECHAZOS_AGOTADOS`, `REFERENCIA_DUPLICADA`, `ARCHIVO_TIPO_NO_PERMITIDO` (422), `ARCHIVO_MUY_GRANDE` (413). Se reutilizan: `CREDENCIALES_INVALIDAS`, `SESION_INVALIDA`, `CAMBIO_PASSWORD_REQUERIDO` (403), `DEMASIADOS_INTENTOS` (429), `VERSION_DESACTUALIZADA`, `ACCESO_DENEGADO`, `TRANSICION_INVALIDA`.
 
 ## 10. Variables de entorno nuevas
 

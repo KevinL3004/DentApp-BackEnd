@@ -1,0 +1,328 @@
+{
+ "version": 1,
+ "descripcion": "Casos compartidos de la regla única de cobro al perderse una cita (backend y móvil). Fuente: DentApp-BackEnd/docs/agenda/cobros-casos.json. `causa`: quién la pierde (PACIENTE cancela, NO_ASISTIO, REPROGRAMACION_COMO_CANCELACION o CLINICA cancela). `reserva`: el cargo ANTICIPO o RESERVA vivo de la cita (estado PENDIENTE|PAGADO) y si tiene algún pago vigente; null si no hay. `reserva` del resultado: NINGUNA (sin cambio), ANULAR (ANULADO), RETENER (RETENIDO, no se devuelve) o APLICAR_COMO_ABONO (aplicadoComoAbonoEn: queda como saldo a favor). `generaCancelacion`: si se genera el cargo CANCELACION normal (la clínica nunca lo genera). RESERVA: la pagada se retiene y reemplaza la CANCELACION; si cancela la clínica, la pagada pasa a abono y la sin pagar se anula. ANTICIPO (paciente nuevo, regla de la agenda): cancelar o no asistir → ANULADO sin pagos o RETENIDO con pagos, y siempre CANCELACION; reprogramar como cancelación → sin cambio + CANCELACION; cancela la clínica → sin cambio.",
+ "casos": [
+  {
+   "nombre": "PACIENTE: sin reserva ni anticipo",
+   "causa": "PACIENTE",
+   "reserva": null,
+   "esperado": {
+    "reserva": "NINGUNA",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "PACIENTE: ANTICIPO sin pagos",
+   "causa": "PACIENTE",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PENDIENTE",
+    "conPagoVigente": false
+   },
+   "esperado": {
+    "reserva": "ANULAR",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "PACIENTE: ANTICIPO con pago vigente",
+   "causa": "PACIENTE",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PAGADO",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "PACIENTE: ANTICIPO parcialmente pagada",
+   "causa": "PACIENTE",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PENDIENTE",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "PACIENTE: RESERVA sin pagos",
+   "causa": "PACIENTE",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PENDIENTE",
+    "conPagoVigente": false
+   },
+   "esperado": {
+    "reserva": "ANULAR",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "PACIENTE: RESERVA con pago vigente",
+   "causa": "PACIENTE",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PAGADO",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "PACIENTE: RESERVA parcialmente pagada",
+   "causa": "PACIENTE",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PENDIENTE",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "NO_ASISTIO: sin reserva ni anticipo",
+   "causa": "NO_ASISTIO",
+   "reserva": null,
+   "esperado": {
+    "reserva": "NINGUNA",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "NO_ASISTIO: ANTICIPO sin pagos",
+   "causa": "NO_ASISTIO",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PENDIENTE",
+    "conPagoVigente": false
+   },
+   "esperado": {
+    "reserva": "ANULAR",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "NO_ASISTIO: ANTICIPO con pago vigente",
+   "causa": "NO_ASISTIO",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PAGADO",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "NO_ASISTIO: ANTICIPO parcialmente pagada",
+   "causa": "NO_ASISTIO",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PENDIENTE",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "NO_ASISTIO: RESERVA sin pagos",
+   "causa": "NO_ASISTIO",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PENDIENTE",
+    "conPagoVigente": false
+   },
+   "esperado": {
+    "reserva": "ANULAR",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "NO_ASISTIO: RESERVA con pago vigente",
+   "causa": "NO_ASISTIO",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PAGADO",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "NO_ASISTIO: RESERVA parcialmente pagada",
+   "causa": "NO_ASISTIO",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PENDIENTE",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "REPROGRAMACION_COMO_CANCELACION: sin reserva ni anticipo",
+   "causa": "REPROGRAMACION_COMO_CANCELACION",
+   "reserva": null,
+   "esperado": {
+    "reserva": "NINGUNA",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "REPROGRAMACION_COMO_CANCELACION: ANTICIPO sin pagos",
+   "causa": "REPROGRAMACION_COMO_CANCELACION",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PENDIENTE",
+    "conPagoVigente": false
+   },
+   "esperado": {
+    "reserva": "NINGUNA",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "REPROGRAMACION_COMO_CANCELACION: ANTICIPO con pago vigente",
+   "causa": "REPROGRAMACION_COMO_CANCELACION",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PAGADO",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "NINGUNA",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "REPROGRAMACION_COMO_CANCELACION: ANTICIPO parcialmente pagada",
+   "causa": "REPROGRAMACION_COMO_CANCELACION",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PENDIENTE",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "NINGUNA",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "REPROGRAMACION_COMO_CANCELACION: RESERVA sin pagos",
+   "causa": "REPROGRAMACION_COMO_CANCELACION",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PENDIENTE",
+    "conPagoVigente": false
+   },
+   "esperado": {
+    "reserva": "ANULAR",
+    "generaCancelacion": true
+   }
+  },
+  {
+   "nombre": "REPROGRAMACION_COMO_CANCELACION: RESERVA con pago vigente",
+   "causa": "REPROGRAMACION_COMO_CANCELACION",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PAGADO",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "REPROGRAMACION_COMO_CANCELACION: RESERVA parcialmente pagada",
+   "causa": "REPROGRAMACION_COMO_CANCELACION",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PENDIENTE",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "RETENER",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "CLINICA: sin reserva ni anticipo",
+   "causa": "CLINICA",
+   "reserva": null,
+   "esperado": {
+    "reserva": "NINGUNA",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "CLINICA: ANTICIPO sin pagos",
+   "causa": "CLINICA",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PENDIENTE",
+    "conPagoVigente": false
+   },
+   "esperado": {
+    "reserva": "NINGUNA",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "CLINICA: ANTICIPO con pago vigente",
+   "causa": "CLINICA",
+   "reserva": {
+    "tipo": "ANTICIPO",
+    "estado": "PAGADO",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "NINGUNA",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "CLINICA: RESERVA sin pagos",
+   "causa": "CLINICA",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PENDIENTE",
+    "conPagoVigente": false
+   },
+   "esperado": {
+    "reserva": "ANULAR",
+    "generaCancelacion": false
+   }
+  },
+  {
+   "nombre": "CLINICA: RESERVA con pago vigente",
+   "causa": "CLINICA",
+   "reserva": {
+    "tipo": "RESERVA",
+    "estado": "PAGADO",
+    "conPagoVigente": true
+   },
+   "esperado": {
+    "reserva": "APLICAR_COMO_ABONO",
+    "generaCancelacion": false
+   }
+  }
+ ]
+}

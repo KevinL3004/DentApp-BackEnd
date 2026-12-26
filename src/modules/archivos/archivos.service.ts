@@ -155,6 +155,7 @@ export class ArchivosService {
     await this.auditoria.registrar({
       clinicaId,
       usuarioId: quien.usuarioId ?? null,
+      cuentaPacienteId: quien.cuentaId ?? null,
       accion: 'ARCHIVO_URL_EMITIDA',
       entidad: 'Archivo',
       entidadId: id,

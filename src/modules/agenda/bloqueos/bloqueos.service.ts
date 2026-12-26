@@ -72,7 +72,7 @@ export class BloqueosService {
       where: {
         clinicaId,
         borradoEn: null,
-        estado: { in: ['AGENDADA', 'CONFIRMADA'] },
+        estado: { in: ['SOLICITADA', 'AGENDADA', 'CONFIRMADA'] },
         inicio: {
           lt: fin,
           gt: new Date(inicio.getTime() - MARGEN_DURACION_MAX_MS),

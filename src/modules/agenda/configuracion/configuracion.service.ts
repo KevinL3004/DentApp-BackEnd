@@ -364,7 +364,7 @@ export class ConfiguracionService {
             clinicaId: actor.clinicaId,
             sillonId: id,
             borradoEn: null,
-            estado: { in: ['AGENDADA', 'CONFIRMADA'] },
+            estado: { in: ['SOLICITADA', 'AGENDADA', 'CONFIRMADA'] },
             inicio: { gte: new Date() },
           },
           orderBy: { inicio: 'asc' },
