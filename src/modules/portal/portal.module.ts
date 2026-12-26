@@ -8,6 +8,8 @@ import { PlanTratamientoModule } from '../plan-tratamiento/plan-tratamiento.modu
 import { PagosModule } from '../pagos/pagos.module';
 import { AdminPortalController } from './admin/admin-portal.controller';
 import { AdminPortalService } from './admin/admin-portal.service';
+import { ConfiguracionPortalController } from './admin/configuracion-portal.controller';
+import { ConfiguracionPortalService } from './admin/configuracion-portal.service';
 import { ArgonLimitadoService } from './auth/argon-limitado.service';
 import { CuentaService } from './auth/cuenta.service';
 import { PortalAuthController } from './auth/portal-auth.controller';
@@ -42,6 +44,7 @@ import { LecturasPortalService } from './lecturas/lecturas-portal.service';
     PortalAuthController,
     PortalCuentaController,
     AdminPortalController,
+    ConfiguracionPortalController,
     CitasPortalController,
     ComprobantesPortalController,
     ComprobantesAdminController,
@@ -56,6 +59,7 @@ import { LecturasPortalService } from './lecturas/lecturas-portal.service';
     RegistroService,
     CuentaService,
     AdminPortalService,
+    ConfiguracionPortalService,
     ContextoPortalService,
     ComandoPortalService,
     CitasPortalService,
