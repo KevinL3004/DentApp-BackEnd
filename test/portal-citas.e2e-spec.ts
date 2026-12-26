@@ -413,6 +413,28 @@ describe('B4: portal de pacientes — citas SOLICITADA, comprobantes y lecturas 
       ).toBe(1);
     });
 
+    it('la 6.ª solicitud NUEVA de la cuenta en la misma hora recibe 429 (cupo de 5/h)', async () => {
+      const p = await portal();
+      await apartar(p, await tramoNuevo()).expect(201);
+      // el mismo tramo basta: PP-24 rechaza antes de mirar el horario (no gasta tramos de otras pruebas)
+      const otro = await tramoNuevo();
+      // 2.ª a 5.ª: operaciones nuevas que gastan cupo aunque choquen con PP-24 (409)
+      for (let i = 2; i <= 5; i++) {
+        const r = await apartar(p, otro);
+        expect([i, r.status, cuerpo(r).codigo]).toEqual([
+          i,
+          409,
+          'LIMITE_CITAS',
+        ]);
+      }
+      const sexta = await apartar(p, otro);
+      expect(sexta.status).toBe(429);
+      expect(cuerpo(sexta).codigo).toBe('DEMASIADOS_INTENTOS');
+      expect(
+        await ctx.prisma.cita.count({ where: { pacienteId: p.paciente.id } }),
+      ).toBe(1);
+    });
+
     it('paciente nuevo: el anticipo ya aplicado como abono no cuenta como vigente (paga RESERVA)', async () => {
       const cargoAnticipo = (pacienteId: string, aplicado: boolean) =>
         ctx.prisma.cargo.create({
