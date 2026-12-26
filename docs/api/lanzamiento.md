@@ -88,10 +88,11 @@ La ficha de la agenda (`PacienteDto` de sync) **no cambia**: DPI, correo y foto 
 
 | Ruta | Rol | Notas |
 |---|---|---|
-| `GET/POST /tratamientos` · `PATCH /tratamientos/:id` | G (GET: P) | `{ nombre, precioSugerido, activo }` · 409 `NOMBRE_DUPLICADO` |
+| `GET/POST /tratamientos` · `PATCH /tratamientos/:id` | G (GET: P) | `{ nombre, precioSugerido, activo }` · 409 `NOMBRE_DUPLICADO` · GET `no-store` (lleva precios) |
 | `GET/POST /agenda/catalogos/MOTIVO_RECHAZO_PLAN` (y `orden`, `PATCH` de entradas) | G | mismo mecanismo AG-82; siembra: PRECIO, LO_PENSARA, SEGUNDA_OPINION, OTRO |
-| `GET /pacientes/:id/planes` | P | lista con totales |
-| `GET /planes/:id` | P | `PlanDto { estado, doctorTratante, lineas[], totales { total, descuento, realizado, pendientePorRealizar, pagado, saldo }, venceEn }` · auditado |
+| `GET /planes/opciones` | P | `{ doctores: [{ id, nombre }], motivosRechazo: [{ id, nombre, pideTexto }] }`: doctores activos y motivos `MOTIVO_RECHAZO_PLAN` activos de la clínica de la sesión, sin datos de contacto · `no-store` (B2-ajustes) |
+| `GET /pacientes/:id/planes` | P | lista con totales · `no-store` |
+| `GET /planes/:id` | P | `PlanDto { estado, doctorTratante, lineas[], totales { total, descuento, realizado, pendientePorRealizar, pagado, saldo }, venceEn }` · auditado · `no-store` |
 | `POST /pacientes/:id/planes` | P | `{ opId, id, doctorTratanteId, lineas: LineaIn[] }` · 409 `PLAN_ACTIVO_EXISTE` |
 | `POST /planes/:id/lineas` · `PATCH …/lineas/:lineaId` · `POST …/lineas/:lineaId/quitar` | P (precio ≠ catálogo o descuento: G) | `LineaIn { catalogoId, piezas?, fechaProgramada?, precio?, descuento?, montoCobrar?, precioMotivo? }` · 403 `ACCION_NO_PERMITIDA` · 409 `LINEA_NO_EDITABLE` |
 | `POST /planes/:id/aceptar` | P | `{ opId, versionEsperada, medio: EN_PERSONA\|LLAMADA }` |
@@ -101,7 +102,7 @@ La ficha de la agenda (`PacienteDto` de sync) **no cambia**: DPI, correo y foto 
 | `POST /planes/:id/lineas/:lineaId/corregir` | G | `{ opId, versionEsperada, motivo, realizadaEn?, montoCobrar? }` · 409 `CARGO_CON_PAGOS` |
 | `GET /planes/:id/pdf` | P | `application/pdf` generado al vuelo, tema claro, `no-store` |
 | `POST /pacientes/:id/abonos` | P | `{ opId, id, monto, pagadoEn, medio, referencia? }` → `Pago` con `cargoId` null (tope `PAGO_MONTO_MAXIMO` por pago) |
-| `GET /pacientes/:id/estado-cuenta` | P | `{ movimientos [{ fecha, tipo: CARGO\|PAGO\|ABONO, cargoTipo?, estado, monto, cubiertoPorAbono?, saldoAcumulado, motivos? (solo G) }], saldo, retenido? (G) }` · auditado |
+| `GET /pacientes/:id/estado-cuenta` | P | `{ movimientos [{ fecha, tipo: CARGO\|PAGO\|ABONO, cargoTipo?, estado, monto, cubiertoPorAbono?, saldoAcumulado, motivos? (solo G), pagoId?, pagoVersion?, tieneComprobante?, comprobanteArchivoId? }], saldo, retenido? (G) }` · auditado |
 | `POST /pagos/:id/comprobante` | P | multipart JPEG/PNG; adjunta comprobante a un pago existente |
 
 **Vencimiento**: `base = max(última cita ATENDIDA, plan.creadoEn)`; a los 6 meses con líneas PENDIENTES → `VENCIDO` (worker, actor sistema).
@@ -114,7 +115,7 @@ creditoLibre = Σ pagos vigentes con cargoId null
 saldo        = Σ_{vigente(c)} (c.monto − pagos vigentes de c) − creditoLibre
 ```
 `aplicarCreditosFifo` reparte el crédito del más antiguo al más nuevo (`cubiertoPorAbono`). `RETENIDO` nunca es abono. `ficha.saldo == estadoCuenta.saldo` (prueba de propiedad).
-**Formatos del estado de cuenta (B2)**: `movimientos` va en orden cronológico (cargo antes que pago, luego id) y el último `saldoAcumulado` es `saldo`. `estado`: del cargo (`PENDIENTE|PAGADO|ANULADO|EXONERADO|RETENIDO`) o `APLICADO_COMO_ABONO` (anticipo/reserva aplicado); de un pago/abono: `VIGENTE|ANULADO` (el estado del cargo si éste no es vigente). Los pagos de un anticipo aplicado salen como `tipo: ABONO` con `cargoTipo`; los abonos sin cargo, `ABONO` sin `cargoTipo`. `motivos` (solo G) es un objeto `{ ajuste?, exoneracion?, anulacion? }`. `cubiertoPorAbono` solo en cargos con crédito FIFO > 0. Los abonos solo se crean por REST: el push de sync los rechaza. `POST /pagos/:id/comprobante` no borra el comprobante anterior (evidencia); bitácora `PAGO_COMPROBANTE_ADJUNTADO` con `archivoAnteriorId`.
+**Formatos del estado de cuenta (B2)**: `movimientos` va en orden cronológico (cargo antes que pago, luego id) y el último `saldoAcumulado` es `saldo`. `estado`: del cargo (`PENDIENTE|PAGADO|ANULADO|EXONERADO|RETENIDO`) o `APLICADO_COMO_ABONO` (anticipo/reserva aplicado); de un pago/abono: `VIGENTE|ANULADO` (el estado del cargo si éste no es vigente). Los pagos de un anticipo aplicado salen como `tipo: ABONO` con `cargoTipo`; los abonos sin cargo, `ABONO` sin `cargoTipo`. `motivos` (solo G) es un objeto `{ ajuste?, exoneracion?, anulacion? }`. `cubiertoPorAbono` solo en cargos con crédito FIFO > 0. Las filas `PAGO`/`ABONO` (nunca las `CARGO`) llevan `pagoId`, `pagoVersion` y `tieneComprobante`, y `comprobanteArchivoId` solo si lo tiene: con ellos la UI adjunta (`POST /pagos/:id/comprobante`), ve (`GET /archivos/:id/url`) y anula (`POST /pagos/:id/anular`, G, `versionEsperada = pagoVersion`) con las rutas y roles de siempre; la clave del objeto en el almacén nunca se expone (B2-ajustes). Los abonos solo se crean por REST: el push de sync los rechaza. `POST /pagos/:id/comprobante` no borra el comprobante anterior (evidencia); bitácora `PAGO_COMPROBANTE_ADJUNTADO` con `archivoAnteriorId`.
 
 `aplicadoComoAbonoEn` se fija al ATENDER una cita con `ANTICIPO`/`RESERVA` con pagos, o cuando la **clínica** cancela una cita con `RESERVA` pagada; se limpia si `corregir-estado` saca la cita de ese estado.
 

@@ -568,6 +568,67 @@ describe('B2: cuenta del paciente — abonos, estado de cuenta, comprobantes (e2
           .comprobanteArchivoId,
       ).toBeNull();
     });
+
+    it('estado de cuenta: cada pago y abono lleva pagoId, pagoVersion, tieneComprobante y el id del comprobante vigente, nunca su clave', async () => {
+      const id = await nuevoPaciente();
+      const c = await cargo(id, { monto: '100.00' });
+      const p = await pago(id, c, '60.00');
+      const ab = await pago(id, null, '20.00');
+      const leer = async (quien: 'asistente' | 'encargada' = 'asistente') =>
+        cuerpo(
+          await api(e, quien).get(`/pacientes/${id}/estado-cuenta`).expect(200),
+        ).movimientos as any[];
+      const fila = (movs: any[], pagoId: string) =>
+        movs.find((m) => m.pagoId === pagoId);
+
+      let movs = await leer();
+      const cargoFila = movs.find((m) => m.tipo === 'CARGO');
+      expect(cargoFila).not.toHaveProperty('pagoId');
+      expect(cargoFila).not.toHaveProperty('tieneComprobante');
+      expect(fila(movs, p)).toMatchObject({
+        tipo: 'PAGO',
+        pagoVersion: 1,
+        tieneComprobante: false,
+      });
+      expect(fila(movs, p)).not.toHaveProperty('comprobanteArchivoId');
+      expect(fila(movs, ab)).toMatchObject({
+        tipo: 'ABONO',
+        tieneComprobante: false,
+      });
+
+      // adjuntar a un pago anterior desde la fila (pagoId) y verlo con la ruta existente
+      const r = await subir('asistente', ab, await imagen());
+      expect(r.status).toBe(201);
+      movs = await leer();
+      const conComp = fila(movs, ab);
+      expect(conComp).toMatchObject({
+        tieneComprobante: true,
+        comprobanteArchivoId: cuerpo(r).comprobanteArchivoId,
+        pagoVersion: cuerpo(r).version,
+      });
+      const archivo = await ctx.prisma.archivo.findUniqueOrThrow({
+        where: { id: conComp.comprobanteArchivoId },
+      });
+      expect(JSON.stringify(movs)).not.toContain(archivo.claveObjeto);
+      expect(JSON.stringify(movs)).not.toContain('claveObjeto');
+      await api(e, 'asistente')
+        .get(`/archivos/${conComp.comprobanteArchivoId}/url`)
+        .expect(200);
+
+      // anular desde la fila (pagoId + pagoVersion) con la ruta existente (solo G)
+      await api(e, 'encargada')
+        .post(`/pagos/${p}/anular`, {
+          opId: nuevoId(),
+          versionEsperada: fila(movs, p).pagoVersion,
+          motivo: 'duplicado',
+        })
+        .expect(200);
+      movs = await leer('encargada');
+      expect(fila(movs, p)).toMatchObject({
+        estado: 'ANULADO',
+        pagoVersion: 2,
+      });
+    });
   });
 
   describe('el push de sync nunca crea abonos', () => {

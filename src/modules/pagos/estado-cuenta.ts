@@ -4,6 +4,8 @@ import { CargoCuenta, esVigente, PagoSaldo } from './saldo';
 export interface PagoMovimiento extends PagoSaldo {
   id: string;
   pagadoEn: Date;
+  version?: number;
+  comprobanteArchivoId?: string | null;
   anuladoMotivo?: string | null;
 }
 export interface CargoMovimiento extends Omit<CargoCuenta, 'pagos'> {
@@ -22,7 +24,23 @@ export interface Movimiento {
   cubiertoPorAbono?: string;
   saldoAcumulado: string;
   motivos?: Record<string, string>;
+  /** Solo en filas PAGO/ABONO: para adjuntar comprobante (`POST /pagos/:id/comprobante`) y anular (`POST /pagos/:id/anular`). */
+  pagoId?: string;
+  pagoVersion?: number;
+  tieneComprobante?: boolean;
+  /** Id del comprobante vigente (para `GET /archivos/:id/url`); nunca la clave del objeto. Solo si `tieneComprobante`. */
+  comprobanteArchivoId?: string;
 }
+
+/** Campos de una fila de pago o abono que la UI necesita para actuar sobre el pago. */
+const datosPago = (p: PagoMovimiento) => ({
+  pagoId: p.id,
+  ...(p.version !== undefined ? { pagoVersion: p.version } : {}),
+  tieneComprobante: !!p.comprobanteArchivoId,
+  ...(p.comprobanteArchivoId
+    ? { comprobanteArchivoId: p.comprobanteArchivoId }
+    : {}),
+});
 
 interface Fila {
   fecha: Date;
@@ -42,13 +60,18 @@ const motivos = (m: Record<string, string | null | undefined>) => {
  * Lista cronológica de cargos, pagos y abonos con saldo acumulado (positivo = debe). Cada fila lleva
  * su aporte al saldo con las mismas reglas que `saldo.ts`: el último `saldoAcumulado` es el saldo.
  * Los cargos ANULADO/EXONERADO/RETENIDO y los pagos anulados se muestran pero no suman.
+ * `opciones.datosPago` (solo el personal, `CuentaService.estadoCuenta`) añade a las filas de pago
+ * `pagoId`, `pagoVersion`, `tieneComprobante` y `comprobanteArchivoId`; por defecto NO van (portal).
  */
 export function armarMovimientos(
   cargos: CargoMovimiento[],
   abonos: PagoMovimiento[],
   cubiertoPorAbono: Map<string, number>,
   verMotivos: boolean,
+  opciones: { datosPago?: boolean } = {},
 ): Movimiento[] {
+  const extraPago = (p: PagoMovimiento) =>
+    opciones.datosPago ? datosPago(p) : {};
   const filas: Fila[] = [];
   for (const c of cargos) {
     const vigente = esVigente(c);
@@ -101,6 +124,7 @@ export function armarMovimientos(
               : c.estado,
           monto: centavosATexto(monto),
           ...(mp ? { motivos: mp } : {}),
+          ...extraPago(p),
         },
       });
     }
@@ -120,6 +144,7 @@ export function armarMovimientos(
         estado: anulado ? 'ANULADO' : 'VIGENTE',
         monto: centavosATexto(monto),
         ...(mp ? { motivos: mp } : {}),
+        ...extraPago(p),
       },
     });
   }
