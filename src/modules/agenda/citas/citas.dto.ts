@@ -130,3 +130,17 @@ export class RevalidarCitaDto {
   sobrecupo?: SobrecupoDto;
   @IsOptional() @IsBoolean() confirmarFueraDeHorario?: boolean;
 }
+
+/** Aceptar una cita apartada desde el portal sin pago (PP-29): SOLICITADA → CONFIRMADA. */
+export class AceptarSinPagoDto {
+  @IsUUID('4') opId!: string;
+  @IsInt() @Min(1) versionEsperada!: number;
+}
+
+/** Rechazar una cita apartada desde el portal (PP-29): SOLICITADA → CANCELADA por la clínica, sin cobro. */
+export class RechazarSolicitudDto {
+  @IsUUID('4') opId!: string;
+  @IsInt() @Min(1) versionEsperada!: number;
+  @IsUUID() motivoCancelacionId!: string;
+  @TextoOpcional(200) motivoTexto?: string;
+}

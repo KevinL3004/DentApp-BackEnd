@@ -1,6 +1,6 @@
 {
  "version": 1,
- "descripcion": "Casos compartidos de la máquina de estados de la cita (backend y móvil). Fuente: DentApp-BackEnd/docs/agenda/transiciones-casos.json. `acciones`: resultado de aplicar la acción a una cita en ese estado (OK o el código de error). `tiempo`: reglas de hora (ATENDER desde inicio; NO_ASISTIO desde inicio + toleranciaNoAsistioMin); la hora es siempre la del servidor. `correccion`: corregir un estado final (solo DOCTOR/ASISTENTE_ENCARGADA, con motivo).",
+ "descripcion": "Casos compartidos de la máquina de estados de la cita (backend y móvil). Fuente: DentApp-BackEnd/docs/agenda/transiciones-casos.json. `acciones`: resultado de aplicar la acción a una cita en ese estado (OK o el código de error). `tiempo`: reglas de hora (ATENDER desde inicio; NO_ASISTIO desde inicio + toleranciaNoAsistioMin); la hora es siempre la del servidor. `correccion`: corregir un estado final (solo DOCTOR/ASISTENTE_ENCARGADA, con motivo). `solicitud` (B4): ACEPTAR = validar comprobante o aceptar sin pago (SOLICITADA -> CONFIRMADA) y RECHAZAR_SOLICITUD (SOLICITADA -> CANCELADA por la clínica, sin cobro); solo desde SOLICITADA. EDITAR sí vale desde SOLICITADA (PATCH de sillón, doctor y motivo); CONFIRMAR, ATENDER, NO_ASISTIO, CANCELAR y REPROGRAMAR no. Una SOLICITADA nunca cambia sola.",
  "toleranciaNoAsistioMin": 15,
  "acciones": [
   {
@@ -26,7 +26,7 @@
   {
    "estado": "SOLICITADA",
    "accion": "EDITAR",
-   "resultado": "TRANSICION_INVALIDA"
+   "resultado": "OK"
   },
   {
    "estado": "SOLICITADA",
@@ -377,6 +377,68 @@
   {
    "desde": "CANCELADA",
    "hacia": "CANCELADA",
+   "resultado": "TRANSICION_INVALIDA"
+  }
+ ],
+ "solicitud": [
+  {
+   "estado": "SOLICITADA",
+   "accion": "ACEPTAR",
+   "resultado": "OK"
+  },
+  {
+   "estado": "SOLICITADA",
+   "accion": "RECHAZAR_SOLICITUD",
+   "resultado": "OK"
+  },
+  {
+   "estado": "AGENDADA",
+   "accion": "ACEPTAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "AGENDADA",
+   "accion": "RECHAZAR_SOLICITUD",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "CONFIRMADA",
+   "accion": "ACEPTAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "CONFIRMADA",
+   "accion": "RECHAZAR_SOLICITUD",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "ATENDIDA",
+   "accion": "ACEPTAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "ATENDIDA",
+   "accion": "RECHAZAR_SOLICITUD",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "NO_ASISTIO",
+   "accion": "ACEPTAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "NO_ASISTIO",
+   "accion": "RECHAZAR_SOLICITUD",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "CANCELADA",
+   "accion": "ACEPTAR",
+   "resultado": "TRANSICION_INVALIDA"
+  },
+  {
+   "estado": "CANCELADA",
+   "accion": "RECHAZAR_SOLICITUD",
    "resultado": "TRANSICION_INVALIDA"
   }
  ]

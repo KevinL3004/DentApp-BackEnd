@@ -395,7 +395,7 @@ export class PacientesService {
           clinicaId: actor.clinicaId,
           pacienteId: { in: ids },
           borradoEn: null,
-          estado: { in: ['AGENDADA', 'CONFIRMADA'] },
+          estado: { in: ['SOLICITADA', 'AGENDADA', 'CONFIRMADA'] },
           inicio: { gte: new Date() },
         },
         orderBy: { inicio: 'asc' },

@@ -12,6 +12,10 @@ import {
   noEncontrado,
   versionDesactualizada,
 } from '../agenda/errores';
+import {
+  CausaPerdida,
+  decidirCobroPorPerdida,
+} from '../agenda/cobros-cancelacion';
 import { cargoDto, pagoDto } from '../agenda/mapeo';
 import { datosDe } from '../agenda/meta';
 import { esGestor } from '../agenda/permisos';
@@ -21,6 +25,10 @@ import {
   ExonerarCargoDto,
   RegistrarPagoDto,
 } from './pagos.dto';
+import {
+  limpiarAplicadoComoAbono,
+  marcarAplicadoComoAbono,
+} from './abono-anticipo';
 import { pagadoVigente, saldoCargo } from './saldo';
 import {
   exigirReferenciaLibre,
@@ -30,6 +38,15 @@ import {
 
 type Tx = Prisma.TransactionClient;
 type Ctx = { actor: UsuarioAutenticado; meta: MetaComando };
+
+/** Motivo visible de la anulación al perderse la cita. La corrección se guía por `anuladoPorCita`, no por este texto. */
+const MOTIVO_CITA_CANCELADA = 'Cita cancelada';
+
+const ORIGEN_CANCELACION = {
+  PACIENTE: 'CANCELACION_PACIENTE',
+  NO_ASISTIO: 'NO_ASISTIO',
+  REPROGRAMACION_COMO_CANCELACION: 'REPROGRAMACION_COMO_CANCELACION',
+} as const;
 
 @Injectable()
 export class CargosService {
@@ -170,32 +187,74 @@ export class CargosService {
     return [id];
   }
 
-  /** Cita cancelada o no asistida: anticipo sin pagar → ANULADO; con pagos → RETENIDO (S6, H-05). */
-  async resolverAnticipoAlPerderse(
+  /**
+   * Regla única de cobro al perderse una cita (contrato lanzamiento §6; `decidirCobroPorPerdida`):
+   * el ANTICIPO/RESERVA vivo de la cita se anula, se retiene, pasa a saldo a favor o no cambia, y el
+   * cobro `CANCELACION` se genera salvo que cancele la clínica o que una RESERVA pagada quede retenida
+   * (el ANTICIPO retenido sí lo genera). Lo usan REST y push.
+   * Devuelve los ids de cargo tocados (primero la cancelación, luego la reserva).
+   */
+  async cobroPorPerdida(
     tx: Tx,
     c: Ctx,
-    citaId: string,
+    p: {
+      opId: string;
+      citaId: string;
+      pacienteId: string;
+      causa: CausaPerdida;
+      sinCobroMotivo?: string;
+    },
   ): Promise<string[]> {
-    const a = await tx.cargo.findFirst({
+    const reserva = await tx.cargo.findFirst({
       where: {
         clinicaId: c.actor.clinicaId,
-        citaId,
-        tipo: 'ANTICIPO',
+        citaId: p.citaId,
+        tipo: { in: ['ANTICIPO', 'RESERVA'] },
         estado: { in: ['PENDIENTE', 'PAGADO'] },
         borradoEn: null,
       },
       include: { pagos: { where: { borradoEn: null } } },
     });
-    if (!a) return [];
-    const retenido = a.estado === 'PAGADO' || pagadoVigente(a.pagos) > 0;
+    const conPagoVigente =
+      !!reserva &&
+      (reserva.estado === 'PAGADO' || pagadoVigente(reserva.pagos) > 0);
+    const d = decidirCobroPorPerdida(
+      p.causa,
+      reserva
+        ? {
+            tipo: reserva.tipo as 'ANTICIPO' | 'RESERVA',
+            estado: reserva.estado as 'PENDIENTE' | 'PAGADO',
+            conPagoVigente,
+          }
+        : null,
+    );
+    const ids: string[] = [];
+    if (d.generaCancelacion && p.causa !== 'CLINICA') {
+      ids.push(
+        ...(await this.generarCancelacion(tx, c, {
+          opId: p.opId,
+          citaId: p.citaId,
+          pacienteId: p.pacienteId,
+          origen: ORIGEN_CANCELACION[p.causa],
+          sinCobroMotivo: p.sinCobroMotivo,
+        })),
+      );
+    }
+    if (!reserva || d.reserva === 'NINGUNA') return ids;
+    if (d.reserva === 'APLICAR_COMO_ABONO') {
+      ids.push(...(await this.aplicarComoAbono(tx, c, p.citaId)));
+      return ids;
+    }
+    const retener = d.reserva === 'RETENER';
     await tx.cargo.update({
-      where: { id: a.id, clinicaId: c.actor.clinicaId },
-      data: retenido
+      where: { id: reserva.id, clinicaId: c.actor.clinicaId },
+      data: retener
         ? { estado: 'RETENIDO', version: { increment: 1 } }
         : {
             estado: 'ANULADO',
             anuladoEn: new Date(),
-            anuladoMotivo: 'Cita cancelada',
+            anuladoMotivo: MOTIVO_CITA_CANCELADA,
+            anuladoPorCita: true,
             version: { increment: 1 },
           },
     });
@@ -203,15 +262,56 @@ export class CargosService {
       tx,
       c.actor,
       c.meta,
-      retenido ? 'CARGO_RETENIDO' : 'CARGO_ANULADO',
+      retener ? 'CARGO_RETENIDO' : 'CARGO_ANULADO',
       'Cargo',
-      a.id,
-      {
-        citaId,
-        monto: a.monto.toString(),
-      },
+      reserva.id,
+      { citaId: p.citaId, monto: reserva.monto.toString() },
     );
-    return [a.id];
+    ids.push(reserva.id);
+    return ids;
+  }
+
+  /** ATENDER o cancelación de la clínica: los pagos del ANTICIPO/RESERVA pasan a contar como abono (audita cada cargo). */
+  async aplicarComoAbono(tx: Tx, c: Ctx, citaId: string): Promise<string[]> {
+    const ids = await marcarAplicadoComoAbono(
+      tx,
+      c.actor.clinicaId,
+      citaId,
+      new Date(),
+    );
+    for (const id of ids) {
+      await this.auditar.registrar(
+        tx,
+        c.actor,
+        c.meta,
+        'CARGO_APLICADO_COMO_ABONO',
+        'Cargo',
+        id,
+        { citaId },
+      );
+    }
+    return ids;
+  }
+
+  /** `corregir-estado` saca la cita de ATENDIDA o de «cancelada por la clínica»: el abono vuelve a ser un cargo normal. */
+  async limpiarAbonoAplicado(
+    tx: Tx,
+    c: Ctx,
+    citaId: string,
+  ): Promise<string[]> {
+    const ids = await limpiarAplicadoComoAbono(tx, c.actor.clinicaId, citaId);
+    for (const id of ids) {
+      await this.auditar.registrar(
+        tx,
+        c.actor,
+        c.meta,
+        'CARGO_RESTAURADO',
+        'Cargo',
+        id,
+        { citaId, via: 'ABONO_LIMPIADO' },
+      );
+    }
+    return ids;
   }
 
   /** Corrección que saca la cita de NO_ASISTIO/CANCELADA: anula el cobro pendiente de esa cita (S8). */
@@ -261,7 +361,10 @@ export class CargosService {
     return { cargos: ids, avisos };
   }
 
-  /** La cita vuelve a activa o ATENDIDA: un anticipo RETENIDO se restaura si no hay otro vigente. */
+  /**
+   * La cita vuelve a activa o ATENDIDA: el ANTICIPO/RESERVA RETENIDO (o anulado al perderse la cita) se
+   * restaura si no hay otro vigente.
+   */
   async restaurarAnticipoRetenido(
     tx: Tx,
     c: Ctx,
@@ -271,9 +374,12 @@ export class CargosService {
       where: {
         clinicaId: c.actor.clinicaId,
         citaId,
-        tipo: 'ANTICIPO',
-        estado: 'RETENIDO',
+        tipo: { in: ['ANTICIPO', 'RESERVA'] },
         borradoEn: null,
+        OR: [
+          { estado: 'RETENIDO' },
+          { estado: 'ANULADO', anuladoPorCita: true },
+        ],
       },
       include: { pagos: { where: { borradoEn: null } } },
     });
@@ -281,10 +387,10 @@ export class CargosService {
     const otro = await tx.cargo.findFirst({
       where: {
         clinicaId: c.actor.clinicaId,
-        pacienteId: r.pacienteId,
-        tipo: 'ANTICIPO',
+        tipo: r.tipo,
         estado: { notIn: ['ANULADO', 'RETENIDO'] },
         borradoEn: null,
+        ...(r.tipo === 'ANTICIPO' ? { pacienteId: r.pacienteId } : { citaId }),
       },
     });
     if (otro) return [];
@@ -292,6 +398,9 @@ export class CargosService {
       where: { id: r.id, clinicaId: c.actor.clinicaId },
       data: {
         estado: saldoCargo(r.monto, r.pagos) <= 0 ? 'PAGADO' : 'PENDIENTE',
+        anuladoEn: null,
+        anuladoMotivo: null,
+        anuladoPorCita: false,
         version: { increment: 1 },
       },
     });

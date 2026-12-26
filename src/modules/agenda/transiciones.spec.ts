@@ -4,7 +4,10 @@ import {
   AccionCita,
   correccionValida,
   desdeCuando,
+  esEstadoActivo,
+  esEstadoFinal,
   EstadoCita,
+  ocupaHorario,
   resultadoAccion,
 } from './transiciones';
 
@@ -23,6 +26,7 @@ const casos = JSON.parse(
     resultado: string;
   }[];
   correccion: { desde: EstadoCita; hacia: EstadoCita; resultado: string }[];
+  solicitud: { estado: EstadoCita; accion: AccionCita; resultado: string }[];
 };
 
 describe('transiciones (casos compartidos)', () => {
@@ -32,6 +36,18 @@ describe('transiciones (casos compartidos)', () => {
       expect(resultadoAccion(c.estado, c.accion) ?? 'OK').toBe(c.resultado);
     },
   );
+  it.each(casos.solicitud.map((c) => [`${c.estado} ${c.accion}`, c]))(
+    'solicitud %s',
+    (_n, c) => {
+      expect(resultadoAccion(c.estado, c.accion) ?? 'OK').toBe(c.resultado);
+    },
+  );
+  it('SOLICITADA ocupa horario pero no es un estado final ni se atiende', () => {
+    expect(ocupaHorario('SOLICITADA')).toBe(true);
+    expect(ocupaHorario('CANCELADA')).toBe(false);
+    expect(esEstadoFinal('SOLICITADA')).toBe(false);
+    expect(esEstadoActivo('SOLICITADA')).toBe(false);
+  });
   it.each(casos.correccion.map((c) => [`${c.desde} -> ${c.hacia}`, c]))(
     'corregir %s',
     (_n, c) => {

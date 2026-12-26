@@ -32,7 +32,7 @@ import {
   ResultadoComando,
 } from '../agenda/comando';
 import { datosDe } from '../agenda/meta';
-import { exigirPermiso, TipoOperacion } from '../agenda/permisos';
+import { exigirPermiso, TipoOperacionSync } from '../agenda/permisos';
 import {
   CrearPacienteDto,
   EditarPacienteDto,
@@ -97,7 +97,7 @@ export interface ResultadoOp {
 @Injectable()
 export class PushService {
   private readonly log = new Logger('Push');
-  private readonly tabla: Record<TipoOperacion, Despacho>;
+  private readonly tabla: Record<TipoOperacionSync, Despacho>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -357,7 +357,7 @@ export class PushService {
       // vale solo si es de esta época y no excede lo descargado (si no, se ignora `sinRed`).
       fronteraCursor: this.frontera(cursorBase, pull),
     };
-    const tipo = op.tipo as TipoOperacion;
+    const tipo = op.tipo as TipoOperacionSync;
     const d = this.tabla[tipo];
     const datos = op.datos;
     if (!d) return rechazo('TIPO_NO_SOPORTADO');
