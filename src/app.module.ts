@@ -10,6 +10,7 @@ import { HealthModule } from './health/health.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { PortalModule } from './modules/portal/portal.module';
+import { AvisosModule } from './modules/avisos/avisos.module';
 import { AuditoriaModule } from './modules/auditoria/auditoria.module';
 import { JwtAuthGuard } from './modules/auth/jwt-auth.guard';
 import { RolesGuard } from './modules/auth/roles.guard';
@@ -46,6 +47,7 @@ import { AdministracionModule } from './modules/administracion/administracion.mo
     HealthModule,
     AuthModule,
     PortalModule,
+    AvisosModule,
     AgendaModule,
     GoogleModule,
     PacientesModule,

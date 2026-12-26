@@ -17,3 +17,5 @@ process.env.GOOGLE_RETORNO_WEB ??=
   'http://localhost:8080/administracion/agenda/google';
 process.env.GOOGLE_TOKEN_KEY ??= randomBytes(32).toString('base64');
 process.env.GOOGLE_WORKER_ACTIVO = 'false';
+// Worker de tareas (B5): apagado en las pruebas; los e2e llaman a `tick` a mano.
+process.env.TAREAS_WORKER_ACTIVO = 'false';
