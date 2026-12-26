@@ -40,6 +40,10 @@ export interface ResultadoTick {
  * en una conexión propia que se mantiene abierta mientras dura; si otra instancia lo tiene, la pasada
  * se salta. Además cada cambio es idempotente por sí solo (UPDATE condicionado al estado y
  * `claveDedupe` única), así que aunque el candado se perdiera no habría efectos dobles.
+ * Si una pasada dura más que el `timeout` de su transacción (10 min), Prisma la revierte y el candado
+ * se libera aunque las tareas sigan: otra instancia puede empezar una pasada en paralelo. Se acepta
+ * porque cada elemento se confirma en su propia transacción y es idempotente (lo ya hecho no se
+ * repite); `LOTE` acota cada pasada para que eso no ocurra en condiciones normales.
  * Nunca toca citas: una SOLICITADA no cambia sola (D3); el aviso de 24 h es una consulta de `/avisos`.
  * Logs sin datos de pacientes: solo conteos y el tipo de error.
  */

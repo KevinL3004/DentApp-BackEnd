@@ -65,27 +65,40 @@ export class AvisosService {
         });
 
         // PP-28 / RN-PP-06: SOLICITADA a ≤ 24 h del inicio, incluidas las pasadas (nunca se cancela sola).
-        const citas = await tx.cita.findMany({
+        // Dos consultas con tope propio: las futuras (las urgentes) primero y luego las pasadas, más
+        // recientes primero; así las pasadas sin resolver nunca tapan a las de las próximas 24 h.
+        const selectCita = {
+          id: true,
+          inicio: true,
+          doctorId: true,
+          paciente: nombre,
+          comprobantesPortal: {
+            where: { estado: 'PENDIENTE' as const, borradoEn: null },
+            select: { id: true },
+            take: 1,
+          },
+        };
+        const citaSolicitada = {
+          clinicaId,
+          estado: 'SOLICITADA' as const,
+          borradoEn: null,
+        };
+        const citasProximas = await tx.cita.findMany({
           where: {
-            clinicaId,
-            estado: 'SOLICITADA',
-            borradoEn: null,
-            inicio: { lte: limiteCitasSinPago(ahora) },
+            ...citaSolicitada,
+            inicio: { gt: ahora, lte: limiteCitasSinPago(ahora) },
           },
-          select: {
-            id: true,
-            inicio: true,
-            doctorId: true,
-            paciente: nombre,
-            comprobantesPortal: {
-              where: { estado: 'PENDIENTE', borradoEn: null },
-              select: { id: true },
-              take: 1,
-            },
-          },
+          select: selectCita,
           orderBy: { inicio: 'asc' },
           take: MAX,
         });
+        const citasPasadas = await tx.cita.findMany({
+          where: { ...citaSolicitada, inicio: { lte: ahora } },
+          select: selectCita,
+          orderBy: { inicio: 'desc' },
+          take: MAX,
+        });
+        const citas = [...citasProximas, ...citasPasadas];
 
         const planes = await tx.planTratamiento.findMany({
           where: {
@@ -149,26 +162,31 @@ export class AvisosService {
         });
 
         // MP-11: los bloqueos son eventos de cuenta (sin clínica); solo cuentan las enlazadas aquí.
-        const bloqueos = await tx.auditoria.groupBy({
-          by: ['cuentaPacienteId'],
-          where: {
-            // `clinicaId IS NULL` + `creadoEn` usa el índice (clinicaId, creadoEn) de la bitácora.
-            clinicaId: null,
-            accion: 'PORTAL_CUENTA_BLOQUEADA',
-            cuentaPacienteId: { not: null },
-            creadoEn: { gte: new Date(ahora.getTime() - D) },
-          },
-          _count: { _all: true },
-          _max: { creadoEn: true },
-        });
-        const repetidos = bloqueos.filter(
-          (b) => b._count._all >= BLOQUEOS_REPETIDOS,
-        );
+        // El filtro por enlace va en SQL para no recorrer los bloqueos de todas las clínicas.
+        const desdeBloqueos = new Date(ahora.getTime() - D).toISOString();
+        const repetidos = await tx.$queryRaw<
+          { cuentaPacienteId: string; bloqueos: number; ultimoEn: Date }[]
+        >`
+          SELECT a."cuentaPacienteId", count(*)::int AS bloqueos, max(a."creadoEn") AS "ultimoEn"
+          FROM auditoria a
+          WHERE a."clinicaId" IS NULL
+            AND a.accion = 'PORTAL_CUENTA_BLOQUEADA'
+            AND a."creadoEn" >= ${desdeBloqueos}::timestamp
+            AND a."cuentaPacienteId" IN (
+              SELECT e."cuentaPacienteId" FROM enlaces_portal e
+              WHERE e."clinicaId" = ${clinicaId}::uuid
+                AND e."revocadoEn" IS NULL
+                AND e."borradoEn" IS NULL
+            )
+          GROUP BY a."cuentaPacienteId"
+          HAVING count(*) >= ${BLOQUEOS_REPETIDOS}
+          ORDER BY max(a."creadoEn") DESC
+          LIMIT ${MAX}`;
 
         const cuentas = [
           ...new Set([
             ...cambios.map((c) => c.cuentaPacienteId!),
-            ...repetidos.map((b) => b.cuentaPacienteId!),
+            ...repetidos.map((b) => b.cuentaPacienteId),
           ]),
         ];
         const enlaces = cuentas.length
@@ -244,12 +262,11 @@ export class AvisosService {
           })),
           accesosFallidosRepetidos: repetidos
             .map((b) => ({
-              bloqueos: b._count._all,
-              ultimoEn: b._max.creadoEn,
-              pacientes: pacientesDe(b.cuentaPacienteId!, true),
+              bloqueos: b.bloqueos,
+              ultimoEn: b.ultimoEn,
+              pacientes: pacientesDe(b.cuentaPacienteId, true),
             }))
-            .filter((a) => a.pacientes.length > 0)
-            .slice(0, MAX),
+            .filter((a) => a.pacientes.length > 0),
           actividadInusual,
         };
       },

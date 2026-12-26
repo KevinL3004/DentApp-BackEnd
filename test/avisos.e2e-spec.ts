@@ -303,6 +303,41 @@ describe('B5: avisos del personal, notificaciones del paciente, configuración y
       expect(rb.body.citasSinPago.map((c: any) => c.citaId)).toEqual([enB.id]);
     });
 
+    it('más de 100 SOLICITADA pasadas no tapan la de las próximas 24 h (tope propio por grupo)', async () => {
+      const c = await sembrarClinicaPortal(ctx, 'b5c');
+      const sc = await iniciarSesion(ctx, c.usuarios.asistente);
+      const p = await crearPaciente(ctx, c);
+      const ahora = Date.now();
+      const doctorId = c.usuarios.doctor.id;
+      const pasadas = Array.from({ length: 101 }, (_, i) => {
+        const inicio = aMinuto(ahora - H - i * 15 * 60_000);
+        return {
+          id: randomUUID(),
+          clinicaId: c.clinicaId,
+          pacienteId: p.id,
+          doctorId,
+          inicio,
+          fin: new Date(inicio.getTime() + 15 * 60_000),
+          duracionMin: 15,
+          estado: 'SOLICITADA' as const,
+          canal: 'PORTAL' as const,
+          estadoCambiadoPorId: doctorId,
+          creadoPorId: doctorId,
+          esPrimeraCita: false,
+        };
+      });
+      await ctx.prisma.cita.createMany({ data: pasadas });
+      const futura = await cita(c, p.id, ahora + 5 * H);
+
+      const r = await personal(sc).get('/avisos').expect(200);
+      const ids = r.body.citasSinPago.map((x: any) => x.citaId);
+      expect(ids[0]).toBe(futura.id); // las próximas primero
+      expect(ids).toHaveLength(101); // 1 próxima + 100 pasadas (tope propio)
+      // Pasadas: las más recientes primero; la más antigua queda fuera del tope.
+      expect(ids.slice(1)).toEqual(pasadas.slice(0, 100).map((x) => x.id));
+      expect(ids).not.toContain(pasadas[100].id);
+    });
+
     it('solicitudes (vencida72h), borrado, reactivaciones, credenciales, bloqueos y actividad inusual (solo DOCTOR); aislado por clínica', async () => {
       const ahora = Date.now();
       const sol = await ctx.prisma.solicitudPortal.create({
@@ -510,6 +545,49 @@ describe('B5: avisos del personal, notificaciones del paciente, configuración y
           paciente: { id: p.id, nombres: p.nombres, apellidos: p.apellidos },
         }),
       ]);
+    });
+
+    it('con el candado asesor tomado por otra conexión, tick() devuelve null y no vence nada', async () => {
+      const p = await crearPaciente(ctx, a);
+      const viejo = await planViejo(a, p.id, new Date(Date.now() - 200 * D));
+      let tomado!: () => void;
+      let liberar!: () => void;
+      const listo = new Promise<void>((r) => (tomado = r));
+      const fin = new Promise<void>((r) => (liberar = r));
+      // Otra «instancia» sostiene el mismo candado de transacción que usa el worker.
+      const sostener = ctx.prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('dentapp:tareas-worker', 0))`;
+          tomado();
+          await fin;
+        },
+        { maxWait: 5_000, timeout: 60_000 },
+      );
+      await listo;
+      try {
+        expect(await worker.tick()).toBeNull();
+        expect(await worker2.tick()).toBeNull();
+        expect(
+          (
+            await ctx.prisma.planTratamiento.findUniqueOrThrow({
+              where: { id: viejo },
+            })
+          ).estado,
+        ).toBe('PROPUESTO');
+      } finally {
+        liberar();
+        await sostener;
+      }
+      // Liberado el candado, la siguiente pasada sí lo vence.
+      const r = await worker.tick();
+      expect(r?.planesVencidos).toBeGreaterThanOrEqual(1);
+      expect(
+        (
+          await ctx.prisma.planTratamiento.findUniqueOrThrow({
+            where: { id: viejo },
+          })
+        ).estado,
+      ).toBe('VENCIDO');
     });
 
     it('solicitud PENDIENTE de más de 30 días → VENCIDA una sola vez', async () => {
@@ -875,6 +953,91 @@ describe('B5: avisos del personal, notificaciones del paciente, configuración y
           cuerpo(cero.body, { portalActivo: true }),
         )
         .expect(200);
+    });
+
+    it('texto con caracteres de formato invisibles o de control → 400; monto > PAGO_MONTO_MAXIMO → 422', async () => {
+      const actual = await base(s.encargada);
+      for (const medios of [
+        'Banco\u202Eabc', // RLO: invierte el texto mostrado
+        'Banco\u200Bxyz', // espacio de ancho cero
+        'Banco\u2028Industrial', // separador de línea
+        'Banco\u0007', // control (campana)
+      ]) {
+        const x = await personal(s.encargada).put(
+          '/admin-portal/configuracion',
+          cuerpo(actual, { portalMediosPago: medios }),
+        );
+        expect([JSON.stringify(medios), x.status]).toEqual([
+          JSON.stringify(medios),
+          400,
+        ]);
+      }
+      const monto = await personal(s.encargada)
+        .put(
+          '/admin-portal/configuracion',
+          cuerpo(actual, { montoReserva: '20000.01' }),
+        )
+        .expect(422);
+      expect(monto.body.codigo).toBe('MONTO_INVALIDO');
+      expect((await base(s.encargada)).version).toBe(actual.version);
+    });
+  });
+
+  // ------------------------------------------------------------------ límites por usuario (429)
+
+  describe('límites por usuario: 429 DEMASIADOS_INTENTOS', () => {
+    let l: ClinicaPortal;
+    beforeAll(async () => {
+      l = await sembrarClinicaPortal(ctx, 'b5l');
+    });
+
+    const agotar = async (
+      max: number,
+      peticion: () => Promise<{ status: number; body: any }>,
+    ) => {
+      for (let i = 0; i < max; i++) {
+        const x = await peticion();
+        expect([i, x.status < 300]).toEqual([i, true]); // las primeras `max` pasan
+      }
+      const ultima = await peticion();
+      expect(ultima.status).toBe(429);
+      expect(ultima.body.codigo).toBe('DEMASIADOS_INTENTOS');
+    };
+
+    it('GET /avisos: 30/min por usuario', async () => {
+      const sl = await iniciarSesion(ctx, l.usuarios.asistente);
+      await agotar(30, () => personal(sl).get('/avisos'));
+    });
+
+    it('GET /portal/notificaciones y POST /leidas: 30/min por cuenta cada uno', async () => {
+      const cuenta = await crearCuenta(ctx);
+      await enlazar(ctx, l, cuenta.id, (await crearPaciente(ctx, l)).id);
+      const sp = await loginPaciente(ctx, cuenta.celularNormalizado!);
+      await agotar(30, () => paciente(sp).get('/portal/notificaciones'));
+      await agotar(30, () =>
+        paciente(sp).post('/portal/notificaciones/leidas', {
+          ids: [randomUUID()],
+        }),
+      );
+    });
+
+    it('PUT /admin-portal/configuracion: 10/min por usuario', async () => {
+      const sl = await iniciarSesion(ctx, l.usuarios.doctor);
+      const actual = (
+        await personal(sl).get('/admin-portal/configuracion').expect(200)
+      ).body;
+      const igual = {
+        versionEsperada: actual.version,
+        portalActivo: actual.portalActivo,
+        portalSlug: actual.portalSlug,
+        portalMediosPago: actual.portalMediosPago,
+        portalTelefono: actual.portalTelefono,
+        montoReserva: actual.montoReserva,
+        portalAnticipacionMinHoras: actual.portalAnticipacionMinHoras,
+      };
+      await agotar(10, () =>
+        personal(sl).put('/admin-portal/configuracion', igual),
+      );
     });
   });
 });

@@ -20,8 +20,11 @@ const textoONulo = ({ value }: { value: unknown }): unknown => {
 
 /** Enlace/QR `/p/<slug>`: minúsculas, dígitos y guiones; 3–40, sin guion al inicio ni al final. */
 export const REGEX_SLUG = /^[a-z0-9](?:[a-z0-9-]{1,38})[a-z0-9]$/;
-/** Sin HTML (`<`, `>`) ni caracteres de control; se admiten saltos de línea y tabuladores. */
-const REGEX_TEXTO_PLANO = /^(?:[^<>\p{Cc}]|[\n\r\t])*$/u;
+/**
+ * Sin HTML (`<`, `>`), caracteres de control (`Cc`), de formato invisibles (`Cf`: U+200B, U+202E…)
+ * ni separadores U+2028/U+2029; se admiten saltos de línea y tabuladores.
+ */
+const REGEX_TEXTO_PLANO = /^(?:[^<>\p{Cc}\p{Cf}\u2028\u2029]|[\n\r\t])*$/u;
 
 /**
  * `PUT /admin-portal/configuracion` (PP-43). Reemplazo completo: todos los campos van en el cuerpo
