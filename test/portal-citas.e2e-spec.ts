@@ -1031,6 +1031,89 @@ describe('B4: portal de pacientes — citas SOLICITADA, comprobantes y lecturas 
   });
 
   describe('lecturas del paciente', () => {
+    it('estado de cuenta del paciente: sin pagoId, pagoVersion, tieneComprobante ni comprobanteArchivoId (solo son del personal)', async () => {
+      const p = await portal();
+      const pacienteId = p.paciente.id;
+      const archivoId = randomUUID();
+      await ctx.prisma.archivo.create({
+        data: {
+          id: archivoId,
+          clinicaId: cl.clinicaId,
+          proposito: 'COMPROBANTE',
+          pacienteId,
+          claveObjeto: `${cl.clinicaId}/COMPROBANTE/${archivoId}`,
+          mime: 'image/jpeg',
+          bytes: 10,
+          sha256: '0'.repeat(64),
+          subidoPorUsuarioId: doctorId,
+          estado: 'LISTO',
+        },
+      });
+      const cargoId = randomUUID();
+      await ctx.prisma.cargo.create({
+        data: {
+          id: cargoId,
+          clinicaId: cl.clinicaId,
+          pacienteId,
+          tipo: 'CANCELACION',
+          origen: 'NO_ASISTIO',
+          montoSugerido: '100.00',
+          monto: '100.00',
+          generadoPorId: doctorId,
+        },
+      });
+      const pagoId = randomUUID();
+      const abonoId = randomUUID();
+      for (const [id, cId, monto] of [
+        [pagoId, cargoId, '40.00'],
+        [abonoId, null, '10.00'],
+      ] as const) {
+        await ctx.prisma.pago.create({
+          data: {
+            id,
+            clinicaId: cl.clinicaId,
+            cargoId: cId,
+            pacienteId,
+            monto,
+            pagadoEn: new Date(),
+            medio: 'EFECTIVO',
+            registradoPorId: doctorId,
+            comprobanteArchivoId: archivoId,
+          },
+        });
+      }
+      const r = await p.h.get('/estado-cuenta').expect(200);
+      const ec = cuerpo(r);
+      expect(ec.saldo).toBe('50.00');
+      expect(ec.movimientos.map((m: any) => m.tipo).sort()).toEqual([
+        'ABONO',
+        'CARGO',
+        'PAGO',
+      ]);
+      for (const m of ec.movimientos) {
+        expect(m).not.toHaveProperty('pagoId');
+        expect(m).not.toHaveProperty('pagoVersion');
+        expect(m).not.toHaveProperty('comprobanteArchivoId');
+        expect(m).not.toHaveProperty('tieneComprobante');
+      }
+      const txt = JSON.stringify(r.body);
+      for (const secreto of [pagoId, abonoId, archivoId, 'COMPROBANTE/']) {
+        expect(txt).not.toContain(secreto);
+      }
+      // el personal sí los recibe para el mismo paciente
+      const personal = cuerpo(
+        await api(e, 'encargada')
+          .get(`/pacientes/${pacienteId}/estado-cuenta`)
+          .expect(200),
+      );
+      expect(
+        personal.movimientos.find((m: any) => m.pagoId === pagoId),
+      ).toMatchObject({
+        tieneComprobante: true,
+        comprobanteArchivoId: archivoId,
+      });
+    });
+
     it('perfil sin DPI completo, historia solo con bloques visibles, notas COMPARTIDA, estado de cuenta; todo auditado con la cuenta', async () => {
       const p = await portal();
       await ctx.prisma.historiaClinica.create({

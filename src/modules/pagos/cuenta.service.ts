@@ -180,7 +180,13 @@ export class CuentaService {
       ...meta,
     });
     return {
-      movimientos: armarMovimientos(cargos, abonos, cuenta.cubiertoPorAbono, g),
+      movimientos: armarMovimientos(
+        cargos,
+        abonos,
+        cuenta.cubiertoPorAbono,
+        g,
+        { datosPago: true }, // solo el personal; el portal no recibe ids de pago ni de comprobante
+      ),
       saldo: centavosATexto(cuenta.saldoCentavos),
       ...(g ? { retenido: centavosATexto(totalRetenido(cargos)) } : {}),
     };

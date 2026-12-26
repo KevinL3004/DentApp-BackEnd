@@ -197,4 +197,76 @@ describe('armarMovimientos', () => {
     expect(g[4].motivos).toEqual({ exoneracion: 'cortesía' });
     expect(a.some((m) => m.motivos)).toBe(false);
   });
+
+  it('con datosPago las filas de pago y abono llevan pagoId, pagoVersion y tieneComprobante (los cargos no); sin la opción, ninguna', () => {
+    const cargos: CargoMovimiento[] = [
+      {
+        id: 'c1',
+        tipo: 'TRATAMIENTO',
+        estado: 'PENDIENTE',
+        monto: '100.00',
+        creadoEn: d(1),
+        pagos: [
+          {
+            id: 'p1',
+            monto: '10.00',
+            anuladoEn: null,
+            pagadoEn: d(2),
+            version: 3,
+            comprobanteArchivoId: 'arch-1',
+          },
+        ],
+      },
+    ];
+    const abonos: PagoMovimiento[] = [
+      {
+        id: 'a1',
+        monto: '5.00',
+        anuladoEn: d(4),
+        pagadoEn: d(3),
+        version: 2,
+        comprobanteArchivoId: null,
+      },
+    ];
+    const r = calcularCuenta(cargos, abonos);
+    const [cargo, pago, abono] = armarMovimientos(
+      cargos,
+      abonos,
+      r.cubiertoPorAbono,
+      false,
+      { datosPago: true },
+    );
+    expect(cargo).not.toHaveProperty('pagoId');
+    expect(cargo).not.toHaveProperty('tieneComprobante');
+    expect(pago).toMatchObject({
+      pagoId: 'p1',
+      pagoVersion: 3,
+      tieneComprobante: true,
+      comprobanteArchivoId: 'arch-1',
+    });
+    expect(abono).toMatchObject({
+      pagoId: 'a1',
+      pagoVersion: 2,
+      tieneComprobante: false,
+      estado: 'ANULADO',
+    });
+    expect(abono).not.toHaveProperty('comprobanteArchivoId');
+
+    // Por defecto (portal del paciente) ninguna fila lleva datos del pago ni del comprobante.
+    for (const m of armarMovimientos(
+      cargos,
+      abonos,
+      r.cubiertoPorAbono,
+      false,
+    )) {
+      for (const k of [
+        'pagoId',
+        'pagoVersion',
+        'tieneComprobante',
+        'comprobanteArchivoId',
+      ]) {
+        expect(m).not.toHaveProperty(k);
+      }
+    }
+  });
 });
