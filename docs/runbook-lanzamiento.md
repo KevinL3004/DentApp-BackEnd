@@ -1,5 +1,7 @@
 # Runbook — migraciones del lanzamiento (perfil, historia, plan, portal)
 
+> **Despliegue completo paso a paso para Kevin (Neon, Render, Cloudflare, GitHub, Google Play, smoke test y rollback): [`docs/runbook-kevin.md`](runbook-kevin.md).** Este archivo cubre solo las migraciones del lanzamiento y su rollback manual. Desde entonces `prisma/migrations` tiene más migraciones (p. ej. `20261225000100_cargo_anulado_por_cita`); `prisma migrate deploy` aplica todas las pendientes en orden.
+
 Cinco migraciones aditivas, en este orden: `20261218000000_perfil_archivos` → `…0100_historia_clinica` → `…0200_plan_enums` → `…0300_plan_cuenta` → `…0400_portal`.
 Cada una tiene su rollback manual en `prisma/rollback/<migración>.down.sql` (`plan_enums` no tiene: PostgreSQL no admite quitar valores de un enum; son inofensivos).
 
