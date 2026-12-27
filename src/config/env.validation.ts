@@ -325,7 +325,32 @@ class EnvironmentVariables {
   TAREAS_INTERVALO_MS: number = 300000;
 }
 
-export function validateEnv(config: Record<string, unknown>) {
+/**
+ * Variables OPCIONALES (las que llevan `@IsOptional()` arriba). Un valor vacío o solo de espacios
+ * (p. ej. una variable de Render creada sin valor) equivale a no definirla. Las obligatorias no
+ * están aquí: vacías siguen fallando (fail secure). Si añades una opcional, inclúyela.
+ */
+const OPCIONALES = [
+  'R2_ACCOUNT_ID',
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'R2_BUCKET',
+  'CORREO_SMTP_URL',
+  'CORREO_REMITENTE',
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
+  'GOOGLE_REDIRECT_URI',
+  'GOOGLE_RETORNO_WEB',
+  'GOOGLE_TOKEN_KEY',
+  'GOOGLE_TOKEN_KEY_ANTERIOR',
+] as const;
+
+export function validateEnv(entrada: Record<string, unknown>) {
+  const config = { ...entrada };
+  for (const clave of OPCIONALES) {
+    const valor = config[clave];
+    if (typeof valor === 'string' && valor.trim() === '') delete config[clave];
+  }
   const validated = plainToInstance(EnvironmentVariables, config, {
     enableImplicitConversion: true,
   });

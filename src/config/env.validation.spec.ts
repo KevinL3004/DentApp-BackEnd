@@ -276,6 +276,76 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     );
   });
 
+  it('opcionales vacías o solo espacios = ausentes (R2_*, CORREO_*, GOOGLE_*); las obligatorias vacías siguen fallando', () => {
+    const vacias = {
+      R2_ACCOUNT_ID: '',
+      R2_ACCESS_KEY_ID: '  ',
+      R2_SECRET_ACCESS_KEY: '',
+      R2_BUCKET: ' ',
+      CORREO_SMTP_URL: '',
+      CORREO_REMITENTE: '   ',
+      GOOGLE_CLIENT_ID: '',
+      GOOGLE_CLIENT_SECRET: '',
+      GOOGLE_REDIRECT_URI: '',
+      GOOGLE_RETORNO_WEB: '',
+      GOOGLE_TOKEN_KEY: '',
+      GOOGLE_TOKEN_KEY_ANTERIOR: ' ',
+    };
+    const env = validateEnv({ ...base(), ...vacias });
+    expect(env.R2_BUCKET).toBeUndefined();
+    expect(env.CORREO_SMTP_URL).toBeUndefined();
+    expect(env.GOOGLE_TOKEN_KEY).toBeUndefined();
+    expect(env.GOOGLE_TOKEN_KEY_ANTERIOR).toBeUndefined();
+    // No se muta el objeto de entrada.
+    expect(vacias.R2_ACCOUNT_ID).toBe('');
+    // Obligatorias vacías: fail secure.
+    for (const c of [
+      'DATABASE_URL',
+      'JWT_SECRET',
+      'MFA_ENCRYPTION_KEY',
+      'SYNC_TOKEN_SECRET',
+      'JWT_PORTAL_SECRET',
+      'DPI_HMAC_KEY',
+      'DATOS_PERSONALES_KEY',
+    ]) {
+      expect(() => validateEnv({ ...base(), [c]: '' })).toThrow(c);
+    }
+    expect(() => validateEnv({ ...base(), CORS_METHODS: '' })).toThrow(
+      'CORS_METHODS',
+    );
+  });
+
+  it('grupos con opcionales vacías: R2 parcial sigue fallando; Google con ID y el resto vacío falla; un valor real se respeta', () => {
+    expect(() =>
+      validateEnv({
+        ...base(),
+        R2_ACCOUNT_ID: 'a',
+        R2_ACCESS_KEY_ID: '',
+        R2_SECRET_ACCESS_KEY: '',
+        R2_BUCKET: '',
+      }),
+    ).toThrow('R2_*');
+    expect(
+      validateEnv({
+        ...base(),
+        R2_ACCOUNT_ID: 'a',
+        R2_ACCESS_KEY_ID: 'b',
+        R2_SECRET_ACCESS_KEY: 'c',
+        R2_BUCKET: 'd',
+      }).R2_BUCKET,
+    ).toBe('d');
+    expect(() =>
+      validateEnv({
+        ...base(),
+        GOOGLE_CLIENT_ID: 'x.apps.googleusercontent.com',
+        GOOGLE_CLIENT_SECRET: '',
+        GOOGLE_REDIRECT_URI: '',
+        GOOGLE_RETORNO_WEB: '',
+        GOOGLE_TOKEN_KEY: '',
+      }),
+    ).toThrow('GOOGLE_CLIENT_SECRET');
+  });
+
   it('CORS_ORIGINS en producción: obligatorio, cada origen con https:// y sin comodín; en desarrollo sigue igual', () => {
     const prod = {
       ...base(),

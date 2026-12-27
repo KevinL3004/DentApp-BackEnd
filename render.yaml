@@ -60,9 +60,8 @@ services:
         sync: false
       # --- Opcionales (los nombres coinciden con validateEnv; sin valor aquí) ---
       # Render pide valor de las `sync: false` solo al CREAR el servicio y las ignora en sincronizaciones
-      # posteriores (no borra las que ya existan). OJO: una variable con valor VACÍO hace fallar
-      # validateEnv (R2_*, CORREO_*, GOOGLE_TOKEN_KEY*): si no usas la función, no la dejes vacía; bórrala
-      # en el Dashboard. Detalle y reglas «todo o nada»: docs/despliegue.md §2 y .env.example.
+      # posteriores (no borra las que ya existan). Una opcional con valor vacío o solo espacios se trata
+      # como no definida (validateEnv). Detalle y reglas «todo o nada»: docs/despliegue.md §2 y .env.example.
       # Archivos (Cloudflare R2): las cuatro o ninguna.
       - key: R2_ACCOUNT_ID
         sync: false
