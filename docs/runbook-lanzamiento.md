@@ -1,9 +1,26 @@
 # Runbook — migraciones del lanzamiento (perfil, historia, plan, portal)
 
-> **Despliegue completo paso a paso para Kevin (Neon, Render, Cloudflare, GitHub, Google Play, smoke test y rollback): [`docs/runbook-kevin.md`](runbook-kevin.md).** Este archivo cubre solo las migraciones del lanzamiento y su rollback manual. Desde entonces `prisma/migrations` tiene más migraciones (p. ej. `20261225000100_cargo_anulado_por_cita`); `prisma migrate deploy` aplica todas las pendientes en orden.
+> **Despliegue completo paso a paso para Kevin (Neon, Render, Cloudflare, GitHub, Google Play, smoke test y rollback): [`docs/runbook-kevin.md`](runbook-kevin.md).** Este archivo cubre las migraciones y su rollback.
 
-Cinco migraciones aditivas, en este orden: `20261218000000_perfil_archivos` → `…0100_historia_clinica` → `…0200_plan_enums` → `…0300_plan_cuenta` → `…0400_portal`.
-Cada una tiene su rollback manual en `prisma/rollback/<migración>.down.sql` (`plan_enums` no tiene: PostgreSQL no admite quitar valores de un enum; son inofensivos).
+`prisma/migrations` tiene **13 migraciones**, todas aditivas, que `prisma migrate deploy` aplica en este orden (las pendientes, nunca `migrate reset`):
+
+| # | Migración | Rollback (`prisma/rollback/<migración>.down.sql`) |
+|---|---|---|
+| 1 | `20261126000000_init` | no |
+| 2 | `20261202000000_auth_usuarios` | no |
+| 3 | `20261203000000_password_temporal_expira` | no |
+| 4 | `20261207000000_agenda` | no (ver `docs/runbook-agenda.md` §2) |
+| 5 | `20261208000000_agenda_endurecimiento` | no |
+| 6 | `20261217000000_google_importacion` | no |
+| 7 | `20261218000000_google_paginas` | no |
+| 8 | `20261218000000_perfil_archivos` | **sí** |
+| 9 | `20261218000100_historia_clinica` | **sí** |
+| 10 | `20261218000200_plan_enums` | no (PostgreSQL no admite quitar valores de un enum; son inofensivos) |
+| 11 | `20261218000300_plan_cuenta` | **sí** |
+| 12 | `20261218000400_portal` | **sí** |
+| 13 | `20261225000100_cargo_anulado_por_cita` | no |
+
+**Regla de rollback**: solo las cuatro migraciones marcadas «sí» tienen script `.down.sql`. Para **todas las demás** (y para cualquier caso dudoso) el rollback es **restaurar el respaldo o el PITR de Neon** (primero a una rama nueva para verificar; ver `docs/runbook-kevin.md` §12 y `docs/despliegue.md` §7). No se escriben scripts de reversa nuevos.
 
 ## Antes de aplicar en un entorno con datos
 1. Respaldo completo de la base (Neon: snapshot/rama) y comprobar que se puede restaurar.
@@ -12,8 +29,8 @@ Cada una tiene su rollback manual en `prisma/rollback/<migración>.down.sql` (`p
 4. `npx prisma migrate deploy` (nunca `migrate reset`). Después `npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script` debe imprimir una migración vacía.
 5. La migración `portal` toma `LOCK TABLE citas IN SHARE ROW EXCLUSIVE MODE` (bloquea escrituras de citas unos segundos, `lock_timeout` 10 s) **antes de cualquier DDL**; aplicarla fuera del horario de la clínica.
 
-## Rollback (DESTRUCTIVO: borra datos del lanzamiento; solo con autorización y respaldo)
-Orden obligatorio, de la más reciente a la más antigua: **portal → plan_cuenta → historia_clinica → perfil_archivos** (`plan_enums` no se revierte).
+## Rollback manual de las migraciones del lanzamiento (DESTRUCTIVO: borra datos; solo con autorización y respaldo)
+Solo aplica a las cuatro con script (8, 9, 11 y 12). Orden obligatorio, de la más reciente a la más antigua: **portal → plan_cuenta → historia_clinica → perfil_archivos** (`plan_enums` no se revierte).
 
 ```bash
 for m in 20261218000400_portal 20261218000300_plan_cuenta 20261218000100_historia_clinica 20261218000000_perfil_archivos; do

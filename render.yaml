@@ -58,5 +58,34 @@ services:
         sync: false
       - key: DATOS_PERSONALES_KEY
         sync: false
-      # Variables de la integración con Google: se declaran aquí (sync: false) cuando esa
-      # funcionalidad se fusione a main, junto con su entrada en .env.example y env.validation.ts.
+      # --- Opcionales (los nombres coinciden con validateEnv; sin valor aquí) ---
+      # Render pide valor de las `sync: false` solo al CREAR el servicio y las ignora en sincronizaciones
+      # posteriores (no borra las que ya existan). Una opcional con valor vacío o solo espacios se trata
+      # como no definida (validateEnv). Detalle y reglas «todo o nada»: docs/despliegue.md §2 y .env.example.
+      # Archivos (Cloudflare R2): las cuatro o ninguna.
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      # Correo (SMTP): sin ellas la API usa el adaptador nulo.
+      - key: CORREO_SMTP_URL
+        sync: false
+      - key: CORREO_REMITENTE
+        sync: false
+      # Importación desde Google Calendar: si defines GOOGLE_CLIENT_ID, las otras cuatro son obligatorias.
+      # GOOGLE_TOKEN_KEY es base64 de 32 bytes (openssl rand -base64 32), distinta de las demás claves.
+      # GOOGLE_TOKEN_KEY_ANTERIOR solo existe durante una rotación (no se declara aquí).
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: GOOGLE_RETORNO_WEB
+        sync: false
+      - key: GOOGLE_TOKEN_KEY
+        sync: false

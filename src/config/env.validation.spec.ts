@@ -1,6 +1,13 @@
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
-import { validateEnv } from './env.validation';
+import { Test } from '@nestjs/testing';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { getMetadataStorage } from 'class-validator';
+import {
+  EnvironmentVariables,
+  OPCIONALES,
+  validateEnv,
+} from './env.validation';
 
 const b64 = (n: number) => randomBytes(n).toString('base64');
 const base = () => ({
@@ -94,12 +101,18 @@ describe('validateEnv', () => {
       NODE_ENV: 'production',
       ORIGEN_SECRETO: b64(32),
       TRUST_PROXY: '2',
+      CORS_ORIGINS: 'https://app.dentapp.gt',
     });
     expect(env.COOKIE_SECURE).toBe(true);
   });
 
   it('TRUST_PROXY: en producción debe estar definido de forma explícita (0 incluido); fuera, 0 por defecto', () => {
-    const prod = { ...base(), NODE_ENV: 'production', ORIGEN_SECRETO: b64(32) };
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      ORIGEN_SECRETO: b64(32),
+      CORS_ORIGINS: 'https://app.dentapp.gt',
+    };
     expect(() => validateEnv(prod)).toThrow('TRUST_PROXY');
     expect(() => validateEnv({ ...prod, TRUST_PROXY: '' })).toThrow(
       'TRUST_PROXY',
@@ -233,7 +246,12 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
   });
 
   it('ORIGEN_SECRETO: obligatorio (mín. 32 caracteres) solo en producción; admite varios para rotar', () => {
-    const prod = { ...base(), NODE_ENV: 'production', TRUST_PROXY: '2' };
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      TRUST_PROXY: '2',
+      CORS_ORIGINS: 'https://app.dentapp.gt',
+    };
     expect(() => validateEnv(prod)).toThrow('ORIGEN_SECRETO');
     expect(() => validateEnv({ ...prod, ORIGEN_SECRETO: 'corto' })).toThrow(
       'ORIGEN_SECRETO',
@@ -247,7 +265,12 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
   });
 
   it('ORIGEN_SECRETO: ignora vacíos y exige que TODOS los valores tengan ≥ 32 caracteres', () => {
-    const prod = { ...base(), NODE_ENV: 'production', TRUST_PROXY: '2' };
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      TRUST_PROXY: '2',
+      CORS_ORIGINS: 'https://app.dentapp.gt',
+    };
     const largo = b64(32);
     expect(() =>
       validateEnv({ ...prod, ORIGEN_SECRETO: `${largo},corto` }),
@@ -258,6 +281,211 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     expect(() => validateEnv({ ...prod, ORIGEN_SECRETO: ' , ' })).toThrow(
       'ORIGEN_SECRETO',
     );
+  });
+
+  it('opcionales vacías o solo espacios = ausentes (R2_*, CORREO_*, GOOGLE_*); las obligatorias vacías siguen fallando', () => {
+    const vacias = {
+      R2_ACCOUNT_ID: '',
+      R2_ACCESS_KEY_ID: '  ',
+      R2_SECRET_ACCESS_KEY: '',
+      R2_BUCKET: ' ',
+      CORREO_SMTP_URL: '',
+      CORREO_REMITENTE: '   ',
+      GOOGLE_CLIENT_ID: '',
+      GOOGLE_CLIENT_SECRET: '',
+      GOOGLE_REDIRECT_URI: '',
+      GOOGLE_RETORNO_WEB: '',
+      GOOGLE_TOKEN_KEY: '',
+      GOOGLE_TOKEN_KEY_ANTERIOR: ' ',
+    };
+    const env = validateEnv({ ...base(), ...vacias });
+    expect(env.R2_BUCKET).toBeUndefined();
+    expect(env.CORREO_SMTP_URL).toBeUndefined();
+    expect(env.GOOGLE_TOKEN_KEY).toBeUndefined();
+    expect(env.GOOGLE_TOKEN_KEY_ANTERIOR).toBeUndefined();
+    // No se muta el objeto de entrada.
+    expect(vacias.R2_ACCOUNT_ID).toBe('');
+    // Obligatorias vacías: fail secure.
+    for (const c of [
+      'DATABASE_URL',
+      'JWT_SECRET',
+      'MFA_ENCRYPTION_KEY',
+      'SYNC_TOKEN_SECRET',
+      'JWT_PORTAL_SECRET',
+      'DPI_HMAC_KEY',
+      'DATOS_PERSONALES_KEY',
+    ]) {
+      expect(() => validateEnv({ ...base(), [c]: '' })).toThrow(c);
+    }
+    expect(() => validateEnv({ ...base(), CORS_METHODS: '' })).toThrow(
+      'CORS_METHODS',
+    );
+  });
+
+  it('grupos con opcionales vacías: R2 parcial sigue fallando; Google con ID y el resto vacío falla; un valor real se respeta', () => {
+    expect(() =>
+      validateEnv({
+        ...base(),
+        R2_ACCOUNT_ID: 'a',
+        R2_ACCESS_KEY_ID: '',
+        R2_SECRET_ACCESS_KEY: '',
+        R2_BUCKET: '',
+      }),
+    ).toThrow('R2_*');
+    expect(
+      validateEnv({
+        ...base(),
+        R2_ACCOUNT_ID: 'a',
+        R2_ACCESS_KEY_ID: 'b',
+        R2_SECRET_ACCESS_KEY: 'c',
+        R2_BUCKET: 'd',
+      }).R2_BUCKET,
+    ).toBe('d');
+    expect(() =>
+      validateEnv({
+        ...base(),
+        GOOGLE_CLIENT_ID: 'x.apps.googleusercontent.com',
+        GOOGLE_CLIENT_SECRET: '',
+        GOOGLE_REDIRECT_URI: '',
+        GOOGLE_RETORNO_WEB: '',
+        GOOGLE_TOKEN_KEY: '',
+      }),
+    ).toThrow('GOOGLE_CLIENT_SECRET');
+  });
+
+  it('OPCIONALES coincide con los campos @IsOptional de la clase (si añades una opcional, inclúyela)', () => {
+    const conIsOptional = getMetadataStorage()
+      .getTargetValidationMetadatas(EnvironmentVariables, '', false, false)
+      .filter((m) => m.type === 'conditionalValidation')
+      .map((m) => m.propertyName)
+      .sort();
+    expect([...OPCIONALES].sort()).toEqual(conIsOptional);
+  });
+
+  it('una opcional en blanco también desaparece de process.env: ConfigService.get no la ve', async () => {
+    const guardado = { ...process.env };
+    try {
+      Object.assign(process.env, base(), {
+        R2_ACCOUNT_ID: '  ',
+        GOOGLE_CLIENT_ID: ' ',
+        CORREO_REMITENTE: '',
+      });
+      const modulo = await Test.createTestingModule({
+        imports: [
+          ConfigModule.forRoot({ ignoreEnvFile: true, validate: validateEnv }),
+        ],
+      }).compile();
+      const config = modulo.get(ConfigService);
+      expect(config.get('R2_ACCOUNT_ID')).toBeUndefined();
+      expect(config.get('GOOGLE_CLIENT_ID')).toBeUndefined();
+      expect(config.get('CORREO_REMITENTE')).toBeUndefined();
+      expect(process.env.R2_ACCOUNT_ID).toBeUndefined();
+    } finally {
+      for (const k of Object.keys(process.env)) {
+        if (!(k in guardado)) delete process.env[k];
+      }
+      Object.assign(process.env, guardado);
+    }
+  });
+
+  it('una opcional con valor real en process.env no se borra aunque el objeto validado venga en blanco', () => {
+    const guardado = process.env.R2_BUCKET;
+    try {
+      process.env.R2_BUCKET = 'real';
+      validateEnv({ ...base(), R2_BUCKET: '' });
+      expect(process.env.R2_BUCKET).toBe('real');
+    } finally {
+      if (guardado === undefined) delete process.env.R2_BUCKET;
+      else process.env.R2_BUCKET = guardado;
+    }
+  });
+
+  it('CORS_ORIGINS en producción: cada origen debe ser exactamente su origin (sin barra final, ruta ni vacío)', () => {
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      ORIGEN_SECRETO: b64(32),
+      TRUST_PROXY: '2',
+    };
+    for (const malo of [
+      'https://app.dentapp.gt/',
+      'https://app.dentapp.gt/portal',
+      'https://',
+      'https://app.dentapp.gt?x=1',
+      'https://app.dentapp.gt,https://',
+      'https://app.dentapp.gt/,https://otro.dentapp.gt',
+    ]) {
+      expect(() => validateEnv({ ...prod, CORS_ORIGINS: malo })).toThrow(
+        'CORS_ORIGINS',
+      );
+    }
+    expect(() =>
+      validateEnv({
+        ...prod,
+        CORS_ORIGINS: 'https://app.dentapp.gt,https://admin.dentapp.gt:8443',
+      }),
+    ).not.toThrow();
+  });
+
+  it('DATABASE_URL debe empezar por postgres:// o postgresql://', () => {
+    for (const malo of [
+      'mysql://u:p@h/db',
+      'u:p@h/db',
+      'postgresql://',
+      'postgresql:// x',
+    ]) {
+      expect(() => validateEnv({ ...base(), DATABASE_URL: malo })).toThrow(
+        'DATABASE_URL',
+      );
+    }
+    for (const bueno of [
+      'postgres://u:p@h/db',
+      'postgresql://u:p@h:5433/db?schema=public&sslmode=verify-full',
+    ]) {
+      expect(() =>
+        validateEnv({ ...base(), DATABASE_URL: bueno }),
+      ).not.toThrow();
+    }
+  });
+
+  it('CORS_ORIGINS en producción: obligatorio, cada origen con https:// y sin comodín; en desarrollo sigue igual', () => {
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      ORIGEN_SECRETO: b64(32),
+      TRUST_PROXY: '2',
+    };
+    expect(() => validateEnv(prod)).toThrow('CORS_ORIGINS');
+    expect(() => validateEnv({ ...prod, CORS_ORIGINS: ' , ' })).toThrow(
+      'CORS_ORIGINS',
+    );
+    expect(() =>
+      validateEnv({ ...prod, CORS_ORIGINS: 'http://app.dentapp.gt' }),
+    ).toThrow('CORS_ORIGINS');
+    expect(() =>
+      validateEnv({
+        ...prod,
+        CORS_ORIGINS: 'https://app.dentapp.gt,http://otro.dentapp.gt',
+      }),
+    ).toThrow('CORS_ORIGINS');
+    expect(() => validateEnv({ ...prod, CORS_ORIGINS: '*' })).toThrow(
+      'CORS_ORIGINS',
+    );
+    expect(
+      validateEnv({ ...prod, CORS_ORIGINS: 'https://app.dentapp.gt' })
+        .CORS_ORIGINS,
+    ).toBe('https://app.dentapp.gt');
+    expect(() =>
+      validateEnv({
+        ...prod,
+        CORS_ORIGINS: 'https://app.dentapp.gt, https://admin.dentapp.gt',
+      }),
+    ).not.toThrow();
+    // Fuera de producción no cambia: vacío y http://localhost siguen siendo válidos.
+    expect(() => validateEnv(base())).not.toThrow();
+    expect(() =>
+      validateEnv({ ...base(), CORS_ORIGINS: 'http://localhost:8080' }),
+    ).not.toThrow();
   });
 });
 

@@ -6,6 +6,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
   validateSync,
@@ -54,7 +55,7 @@ const aBooleano = ({
 };
 
 /** Variables de entorno obligatorias. La app no arranca si falta alguna. */
-class EnvironmentVariables {
+export class EnvironmentVariables {
   @IsIn(['development', 'test', 'production'])
   NODE_ENV: string = 'development';
 
@@ -65,6 +66,7 @@ class EnvironmentVariables {
 
   @IsString()
   @IsNotEmpty()
+  @Matches(/^postgres(ql)?:\/\/\S+$/)
   DATABASE_URL!: string;
 
   @IsString()
@@ -325,7 +327,51 @@ class EnvironmentVariables {
   TAREAS_INTERVALO_MS: number = 300000;
 }
 
-export function validateEnv(config: Record<string, unknown>) {
+/**
+ * Variables OPCIONALES (las que llevan `@IsOptional()` arriba). Un valor vacío o solo de espacios
+ * (p. ej. una variable de Render creada sin valor) equivale a no definirla: se descarta de la copia
+ * validada y de `process.env` (`ConfigService.get` cae a `process.env`, y un "  " allí haría creer
+ * que la función está configurada). Las obligatorias no están aquí: vacías siguen fallando (fail
+ * secure). Una prueba exige que esta lista coincida con los campos `@IsOptional()` de la clase.
+ */
+export const OPCIONALES = [
+  'R2_ACCOUNT_ID',
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'R2_BUCKET',
+  'CORREO_SMTP_URL',
+  'CORREO_REMITENTE',
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
+  'GOOGLE_REDIRECT_URI',
+  'GOOGLE_RETORNO_WEB',
+  'GOOGLE_TOKEN_KEY',
+  'GOOGLE_TOKEN_KEY_ANTERIOR',
+] as const;
+
+/** `https://host[:puerto]` exacto: la URL analizada debe coincidir con su propio `origin`. */
+function esOrigenHttps(valor: string): boolean {
+  try {
+    const url = new URL(valor);
+    return url.protocol === 'https:' && url.origin === valor;
+  } catch {
+    return false;
+  }
+}
+
+export function validateEnv(entrada: Record<string, unknown>) {
+  const config = { ...entrada };
+  for (const clave of OPCIONALES) {
+    const valor = config[clave];
+    if (typeof valor === 'string' && valor.trim() === '') {
+      delete config[clave];
+      // Solo si en process.env también está en blanco: nunca se borra un valor real.
+      const delEntorno = process.env[clave];
+      if (delEntorno !== undefined && delEntorno.trim() === '') {
+        delete process.env[clave];
+      }
+    }
+  }
   const validated = plainToInstance(EnvironmentVariables, config, {
     enableImplicitConversion: true,
   });
@@ -345,6 +391,16 @@ export function validateEnv(config: Record<string, unknown>) {
     ) {
       propiedades.push(
         'TRUST_PROXY (obligatorio y explícito en producción: saltos de proxy de confianza)',
+      );
+    }
+    // Sin orígenes la web quedaría bloqueada por CORS sin aviso: en producción es obligatorio y cada
+    // origen debe ser https:// (el comodín ya se rechaza más abajo).
+    const origenes = validated.CORS_ORIGINS.split(',')
+      .map((o) => o.trim())
+      .filter(Boolean);
+    if (origenes.length === 0 || origenes.some((o) => !esOrigenHttps(o))) {
+      propiedades.push(
+        'CORS_ORIGINS (obligatorio en producción; cada origen https://host[:puerto], sin barra final ni ruta)',
       );
     }
     // Se descartan los vacíos (p. ej. "a,,b" o "a,") y TODOS los valores deben tener ≥ 32 caracteres.
