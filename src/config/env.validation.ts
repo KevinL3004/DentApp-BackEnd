@@ -347,6 +347,19 @@ export function validateEnv(config: Record<string, unknown>) {
         'TRUST_PROXY (obligatorio y explícito en producción: saltos de proxy de confianza)',
       );
     }
+    // Sin orígenes la web quedaría bloqueada por CORS sin aviso: en producción es obligatorio y cada
+    // origen debe ser https:// (el comodín ya se rechaza más abajo).
+    const origenes = validated.CORS_ORIGINS.split(',')
+      .map((o) => o.trim())
+      .filter(Boolean);
+    if (
+      origenes.length === 0 ||
+      origenes.some((o) => !o.startsWith('https://'))
+    ) {
+      propiedades.push(
+        'CORS_ORIGINS (obligatorio en producción; cada origen debe empezar por https://)',
+      );
+    }
     // Se descartan los vacíos (p. ej. "a,,b" o "a,") y TODOS los valores deben tener ≥ 32 caracteres.
     const secretos = validated.ORIGEN_SECRETO.split(',')
       .map((v) => v.trim())

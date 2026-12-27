@@ -6,7 +6,7 @@ Quién hace qué: **nadie más despliega ni toca los paneles de Neon, Render, Cl
 
 Estado al escribirlo (2026-12-26): **nada está desplegado**. Los nombres de menús de los paneles cambian con frecuencia; si no encuentras un botón, busca por el nombre en negrita del paso. Lo que dice «esperado» se dedujo del código y de la documentación de cada proveedor, pero **no se probó contra los servicios reales** (ver «Qué se verificó» al final).
 
-Documentos relacionados (más detalle técnico): `docs/despliegue.md` (diseño, roles, rotación de secretos, respaldos), `docs/runbook-lanzamiento.md` (migraciones del lanzamiento y su rollback), `docs/runbook-agenda.md` (restaurar y época de sincronización, Google). Del móvil: `DentApp-Mobile/docs/play-store.md`.
+Documentos relacionados (más detalle técnico): `docs/despliegue.md` (diseño, roles, rotación de secretos, respaldos), `docs/runbook-lanzamiento.md` (migraciones del lanzamiento y su rollback), `docs/runbook-agenda.md` (restaurar y época de sincronización, Google). Del móvil: `DentApp-Mobil/docs/play-store.md`.
 
 Reglas de oro:
 - **Nunca pegues un secreto** (contraseñas, claves, cadenas de conexión) en un chat, correo, issue ni archivo del repositorio. Solo en tu gestor de contraseñas y en el campo del panel donde se usa.
@@ -25,7 +25,7 @@ Reglas de oro:
 - [ ] Qué clínica será la primera (nombre, y los datos del primer doctor: nombre, correo, número de colegiado).
 
 ### 0.2 Cuentas (todas con MFA)
-- [ ] GitHub (`KevinL3004`, repos `DentApp-BackEnd`, `DentApp-FrontEnd`, `DentApp-Mobil`).
+- [ ] GitHub (`KevinL3004`, repos `DentApp-BackEnd`, `DentApp-FrontEnd`, `DentApp-Mobil`). **Nombre del repo móvil: `DentApp-Mobil`** en toda esta documentación; solo la carpeta local de tu Mac se llama `DentApp-Mobile` (es el mismo proyecto).
 - [ ] Neon (neon.com), Render (render.com), Cloudflare (cloudflare.com): crea cada cuenta con tu correo y conecta Render a GitHub dando acceso **solo** a los repos de DentApp.
 - [ ] Google Play Console (play.google.com/console): pago único de **USD 25**. Elige cuenta **personal** u **organización** (ver §13).
 - [ ] Un **gestor de contraseñas** (1Password, Bitwarden, etc.) con una entrada por secreto (§1). Es el único lugar donde viven los secretos.
@@ -41,7 +41,7 @@ Reglas de oro:
 - [ ] **Texto de la política de privacidad** y **texto de los términos de uso** (los redacta tú o un abogado; tratan datos de salud, DPI y comprobantes de pago). Deben decir como mínimo: qué datos se recogen, para qué, dónde se guardan, con quién se comparten, cuánto tiempo se conservan, cómo pedir acceso/corrección/borrado y un contacto. **Hoy la web no tiene páginas para estos textos** (ver «Pendientes para el equipo» §P-5): Play exige una **URL pública** de la política; hasta que el equipo agregue la página, puedes publicarla en cualquier página web pública (no un PDF) y usar esa URL.
 - [ ] **Ícono** 512×512 PNG (el de la app es provisional) y **gráfico de funciones** 1024×500.
 - [ ] **Capturas** de teléfono (2 a 8, PNG/JPG) con **datos ficticios**, nunca de pacientes reales.
-- [ ] **Descripción corta** (máx. 80 caracteres) y **descripción completa** (hay un borrador en `DentApp-Mobile/docs/play-store.md` §5).
+- [ ] **Descripción corta** (máx. 80 caracteres) y **descripción completa** (hay un borrador en `DentApp-Mobil/docs/play-store.md` §5).
 - [ ] **Un teléfono Android real de 64 bits** (con huella o PIN) para la prueba de humo del `.aab` (§13.5) y la prueba interna.
 - [ ] Si tu cuenta de Play es **personal** (creada después del 13/11/2023): **12 personas** con cuenta Google para la prueba cerrada de **14 días seguidos**. Verifica el requisito vigente en Play Console antes de empezar.
 
@@ -185,13 +185,13 @@ Dónde: panel del proyecto → botón **Connect** → elige rama `production`, b
 - **Cadena POOLED** (host `ep-xxxx-pooler.<región>.aws.neon.tech`): para la API. **No** copies la del propietario: arma la de la app con el rol `dentapp_app`:
 
 ```
-postgresql://dentapp_app:<CONTRASENA_ROL_dentapp_app>@ep-xxxx-pooler.<región>.aws.neon.tech/neondb?sslmode=require
+postgresql://dentapp_app:<CONTRASENA_ROL_dentapp_app>@ep-xxxx-pooler.<región>.aws.neon.tech/neondb?sslmode=verify-full
 ```
 
-Reglas: usa el host de **Connect** con `-pooler`, tu base (`neondb`) y `?sslmode=require`. Si Neon añade `&channel_binding=require`, **quítalo** (el cliente de la API no lo usa). La contraseña va en hexadecimal (§1) para no tener que codificar caracteres especiales.
+Reglas: usa el host de **Connect** con `-pooler`, tu base (`neondb`) y, **para la API, `?sslmode=verify-full`** (Neon te muestra `require`: cámbialo a mano; `verify-full` valida el certificado y el nombre del host y funciona con los certificados públicos de Neon; con `require` el cliente `pg` emite un aviso de seguridad y su próxima versión mayor cambiará su significado a uno más débil). Si Neon añade `&channel_binding=require`, **quítalo** (el cliente de la API lo ignora). La cadena **directa** del propietario (migraciones, §6) y la de respaldos se dejan con `?sslmode=require` hasta que se pruebe `verify-full` con `prisma migrate deploy` contra un Neon real. El código de la API no fuerza ningún `sslmode`: se usa el de la cadena. La contraseña va en hexadecimal (§1) para no tener que codificar caracteres especiales.
 Para respaldos, la cadena directa del rol `dentapp_respaldo` es la misma forma con host **sin** `-pooler`.
 
-Comprobar: en el SQL Editor no se puede probar la cadena; se prueba al arrancar la API (§5) y al migrar (§6). Si luego la API muestra «password authentication failed», revisa la contraseña y que el rol exista; «SSL» o «certificate»: revisa que sea `sslmode=require` y el host correcto. *No verificado contra un Neon real* (la API usa `pg` 8.23, que con `sslmode=require` trata la conexión como `verify-full` y emite un aviso en el log; funciona con los certificados públicos de Neon).
+Comprobar: en el SQL Editor no se puede probar la cadena; se prueba al arrancar la API (§5) y al migrar (§6). Si luego la API muestra «password authentication failed», revisa la contraseña y que el rol exista; «SSL» o «certificate»: revisa que sea `sslmode=verify-full` y que el host sea el de Neon (si falla solo con `verify-full`, vuelve a `require` y avísanos). *No verificado contra un Neon real* (con `pg` 8.23, `sslmode=require` ya se trata como `verify-full` y emite un aviso en el log; por eso se fija `verify-full` de forma explícita).
 
 ---
 
@@ -232,7 +232,7 @@ Render te pedirá los valores de las variables marcadas `sync: false`. Pégalos 
 |---|---|---|
 | `DATABASE_URL` | cadena **pooled** del rol `dentapp_app` (§3.4) | sí |
 | `ORIGEN_SECRETO` | el de §1 (≥ 32 caracteres; sin comas; la coma separa varios valores para rotar) | sí |
-| `CORS_ORIGINS` | `https://app.<DOMINIO>` (un solo origen, sin `/` al final, sin comodín) | no |
+| `CORS_ORIGINS` | `https://app.<DOMINIO>` (un solo origen, sin `/` al final, sin comodín; **obligatorio en producción y debe empezar por `https://`**: la API no arranca si falta o usa `http://`) | no |
 | `JWT_SECRET` | §1 | sí |
 | `SYNC_TOKEN_SECRET` | §1 | sí |
 | `MFA_ENCRYPTION_KEY` | §1 (32 bytes exactos) | sí |
@@ -244,18 +244,20 @@ Ya vienen fijas en `render.yaml` (no las toques): `NODE_ENV=production`, `COOKIE
 
 Esas son **todas** las variables que `validateEnv` (`src/config/env.validation.ts`) exige en producción sin valor por defecto: `DATABASE_URL`, `JWT_SECRET`, `SYNC_TOKEN_SECRET`, `MFA_ENCRYPTION_KEY`, `JWT_PORTAL_SECRET`, `DPI_HMAC_KEY`, `DATOS_PERSONALES_KEY`, más `TRUST_PROXY`, `ORIGEN_SECRETO` y `COOKIE_SECURE=true` (obligatorias solo en producción). Todas las demás tienen valor por defecto razonable (`THROTTLE_*`, `LOGIN_*`, `PORTAL_*`, `PAGO_MONTO_MAXIMO`…) y no hace falta tocarlas.
 
-Reglas que la API comprueba al arrancar y que verías como error «Configuración inválida: …» en el log (solo nombra variables, nunca valores): las claves deben ser base64 y **todas distintas entre sí** (se comparan por sus bytes); `CORS_*` no admite `*`; `ORIGEN_SECRETO` ≥ 32 caracteres cada valor.
+Reglas que la API comprueba al arrancar y que verías como error «Configuración inválida: …» en el log (solo nombra variables, nunca valores): las claves deben ser base64 y **todas distintas entre sí** (se comparan por sus bytes); `CORS_*` no admite `*`; `CORS_ORIGINS` es obligatorio y cada origen debe empezar por `https://`; `ORIGEN_SECRETO` ≥ 32 caracteres cada valor.
 
-Después de crear: **Apply**. Render hará un primer despliegue automático al crear el servicio; **puede fallar o mostrar errores** porque la base aún no tiene tablas. No es un problema: el despliegue real lo hace el workflow en §6.
+Además de esas 9, el Blueprint pedirá otras 11 variables `sync: false` **opcionales** (R2, correo y Google: §5.2). Si aún no las tienes, déjalas sin valor; **una variable opcional con valor vacío hace fallar el arranque** (`R2_*`, `CORREO_*`, `GOOGLE_TOKEN_KEY`), así que si tras crear el servicio alguna aparece en *Environment* con valor vacío, **bórrala** (papelera) antes del primer arranque. Más tarde se añaden a mano.
 
-### 5.2 Variables opcionales (añádelas en Environment del servicio, no están en `render.yaml`)
-Dónde: Render → `dentapp-api` → **Environment** → *Add Environment Variable*.
+Después de crear: **Apply**. Render hará un primer despliegue automático al crear el servicio, antes de la primera migración (la base aún no tiene tablas). **Comportamiento verificado en local (P-12)**: con una base vacía y `TAREAS_WORKER_ACTIVO=true` la API **arranca igual** y `/api/v1/health` responde 200; el worker de tareas solo registra `ERROR [TareasWorker] tick: PrismaClientKnownRequestError` en cada ciclo (cada 5 min por defecto) y **no tumba el proceso**. Esos errores en los *Logs* son esperables hasta §6 y desaparecen tras la primera migración. No es un problema: el despliegue real lo hace el workflow en §6.
+
+### 5.2 Variables opcionales (declaradas en `render.yaml` con `sync: false`)
+Dónde: se piden al crear el Blueprint (§5.1); si no las tenías entonces, añádelas después en Render → `dentapp-api` → **Environment** → *Add Environment Variable* (Render solo pide los valores `sync: false` al crear el servicio, y las sincronizaciones posteriores del Blueprint **conservan** las variables que ya existen).
 - **Archivos (R2)**: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (de §4.2). Recomendado desde el día 1 (el portal usa comprobantes de pago). Opcional `ARCHIVOS_URL_TTL_S=300` (30–900).
 - **Correo** (opcional; sin él, el adaptador nulo no envía y todo funciona): `CORREO_SMTP_URL` (`smtps://usuario:clave@host:465`) y `CORREO_REMITENTE`.
 - **Importación de Google Calendar** (opcional; déjala para después): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://api.<DOMINIO>/api/v1/agenda/google/callback`, `GOOGLE_RETORNO_WEB=https://app.<DOMINIO>/administracion/agenda/google`, `GOOGLE_TOKEN_KEY` (`openssl rand -base64 32`, **distinta** de las demás). Es todo o nada: si pones `GOOGLE_CLIENT_ID`, el resto es obligatorio. Pasos en la consola de Google: `docs/runbook-agenda.md` §4.1.
 - **Calibración** (no necesarias): `PORTAL_TERMINOS_VERSION` y `PORTAL_PRIVACIDAD_VERSION` (por defecto `1`; si las subes, la web y el móvil deben coincidir, ver §P-6), `TAREAS_WORKER_ACTIVO` (por defecto `true`: déjalo así, es el proceso que vence solicitudes y purga archivos; usa **una sola** instancia de la API).
 
-Comprobar: Render → `dentapp-api` → **Environment** lista las 9 variables `sync: false` más las fijas; ninguna con el valor visible en el repo. Si te equivocas en una: edítala y haz **Manual Deploy → Deploy latest commit**; la API relee el entorno al arrancar.
+Comprobar: Render → `dentapp-api` → **Environment** lista las 9 variables `sync: false` obligatorias, las opcionales que ya hayas cargado (ninguna con valor vacío) y las fijas; ninguna con el valor visible en el repo. Si te equivocas en una: edítala y haz **Manual Deploy → Deploy latest commit**; la API relee el entorno al arrancar.
 
 ### 5.3 Dominio de la API y deploy hook
 1. Render → `dentapp-api` → **Settings → Custom Domains → Add**: `api.<DOMINIO>`. Render muestra el destino CNAME (esperado: `dentapp-api.onrender.com`).
@@ -454,7 +456,7 @@ Comprobar: el workflow termina en verde; el bucket muestra el objeto del día (c
 
 ## 13. Android / Google Play
 
-El detalle técnico y las decisiones están en `DentApp-Mobile/docs/play-store.md`; aquí está el orden de ejecución. **iOS no va.** `applicationId`: **`com.dentapp.app`** (definitivo: no se puede cambiar después de la primera subida).
+El detalle técnico y las decisiones están en `DentApp-Mobil/docs/play-store.md`; aquí está el orden de ejecución. **iOS no va.** `applicationId`: **`com.dentapp.app`** (definitivo: no se puede cambiar después de la primera subida).
 
 ### 13.1 Cuenta de Play Console
 Dónde: play.google.com/console → crear cuenta de desarrollador (USD 25), verificar identidad (documento y teléfono). **Personal** (exige la prueba cerrada de 12 testers × 14 días antes de producción) u **organización** (verificación D-U-N-S, sin esa prueba). Comprobar: la consola te deja crear apps. Si la verificación se atasca: contacta al soporte de Play desde la consola.
@@ -464,7 +466,7 @@ En tu Mac:
 ```bash
 keytool -genkeypair -v -storetype PKCS12 -keystore dentapp-upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
 ```
-Te pide una contraseña (con PKCS12 la contraseña de la llave es la misma que la del almacén). Guarda `dentapp-upload.jks` y su contraseña en el gestor **más** una copia cifrada en otro lugar físico. Nunca dentro de `DentApp-Mobile`/`DentApp-Mobil` (el `.gitignore` ya excluye `*.jks`, pero no confíes solo en eso). Es una llave **de subida**: Google guarda la de firma definitiva (*Play App Signing*) y, si pierdes la de subida, Play permite reemplazarla (con soporte, es lento).
+Te pide una contraseña (con PKCS12 la contraseña de la llave es la misma que la del almacén). Guarda `dentapp-upload.jks` y su contraseña en el gestor **más** una copia cifrada en otro lugar físico. Nunca dentro de la carpeta del proyecto móvil (`DentApp-Mobil`; localmente `DentApp-Mobile`) (el `.gitignore` ya excluye `*.jks`, pero no confíes solo en eso). Es una llave **de subida**: Google guarda la de firma definitiva (*Play App Signing*) y, si pierdes la de subida, Play permite reemplazarla (con soporte, es lento).
 Comprobar: `keytool -list -keystore dentapp-upload.jks` muestra el alias `upload`.
 
 ### 13.3 Construir el `.aab` firmado (recomendado: GitHub Actions)
@@ -548,30 +550,32 @@ Si cualquier línea falla y no está claro por qué, **no des acceso a pacientes
 | **Despliegue malo** (la API no arranca o falla algo nuevo) | Render → `dentapp-api` → **Deploys** → un despliegue anterior bueno → **Rollback**. Revierte solo el código, no la base. Las migraciones son aditivas (expandir/contraer), así que el código anterior sigue funcionando con el esquema nuevo. Como `autoDeployTrigger: off`, Render no vuelve a desplegar solo; no relances el workflow hasta corregir el commit. |
 | **Migración fallida** | El workflow se detiene antes de llamar al hook: no se despliega nada nuevo y la versión anterior sigue sirviendo. Lee el error, corrige con una **migración nueva** (nunca se edita una ya aplicada) y vuelve a lanzar. |
 | **Datos borrados o corrompidos** | Neon → Branches → **Restore** al instante anterior al problema: **primero a una rama nueva** para comprobar; luego, si es correcto, sobre `production` (o cambia `DATABASE_URL` a la rama restaurada y actualiza `DATABASE_URL_MIGRACIONES` y `DATABASE_URL_RESPALDO`). **Obligatorio después** (porque los móviles quedarían con cursores adelantados): en la Shell de Render `node dist/cli/nueva-epoca-sync.js --todas` y comprueba `GET /api/v1/sync/cambios` con un cursor viejo → 409 (`docs/runbook-agenda.md` §1). Antes de restaurar sobre producción haz un `pg_dump` del estado actual. |
-| **Revertir una migración del lanzamiento** | **DESTRUCTIVO** (borra datos): solo con respaldo y con tu autorización explícita; sigue `docs/runbook-lanzamiento.md` (orden inverso, scripts en `prisma/rollback/`). Preferible siempre restaurar el respaldo. |
+| **Revertir una migración del lanzamiento** | **DESTRUCTIVO** (borra datos): solo con respaldo y con tu autorización explícita; sigue `docs/runbook-lanzamiento.md` (orden inverso, scripts en `prisma/rollback/`). **Solo 4 de las 13 migraciones tienen script** (`perfil_archivos`, `historia_clinica`, `plan_cuenta`, `portal`); para todas las demás el rollback es **restaurar el respaldo o el PITR de Neon**. Preferible siempre restaurar. |
 | **Secreto filtrado** | Rota el secreto afectado de inmediato (`docs/despliegue.md` §2.2); si pudo ser `dentapp_app` o `JWT_SECRET`, revoca todas las sesiones con el SQL de esa tabla y revisa la bitácora (`auditoria`); si pudo ser el propietario, rótalo y revisa `_prisma_migrations` y permisos. |
 | **Emergencia general** | Render → `dentapp-api` → **Suspend** (la API deja de responder) mientras investigas; o en Cloudflare, una regla WAF que bloquee `api.<DOMINIO>`. |
 | **Android** | En Play Console, *Halt rollout* si hay un lanzamiento por etapas, y publica una versión nueva con `versionCode` mayor. Una versión ya publicada no se «borra»; se supera con otra. |
 
 ---
 
-## 17. Pendientes para el equipo (inconsistencias encontradas; **no se corrigieron en código**)
+## 17. Pendientes para el equipo (inconsistencias encontradas)
+
+Los marcados **RESUELTO** se cerraron en el bloque L1 (2026-12-27, PR `chore/l1-config-despliegue`).
 
 Detectadas al contrastar `render.yaml`, `.env.example`, `validateEnv` y los repos de web/móvil el 2026-12-26.
 
-- **P-1 Repos públicos y protecciones.** Decisión de Kevin (2026-12-27): los tres repos quedan **públicos** (`docs/despliegue.md` §11 aún exige «repositorio privado»: actualizarlo). `production` y `respaldos` existen sin revisores ni restricción de rama y `main` no tiene protección: se configuran en §2 (revisor único, sin «Prevent self-review»; PR obligatorio con 0 aprobaciones y CI requerido). **Resuelto en este PR**: `respaldo.yml` ya no sube artefactos de Actions: cifra con age y sube a un bucket privado de R2, con imágenes fijadas por digest y falla cerrado (§12). Falta que alguien lo ejecute realmente.
-- **P-2 `render.yaml` incompleto respecto a `validateEnv`.** No declara `R2_*` ni `CORREO_*` ni `GOOGLE_*` (todas opcionales), y su último comentario («se declaran aquí cuando esa funcionalidad se fusione a main») está obsoleto: Google y archivos ya están en `main` y en `.env.example`. Hoy se agregan a mano en el Dashboard (§5.2). Verificar con Render si una sincronización posterior del Blueprint conserva las variables no declaradas; si no, declararlas con `sync: false`.
-- **P-3 `docs/despliegue.md` desactualizado.** §1.5 y el diagrama siguen describiendo el respaldo como artefacto de GitHub (ahora va a R2, §12 de este runbook) y citan `AGE_PUBLIC_KEY` sin las variables nuevas. La tabla de §2 dice que `JWT_PORTAL_SECRET` y las `R2_*` («nombres provisionales») se añaden «al fusionar»: ya existen y están confirmadas en `env.validation.ts`; el bloque SQL del rol de respaldo (§1.3) termina con las tres comillas de cierre pegadas a la última línea (falta el salto de línea). Tampoco menciona que `renderSubdomainPolicy` requiere un cambio de código/PR.
-- **P-4 `docs/runbook-lanzamiento.md`** describía «cinco migraciones»; hay 13 en `prisma/migrations` (incluye `google_importacion`, `google_paginas`, `agenda*`, y `20261225000100_cargo_anulado_por_cita`). Las migraciones sin script `.down.sql` en `prisma/rollback/` son todas menos cuatro: documentar el rollback de las demás o declarar que solo se restaura el respaldo. (Se actualizó el texto de `runbook-lanzamiento.md` para apuntar a este runbook, sin cambiar sus instrucciones.)
+- **P-1 Repos públicos y protecciones.** Decisión de Kevin (2026-12-27): los tres repos quedan **públicos** (`docs/despliegue.md` §11 ya lo refleja, ver P-3). `production` y `respaldos` existen sin revisores ni restricción de rama y `main` no tiene protección: se configuran en §2 (revisor único, sin «Prevent self-review»; PR obligatorio con 0 aprobaciones y CI requerido). **Resuelto en este PR**: `respaldo.yml` ya no sube artefactos de Actions: cifra con age y sube a un bucket privado de R2, con imágenes fijadas por digest y falla cerrado (§12). Falta que alguien lo ejecute realmente.
+- **P-2 `render.yaml` incompleto respecto a `validateEnv` — RESUELTO.** Ahora declara con `sync: false` las 11 variables opcionales `R2_*`, `CORREO_*` y `GOOGLE_*` (sin las de calibración ni `GOOGLE_TOKEN_KEY_ANTERIOR`, solo de rotación); los nombres se cruzaron con `validateEnv` y el comentario obsoleto se quitó. Render conserva las variables no declaradas en sincronizaciones posteriores y solo pide los `sync: false` al crear el servicio (documentación de Render vía Context7). Riesgo: una opcional con valor vacío hace fallar el arranque (§5.1).
+- **P-3 `docs/despliegue.md` desactualizado — RESUELTO.** Respaldo a R2 (§1.5, diagrama, §2.1, §8, §10, §11), tabla de variables real (§2), bloque SQL de §1.3 cerrado, repos públicos en §11, `renderSubdomainPolicy` como cambio de código con PR (§5 punto 7) y `sslmode` (§1.2).
+- **P-4 `docs/runbook-lanzamiento.md` — RESUELTO.** Lista las 13 migraciones y declara que, para las que no tienen `.down.sql` (todas menos cuatro), el rollback es restaurar el respaldo o el PITR de Neon; no se escribieron scripts de reversa nuevos.
 - **P-5 Web sin páginas de política de privacidad ni términos.** El registro del portal (`portal-registro.ts`) pide aceptar «los términos y el aviso de privacidad» sin enlace, y no existen rutas públicas con esos textos. Play exige una URL pública de la política enlazada también dentro de la app. Falta que el equipo agregue las páginas (el texto lo aporta Kevin).
 - **P-6 Versiones de términos/privacidad en tres sitios.** `PORTAL_TERMINOS_VERSION` / `PORTAL_PRIVACIDAD_VERSION` (backend, por defecto `1`), constantes `TERMINOS_VERSION`/`PRIVACIDAD_VERSION` en la web (`portal.constantes.ts`) y `--dart-define=PORTAL_*_VERSION` en el móvil (por defecto `1`; el workflow `android-release.yml` no los pasa). Si se sube la versión en uno, el registro responde 422 `TERMINOS_DESACTUALIZADOS`. Mantenerlos sincronizados o exponer la versión por API.
-- **P-7 `DentApp-Mobile/docs/play-store.md` §7–§9 desactualizado**: el borrador de «Seguridad de los datos» dice que solo se recogen datos de agenda y que no hay registro de pacientes; la app ya incluye el portal (datos de salud, DPI, comprobantes) y borrado de cuenta. Actualizar antes de enviar el formulario a Google.
-- **P-8 `CORS_ORIGINS` no es obligatorio en producción.** `validateEnv` lo acepta vacío (por defecto `''`); en producción eso deja a toda web bloqueada sin aviso. Convendría exigirlo (y exigir `https://`) cuando `NODE_ENV=production`.
+- **P-7 `DentApp-Mobil/docs/play-store.md` §7–§9 desactualizado**: el borrador de «Seguridad de los datos» dice que solo se recogen datos de agenda y que no hay registro de pacientes; la app ya incluye el portal (datos de salud, DPI, comprobantes) y borrado de cuenta. Actualizar antes de enviar el formulario a Google.
+- **P-8 `CORS_ORIGINS` obligatorio en producción — RESUELTO (código).** Con `NODE_ENV=production`, `validateEnv` exige `CORS_ORIGINS` y que cada origen empiece por `https://` (sin comodín); pruebas en `env.validation.spec.ts`. En desarrollo no cambia.
 - **P-9 `<DOMINIO>` escrito a mano** en `DentApp-FrontEnd/render.yaml` (`API_URL` y `connect-src` de la CSP). Un olvido en la CSP bloquea la API en el navegador sin que falle el build. Parametrizar en el build o añadir una comprobación en el CI.
-- **P-10 `sslmode=require` y `pg` 8.23.** El cliente `pg` emite un aviso de seguridad (en la próxima mayor, `require` pasará a la semántica de libpq, más débil); decidir si se fija `sslmode=verify-full` para la API (funciona con los certificados públicos de Neon; `prisma migrate deploy` conviene dejarlo en `require` hasta probarlo). Quitar `&channel_binding=require` de las cadenas de Neon.
+- **P-10 `sslmode=require` y `pg` 8.23 — RESUELTO (documentación).** §3.4 y `docs/despliegue.md` §1.2 indican `sslmode=verify-full` para la API y quitar `channel_binding=require`; las cadenas de migraciones y respaldos siguen en `require` hasta probar `verify-full` con `prisma migrate deploy`. El código no fuerza ningún `sslmode`. No verificado contra un Neon real.
 - **P-11 `TRUST_PROXY=2` sin confirmar con Render real.** Correcto según Express para cliente → Cloudflare → balanceador de Render → app; no se pudo confirmar si Render añade un salto extra (la documentación de Render consultada no lo describe). Sigue la prueba de §9; el valor final debe quedar en `render.yaml` y `CLAUDE.md`.
-- **P-12 Primer despliegue automático al crear el servicio** (Render ejecuta uno aunque `autoDeployTrigger: off`) corre antes de la primera migración; los workers de fondo (`TAREAS_WORKER_ACTIVO`, Google) pueden registrar errores por tablas inexistentes hasta §6. No se probó si el arranque lo tolera; confirmar y, si no, documentarlo o retrasar los workers.
-- **P-13 Nombre de repo móvil**: la carpeta local es `DentApp-Mobile` y el repo de GitHub es `DentApp-Mobil`; `CLAUDE.md` usa `DentApp-Mobil`. Unificar en la documentación.
+- **P-12 Primer despliegue sin tablas — RESUELTO (verificado en local).** Con una base vacía y `TAREAS_WORKER_ACTIVO=true` la API arranca, `/health` responde 200 y el worker solo registra `ERROR [TareasWorker] tick: PrismaClientKnownRequestError` en cada ciclo; no tumba el proceso. Documentado en §5.1.
+- **P-13 Nombre de repo móvil — RESUELTO.** La documentación usa `DentApp-Mobil` (nombre del repo) y aclara una vez (§0.2) que la carpeta local de Kevin es `DentApp-Mobile`.
 - **P-14 Flujo para repos privados — RESUELTO / ya no aplica** (Kevin decidió repos públicos el 2026-12-27). Solo queda como referencia si algún día se pasa a privado: quitar `workflow_run` y `environment:` de `migrar-y-desplegar.yml` y `respaldo.yml` y aplicar las migraciones a mano (§0.5).
 - **P-15 Secretos `ANDROID_*` sin environment.** `DentApp-Mobil/.github/workflows/android-release.yml` lee secretos de repositorio. Con repos públicos: crear el environment `release` (rama `main`) y añadir `environment: release` al job para que solo `main` pueda firmar.
 - **P-16 `Cache-Control: no-store` en rutas profundas de la web.** `DentApp-FrontEnd/render.yaml` lo declara solo para `/index.html` y `/config.json`; las rutas reescritas a la SPA (`/portal/entrar`, `/p/<slug>`…) pueden no heredarlo. Comprobar con el `curl` del §14 y, si falta, añadir la cabecera para esas rutas (o para `/*` salvo los `.js`/`.css` con hash).
@@ -590,5 +594,6 @@ Detectadas al contrastar `render.yaml`, `.env.example`, `validateEnv` y los repo
 - GitHub (`gh`, solo lectura): repos públicos; `production` y `respaldos` existen sin reglas ni secretos; `main` sin protección.
 - `respaldo.yml` nuevo: YAML válido (cargado con Ruby) y `bash -n` correcto en cada paso; el paso «Comprobar la configuración» se ejecutó en local: sin variables → falla listando los nombres faltantes; con `AGE_PUBLIC_KEY` sin prefijo `age1` → falla; con todo → pasa. El filtro `sed` del error de `pg_dump` oculta URL y host `*.neon.tech`. Imágenes: `postgres:16-alpine@sha256:e7642ac3…` (digest del índice multi-arquitectura leído del registro) y `amazon/aws-cli:2.44.8@sha256:907b5412…` (`aws --version` en local: 2.44.8). El resto de workflows con secretos (`migrar-y-desplegar.yml`) no usa imágenes de contenedor; el `postgres:16-alpine` de `ci.yml` es un servicio de pruebas sin secretos y no se tocó.
 - Documentación de Cloudflare R2 (herramienta de búsqueda de su documentación): los tokens permanentes de R2 son Admin Read & Write/Read only y Object Read & Write/Read only (no existe «solo escritura»); las reglas de *bucket lock* tienen prioridad sobre las de ciclo de vida. Documentación de GitHub: los *environments* de repos privados dependen del plan.
+- Bloque L1 (2026-12-27): `validateEnv` con `NODE_ENV=production` falla sin `CORS_ORIGINS`, con `http://…` o con `*`, y pasa con `https://…` (pruebas Jest); `render.yaml` cargado con `js-yaml` y cruzado con `validateEnv` (todas las `R2_*`, `CORREO_*` y `GOOGLE_*` obligatorias/opcionales declaradas; faltan solo las de calibración y rotación a propósito); P-12: API compilada arrancada contra una base vacía temporal en un PostgreSQL local de pruebas (borrada después), `/health` 200 y solo errores del worker por ciclo. Con valor `""`, `R2_*`, `CORREO_*` y `GOOGLE_TOKEN_KEY*` hacen fallar `validateEnv` (Jest temporal, borrado).
 
 **No verificado (requiere los servicios reales):** menús y nombres exactos de los paneles de Neon, Render, Cloudflare y Play Console; compatibilidad del *pooler* de Neon, del rol `dentapp_app` y del `migrate deploy` contra un Neon real; el número de saltos de proxy de Render; el comportamiento del primer despliegue sobre una base vacía; precios y límites de los planes; los workflows de GitHub no se han ejecutado; el `.aab` no se construyó ni se subió a Play; la subida real a R2 y la restauración completa con el workflow nuevo no se probaron (no hay bucket ni secretos); si el plan de GitHub deja usar revisores en repos privados; los textos legales no existen todavía.

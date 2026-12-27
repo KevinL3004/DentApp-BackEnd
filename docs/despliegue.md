@@ -18,7 +18,8 @@ Navegador / app móvil
 
 GitHub Actions (environment "production", aprobación manual):
   CI verde en main → prisma migrate deploy (URL directa, rol propietario) → deploy hook de Render
-GitHub Actions (diario, environment "respaldos"): pg_dump (rol de solo lectura) → age → artefacto
+GitHub Actions (diario, environment "respaldos"): pg_dump (rol de solo lectura) → age → bucket PRIVADO de Cloudflare R2
+                                         (no hay artefactos de Actions: los repos son públicos)
 ```
 **Principio**: el rol propietario de la base (el que puede alterar el esquema) vive solo como secreto del environment `production` de GitHub; el servicio en ejecución en Render solo conoce `dentapp_app` (sin DDL). Y la API solo atiende tráfico que pasó por Cloudflare (cabecera secreta de origen, §5.3).
 
@@ -40,7 +41,7 @@ GitHub Actions (diario, environment "respaldos"): pg_dump (rol de solo lectura) 
 En *Connect* de la rama `production` obtén las dos:
 - **Directa** (host `ep-xxxx.<region>.aws.neon.tech`): para migraciones, `pg_dump`/`pg_restore` y los comandos CLI de largo aliento. → secreto `DATABASE_URL_MIGRACIONES` del environment `production` de GitHub (nunca en Render).
 - **Pooled** (host `ep-xxxx-pooler.<region>.aws.neon.tech`, PgBouncer en modo transacción): para la API en ejecución (con el rol `dentapp_app`). → variable `DATABASE_URL` de Render.
-Ambas con `?sslmode=require`. Compatibilidad con la API (revisada en el código): usa solo `SET LOCAL` y `pg_advisory_xact_lock` dentro de transacciones y sentencias preparadas del protocolo, que el *pooler* de Neon admite; **no** hay `SET` de sesión ni bloqueos asesores de sesión. *No verificado contra un Neon real* (ver §10).
+Ambas con `?sslmode=require` en las migraciones. **Para la API en ejecución usa `?sslmode=verify-full`** (el cliente `pg` 8.x trata hoy `require` como `verify-full` con un aviso, y en su próxima versión mayor pasará a la semántica más débil de libpq; con `verify-full` se valida el certificado y el nombre del host, y funciona con los certificados públicos de Neon). **Quita `&channel_binding=require`** si Neon lo añade: el cliente lo ignora. `prisma migrate deploy` (cadena directa) se deja en `sslmode=require` hasta probar `verify-full` contra un Neon real. El código no fuerza ningún `sslmode`: lo que mande la cadena es lo que se usa. *No verificado contra un Neon real.* Compatibilidad con la API (revisada en el código): usa solo `SET LOCAL` y `pg_advisory_xact_lock` dentro de transacciones y sentencias preparadas del protocolo, que el *pooler* de Neon admite; **no** hay `SET` de sesión ni bloqueos asesores de sesión. *No verificado contra un Neon real* (ver §10).
 
 ### 1.3 Roles: mínimo privilegio (app) vs migraciones
 - **Migraciones**: el rol propietario por defecto que crea Neon (`neondb_owner`, o el que elijas al crear el proyecto). Es dueño de las tablas y puede crear extensiones. Solo se usa en el secreto `DATABASE_URL_MIGRACIONES` del workflow de migraciones; **no** se configura en Render.
@@ -75,7 +76,8 @@ GRANT USAGE ON SCHEMA public TO dentapp_respaldo;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO dentapp_respaldo;       -- solo lectura (repite tras la primera migración)
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO dentapp_respaldo;
 ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public GRANT SELECT ON TABLES TO dentapp_respaldo;
-ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public GRANT SELECT ON SEQUENCES TO dentapp_respaldo;```
+ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public GRANT SELECT ON SEQUENCES TO dentapp_respaldo;
+```
 - Cada migración nueva se aplica con el propietario; los permisos del rol de la app se heredan por `DEFAULT PRIVILEGES`. Si una migración crea un tipo o función que la app deba ejecutar, la ejecución de funciones en `public` ya es pública por defecto en PostgreSQL.
 
 ### 1.4 Extensiones `btree_gist` y `pg_trgm`
@@ -95,12 +97,13 @@ SELECT conname FROM pg_constraint WHERE contype = 'x';  -- exclusion constraints
 ### 1.5 Respaldos, RPO y RTO
 **Objetivos propuestos (a confirmar por Kevin): RPO 24 h, RTO 4 h.** Con el PITR de Neon el RPO real suele ser de minutos dentro de la ventana de 7 días; las 24 h son el peor caso (el respaldo lógico diario, si Neon mismo fallara).
 - **PITR de Neon**: restauración a cualquier instante dentro de la ventana (7 días en Launch). *Branches → Restore* (a una rama nueva para inspeccionar, o sobre la existente). Probar en `dev` antes de necesitarla.
-- **Copia lógica independiente y cifrada** (workflow `.github/workflows/respaldo.yml`, diario 01:17 hora de Guatemala): `pg_dump -Fc` con el rol de solo lectura `dentapp_respaldo` → comprobación (`pg_restore --list`, tamaño mínimo) → cifrado con **age** con una clave pública → artefacto privado del repo (retención 30 días). **El volcado nunca se guarda sin cifrar.**
-  - Una vez, en tu Mac: `brew install age` (o el binario de github.com/FiloSottile/age) y `age-keygen -o clave-respaldos.txt`. Guarda `clave-respaldos.txt` (la **privada**) fuera de línea en dos lugares (gestor de contraseñas + USB en un lugar físico distinto); sin ella los respaldos no se pueden abrir. La línea `# public key: age1...` se guarda en GitHub como variable `AGE_PUBLIC_KEY` del environment `respaldos`.
-  - Secreto `DATABASE_URL_RESPALDO` (environment `respaldos`): cadena **directa** con el rol `dentapp_respaldo`.
-  - **Alerta**: si el workflow falla abre un *issue* automático y GitHub envía correo por ejecución fallida (activa *Settings → Notifications → Actions*). Ojo: GitHub **desactiva los workflows programados tras 60 días sin actividad en el repo**; revisa el último respaldo exitoso (pestaña *Actions*) cada semana y tras cada periodo sin commits.
-  - **Copia mensual fuera de GitHub**: el primer día de cada mes descarga el artefacto más reciente (`gh run download`) y guárdalo (cifrado tal cual) en un disco externo o almacenamiento propio; conserva 12 meses. Los diarios cubren los últimos 30 días.
-  - Descifrar y restaurar: `age -d -i clave-respaldos.txt dentapp-AAAA-MM-DD.dump.age > dentapp.dump` y `pg_restore --no-owner -d "<cadena directa de una rama de prueba>" dentapp.dump`. Pruébalo en una rama `dev` de Neon una vez al trimestre y anota la fecha y cuánto tardó (debe caber en el RTO de 4 h).
+- **Copia lógica independiente y cifrada** (workflow `.github/workflows/respaldo.yml`, diario 01:17 hora de Guatemala): `pg_dump -Fc` con el rol de solo lectura `dentapp_respaldo` → comprobación (`pg_restore --list`, tamaño mínimo) → cifrado con **age** con una clave pública → subida a un **bucket privado de Cloudflare R2** distinto del de archivos, con comprobación del tamaño subido. **El volcado nunca se guarda sin cifrar y no se sube como artefacto de GitHub Actions** (los repos son públicos: un artefacto sería descargable por cualquiera). El paso a paso (bucket, token, *bucket lock* de 30 días, ciclo de vida, clave age, secretos y restauración de prueba) está en `docs/runbook-kevin.md` §12; el workflow **no corre** hasta que se define la variable de repositorio `RESPALDO_ACTIVO=true`, y con ella activa **falla cerrado** (y abre un *issue*) si falta cualquiera de estos valores del environment `respaldos`:
+  - Secretos: `DATABASE_URL_RESPALDO` (cadena **directa** con el rol `dentapp_respaldo`), `R2_RESPALDO_ACCOUNT_ID`, `R2_RESPALDO_ACCESS_KEY_ID`, `R2_RESPALDO_SECRET_ACCESS_KEY`, `R2_RESPALDO_BUCKET`. Variable: `AGE_PUBLIC_KEY` (la línea `# public key: age1...` de `age-keygen`).
+  - Una vez, en tu Mac: `brew install age` (o el binario de github.com/FiloSottile/age) y `age-keygen -o clave-respaldos.txt` en una carpeta fuera de iCloud y de repositorios. Guarda `clave-respaldos.txt` (la **privada**) fuera de línea en dos lugares (gestor de contraseñas + USB en un lugar físico distinto); sin ella los respaldos no se pueden abrir.
+  - R2 no ofrece un token permanente de «solo escritura»: por eso el bucket lleva *bucket lock* (retención de 30 días) y el token se limita a ese bucket (`docs/runbook-kevin.md` §12 pasos 3-4).
+  - **Alerta**: si el workflow falla abre un *issue* automático y GitHub envía correo por ejecución fallida (activa *Settings → Notifications → Actions*). Ojo: GitHub **desactiva los workflows programados tras 60 días sin actividad en el repo**; revisa el último respaldo exitoso (pestaña *Actions* y el bucket) cada semana y tras cada periodo sin commits.
+  - **Copia mensual fuera de Cloudflare**: el primer día de cada mes descarga el respaldo más reciente del bucket (cifrado tal cual) y guárdalo en un disco externo o almacenamiento propio; conserva 12 meses. Los diarios cubren el periodo del ciclo de vida del bucket.
+  - Descifrar y restaurar: descarga `dentapp-AAAA-MM-DD.dump.age` desde R2 (panel de Cloudflare), `age -d -i clave-respaldos.txt dentapp-AAAA-MM-DD.dump.age > dentapp.dump` y `pg_restore --no-owner -d "<cadena directa de una rama de prueba>" dentapp.dump`. Pruébalo en una rama efímera de Neon una vez al trimestre y anota la fecha y cuánto tardó (debe caber en el RTO de 4 h); borra el volcado y la clave del disco al terminar (`docs/runbook-kevin.md` §12 paso 8).
 - Los secretos (`MFA_ENCRYPTION_KEY` sobre todo) **no** están en la base: guárdalos aparte; sin ella los MFA de todos los usuarios quedan inservibles.
 
 ## 2. Secretos y variables de entorno
@@ -113,17 +116,19 @@ openssl rand -base64 32    # una vez por: JWT_SECRET, MFA_ENCRYPTION_KEY, SYNC_T
 | `NODE_ENV` | `production` | `render.yaml` |
 | `DATABASE_URL` | cadena **pooled** de Neon, rol `dentapp_app` | Dashboard (`sync: false`) |
 | `ORIGEN_SECRETO` | secreto compartido con Cloudflare (§5.3); la API da 403 a lo que no traiga `X-Origen-Verificado` con él. **Obligatorio en producción** (la API no arranca sin él, mín. 32 caracteres) | Dashboard (`sync: false`) |
-| `CORS_ORIGINS` | `https://app.<DOMINIO>` (un origen, sin `/` final) | Dashboard (`sync: false`) |
+| `CORS_ORIGINS` | `https://app.<DOMINIO>` (un origen, sin `/` final). **Obligatorio en producción y cada origen debe empezar por `https://`** (sin comodín): la API no arranca de otro modo | Dashboard (`sync: false`) |
 | `CORS_METHODS` / `CORS_HEADERS` | los de `.env.example` | `render.yaml` |
 | `COOKIE_SECURE` | `true` (la API rechaza arrancar en producción con otro valor) | `render.yaml` |
 | `TRUST_PROXY` | `2` de inicio; **verificar** (§5.2) | `render.yaml` |
-| `JWT_SECRET`, `MFA_ENCRYPTION_KEY`, `SYNC_TOKEN_SECRET` | secretos propios | Dashboard (`sync: false`) |
-| `JWT_PORTAL_SECRET` (portal de pacientes) | secreto propio (`openssl rand -base64 32`), distinto de `JWT_SECRET` | Dashboard (`sync: false`), **al fusionar el portal a `main`** |
-| Archivos en Cloudflare R2 (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`; **nombres provisionales**, confirmar con el módulo de archivos) | token de R2 con permiso solo sobre el bucket de DentApp; bucket privado | Dashboard (`sync: false`), al fusionar archivos |
-| Integración Google (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://api.<DOMINIO>/api/v1/agenda/google/callback`, `GOOGLE_RETORNO_WEB=https://app.<DOMINIO>/administracion/agenda/google`, `GOOGLE_TOKEN_KEY`, `GOOGLE_TOKEN_KEY_VERSION`, `GOOGLE_WORKER_*`) | según `.env.example` de esa rama; sin `GOOGLE_CLIENT_ID` la función queda desactivada | Dashboard (`sync: false`), al fusionar la integración |
+| `JWT_SECRET`, `MFA_ENCRYPTION_KEY`, `SYNC_TOKEN_SECRET` | secretos propios (`MFA_ENCRYPTION_KEY`: exactamente 32 bytes en base64, es decir `openssl rand -base64 32`) | Dashboard (`sync: false`) |
+| `JWT_PORTAL_SECRET`, `DPI_HMAC_KEY`, `DATOS_PERSONALES_KEY` (portal de pacientes y datos personales) | tres secretos propios (`openssl rand -base64 32`), distintos entre sí y de los demás (`DATOS_PERSONALES_KEY`: exactamente 32 bytes) | Dashboard (`sync: false`) |
+| Archivos en Cloudflare R2: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (opcionales, **las cuatro o ninguna**; sin ellas los endpoints de archivos responden 503) | token de R2 con permiso solo sobre el bucket de archivos de DentApp; bucket privado (distinto del de respaldos) | `render.yaml` (`sync: false`) |
+| Correo: `CORREO_SMTP_URL` (`smtps://usuario:clave@host:465`), `CORREO_REMITENTE` (opcionales; sin ellas, adaptador nulo) | credenciales del proveedor SMTP | `render.yaml` (`sync: false`) |
+| Integración Google (opcionales): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://api.<DOMINIO>/api/v1/agenda/google/callback`, `GOOGLE_RETORNO_WEB=https://app.<DOMINIO>/administracion/agenda/google` (su origen debe estar en `CORS_ORIGINS`), `GOOGLE_TOKEN_KEY` (exactamente 32 bytes, distinta de las demás claves) | sin `GOOGLE_CLIENT_ID` la función queda desactivada; con él, las otras cuatro son obligatorias | `render.yaml` (`sync: false`) |
+| Calibración (no necesarias): `PORTAL_TERMINOS_VERSION`, `PORTAL_PRIVACIDAD_VERSION`, `TAREAS_WORKER_ACTIVO`, `TAREAS_INTERVALO_MS`, `GOOGLE_WORKER_ACTIVO`, `GOOGLE_WORKER_INTERVALO_MS`, `GOOGLE_TOKEN_KEY_VERSION`, `GOOGLE_TOKEN_KEY_ANTERIOR` (solo durante una rotación de la llave de Google), `ARCHIVOS_URL_TTL_S`… | valores por defecto de `env.validation.ts` | no se declaran |
 | Resto (`THROTTLE_*`, `LOGIN_*`, `PAGO_MONTO_MAXIMO`…) | valores por defecto de `env.validation.ts` | — |
 
-Las tres filas siguientes a `JWT_SECRET…` (portal, R2, Google) **no están en `render.yaml`** a propósito (variables que aún no existen en `main`; una `sync: false` sin valor podría bloquear el Blueprint): se añaden al `render.yaml` y al Dashboard en el mismo PR que las introduce, siguiendo la regla de `CLAUDE.md` (`.env.example` + `env.validation.ts`).
+Los nombres de la tabla coinciden con `src/config/env.validation.ts` (verificado con un cruce automático). Las variables opcionales (R2, correo, Google) **están declaradas en `render.yaml` con `sync: false`**: Render pide su valor **solo al crear el servicio** (en las sincronizaciones posteriores del Blueprint ignora las `sync: false` y **conserva** las variables que ya existen en el servicio, aunque no estén en el archivo). Para añadir una después de crear el servicio, hazlo en el Dashboard (*Environment*). **Una variable opcional con valor vacío hace fallar el arranque** (`R2_*`, `CORREO_*` y `GOOGLE_TOKEN_KEY*` fallan con `""`): si en el aviso de creación no tienes el valor de una opcional, déjala sin valor (o no la rellenes) y, si tras crear el servicio aparece con valor vacío, **bórrala** en el Dashboard antes del primer arranque.
 
 Reglas: ningún secreto en git, en el CI ni en `render.yaml`. **El rol propietario de Neon no se configura en Render.**
 
@@ -134,7 +139,9 @@ Reglas: ningún secreto en git, en el CI ni en `render.yaml`. **El rol propietar
 | `production` | secreto | `RENDER_DEPLOY_HOOK_API` | *Deploy Hook* del servicio `dentapp-api` (Render → Settings → Deploy Hook) |
 | `production` | variable | `API_URL` | `https://api.<DOMINIO>/api/v1` (el workflow espera su `/health`) |
 | `respaldos` | secreto | `DATABASE_URL_RESPALDO` | cadena **directa**, rol `dentapp_respaldo` |
+| `respaldos` | secretos | `R2_RESPALDO_ACCOUNT_ID`, `R2_RESPALDO_ACCESS_KEY_ID`, `R2_RESPALDO_SECRET_ACCESS_KEY`, `R2_RESPALDO_BUCKET` | token de R2 limitado al bucket **privado** de respaldos (no el de archivos) |
 | `respaldos` | variable | `AGE_PUBLIC_KEY` | clave pública age (§1.5) |
+| repositorio | variable | `RESPALDO_ACTIVO` | `true` solo cuando todo lo anterior esté cargado (sin ella el workflow `respaldo.yml` se omite) |
 
 ### 2.2 Rotación y compromiso de secretos
 Cada secreto es de un solo uso (no se reutiliza entre sí) y se rota **cada 12 meses** (contraseñas de base y claves de respaldo: 12 meses; tokens de Cloudflare y GitHub: 6 meses y con caducidad configurada al crearlos) **y de inmediato** ante cualquier sospecha o salida de una persona con acceso. Anota fecha y motivo en el gestor de contraseñas.
@@ -177,7 +184,7 @@ Se eligió **Render Static Site** y no Cloudflare Pages: mismo proveedor y mismo
 4. Desactiva en la web lo que reescribe HTML (*Rocket Loader*, *Auto Minify*, *Email Obfuscation*): romperían la CSP.
 5. **No cachear la API** (Cloudflare → Caching → *Cache Rules* → *Create rule*): nombre `api-sin-cache`, expresión `(http.host eq "api.<DOMINIO>")`, acción *Bypass cache*. Por defecto Cloudflare no cachea JSON ni respuestas sin extensión estática, pero la regla lo garantiza y la API además envía `Cache-Control: no-store` en `/auth/*` y en las contraseñas temporales. Comprobación: `curl -sI https://api.<DOMINIO>/api/v1/health | grep -i cf-cache-status` debe dar `BYPASS` o `DYNAMIC`, nunca `HIT`.
 6. WAF: activa los *Managed Rules* gratuitos. Límite de peticiones (el plan Free permite pocas reglas; verifica los valores vigentes): una regla sobre `api.<DOMINIO>` con ruta que empiece por `/api/v1/auth/` y p. ej. 30 peticiones/10 s por IP → bloquear 1 min. La API ya limita el login (10/min) y el refresh (30/min); esto es una segunda capa. **No actives *Bot Fight Mode* en `api.`**: puede bloquear a la app móvil.
-7. **Requisito bloqueante**: cuando ambos dominios funcionen, en `render.yaml` de la API descomenta `renderSubdomainPolicy: disabled` (y haz lo mismo en el Dashboard de la web): `*.onrender.com` responde 404 y nadie salta Cloudflare. Sin esto no se sale a producción (checklist); el secreto de origen (§5.3) es la segunda barrera.
+7. **Requisito bloqueante**: cuando ambos dominios funcionen (verificados en Render), descomenta `renderSubdomainPolicy: disabled` en `render.yaml` de la API. **Es un cambio de código: requiere su propio PR a `main`** (rama, PR con CI en verde y merge; con repos públicos `main` exige PR) y, después, que Render sincronice el Blueprint (automático al fusionar o *Manual Sync* en el Dashboard; el servicio no se redespliega solo, `autoDeployTrigger: off`). En la web, el mismo ajuste va en el `render.yaml` de `DentApp-FrontEnd` (otro PR) o en su Dashboard. Resultado: `*.onrender.com` responde 404 y nadie salta Cloudflare. Sin esto no se sale a producción (checklist); el secreto de origen (§5.3) es la segunda barrera. Antes de verificar el dominio propio, la propiedad **no puede activarse** (exige un dominio personalizado).
 
 ### 5.3 Cabecera secreta de origen (`X-Origen-Verificado`)
 La API en producción responde **403 genérico** (`{"codigo":"ORIGEN_NO_VERIFICADO"}`) a toda petición que no traiga `X-Origen-Verificado: <ORIGEN_SECRETO>`; solo `GET /api/v1/health` está exento (el health check de Render no pasa por Cloudflare y solo responde `ok`). Así, aunque alguien conozca la URL `*.onrender.com`, no puede falsear `X-Forwarded-For` para saltarse el límite de peticiones ni la auditoría.
@@ -212,6 +219,7 @@ Imprime la contraseña temporal **una sola vez**: cópiala al instante y entrég
 
 ## 7. Restauración y rollback
 - **Código** (un despliegue malo): Render → `dentapp-api` → *Events/Deploys* → *Rollback* a un despliegue anterior. Revierte solo el código, no la base.
+- **Rollback de migraciones aplicadas**: solo cuatro migraciones tienen `prisma/rollback/*.down.sql` (`perfil_archivos`, `historia_clinica`, `plan_cuenta`, `portal`; ver `docs/runbook-lanzamiento.md`). Para **todas las demás** el rollback es **restaurar** el respaldo o el PITR de Neon (a una rama nueva primero); no se escriben scripts de reversa.
 - **Migración fallida**: el workflow se detiene antes de llamar al deploy hook, no se despliega nada nuevo (§3.4); corrige y vuelve a desplegar. Las migraciones son aditivas y no se editan una vez aplicadas. Un rollback manual de la agenda está en `docs/runbook-agenda.md` §2 (destruye datos: solo con respaldo).
 - **Antes de una migración riesgosa**: ensáyala en la rama `dev` de Neon y crea una rama de Neon o un `pg_dump` de `production`. Patrón expandir/contraer: nunca borrar columnas en la misma versión que deja de usarlas.
 - **Restaurar datos** (borrado o corrupción): Neon → *Restore* al instante anterior al problema (primero a una rama nueva para verificar). Luego, **obligatorio** (`docs/runbook-agenda.md` §1): `node dist/cli/nueva-epoca-sync.js --todas` desde la Shell de Render, porque el cursor de sincronización de los móviles quedó adelantado. Comprueba `GET /api/v1/sync/cambios` con un cursor viejo → 409.
@@ -220,7 +228,7 @@ Imprime la contraseña temporal **una sola vez**: cópiala al instante y entrég
 ## 8. CI y despliegue
 - API, `ci.yml` (disparadores: `push` solo a `main` y `pull_request`): lint, pruebas, build, `npm audit`, e2e (PostgreSQL de servicio) y, en el job `docker`, construye la imagen de producción, comprueba que no corre como root, ejecuta `prisma migrate deploy` **con la imagen**, la arranca en modo producción y verifica `/health`, HSTS y el 403 sin la cabecera de origen.
 - `migrar-y-desplegar.yml`: migración + deploy hook tras CI verde en `main` y con tu aprobación (§3.4). También admite ejecución manual (*Run workflow*) para el primer despliegue o para reintentar.
-- `respaldo.yml`: respaldo diario cifrado (§1.5).
+- `respaldo.yml`: respaldo diario cifrado con age y subido a un bucket privado de R2 (§1.5); inactivo hasta `RESPALDO_ACTIVO=true`.
 - Supply chain: las *actions* de los workflows están fijadas por SHA de commit y la imagen base por versión **y digest** (`Dockerfile`); Dependabot (`github-actions` y `docker`) propone las actualizaciones: revisa sus PR, no los mergees a ciegas.
 - Web: `ci.yml` (lint, pruebas, build, audit y comprobación de `build:render`); Render despliega el Static Site con `autoDeployTrigger: checksPass`.
 
@@ -237,16 +245,17 @@ Neon Free ($0, 6 h de historial, *scale to zero* obligatorio) no se recomienda p
 
 ## 10. Lo que NO se ha verificado (riesgos)
 - Ningún despliegue real: Neon/Render/Cloudflare/GitHub Environments no se han tocado. La compatibilidad con el *pooler* de Neon, el rol `dentapp_app`, `TRUST_PROXY`, el deploy hook y la regla de Cloudflare deben comprobarse en una rama `dev` / primer despliegue (checklist).
-- Localmente se verificó (contenedor PostgreSQL 16 desechable, propietario sin superusuario pero con `CREATEROLE`, como el de Neon): `migrate deploy` con la imagen (5 migraciones), `btree_gist` 1.7 y `pg_trgm` 1.6 sin superusuario, 2 exclusion constraints, rol `dentapp_app` sin DDL y sin `DELETE` en `auditoria`, y arranque de la API de producción con ese rol. No equivale a probar contra Neon.
-- El workflow de respaldos (age, `pg_restore --list`, artefactos) y el de migraciones no se han ejecutado en GitHub; pruébalos con *Run workflow* antes de confiar en ellos.
+- Localmente se verificó (contenedor PostgreSQL 16 desechable, propietario sin superusuario pero con `CREATEROLE`, como el de Neon): `migrate deploy` con la imagen (con las 5 migraciones que había entonces; hoy son 13), `btree_gist` 1.7 y `pg_trgm` 1.6 sin superusuario, 2 exclusion constraints, rol `dentapp_app` sin DDL y sin `DELETE` en `auditoria`, y arranque de la API de producción con ese rol. No equivale a probar contra Neon.
+- El workflow de respaldos (age, `pg_restore --list`, subida a R2) y el de migraciones no se han ejecutado en GitHub; pruébalos con *Run workflow* antes de confiar en ellos.
+- **Arranque sin tablas** (`docs/runbook-kevin.md` P-12): verificado en local con una base vacía y `TAREAS_WORKER_ACTIVO=true`; el proceso sigue vivo y `/health` responde 200 mientras el worker registra `ERROR [TareasWorker] tick: PrismaClientKnownRequestError` en cada ciclo (cada `TAREAS_INTERVALO_MS`, 5 min por defecto). Es esperable hasta aplicar las migraciones (§3, punto 6); no tumba la API.
 - Las reglas de límite de Cloudflare Free cambian: valida el cupo de reglas y el período mínimo en el panel. Precios: estimaciones.
 - RPO 24 h / RTO 4 h son propuestas: confirmarlas y medir el RTO con una restauración real.
 
 ## 11. Checklist de salida a producción
 - [ ] Dominio decidido y comprado; `<DOMINIO>` sustituido en `DentApp-FrontEnd/render.yaml`.
 - [ ] MFA activado en GitHub, Neon, Render y Cloudflare; accesos mínimos.
-- [ ] GitHub: environments `production` (revisores requeridos) y `respaldos`, ambos **restringidos a la rama `main`**, con sus secretos y variables (§2.1); repositorio **privado**.
-- [ ] Decisiones de §0.1 aceptadas por Kevin (respaldos cifrados en GitHub, terceros que procesan datos de salud, RPO/RTO).
+- [ ] GitHub: environments `production` (revisores requeridos) y `respaldos`, ambos **restringidos a la rama `main`**, con sus secretos y variables (§2.1). Los repositorios son **públicos** (decisión de Kevin, 2026-12-27): no hay secretos ni datos de pacientes en el repo, los *logs* de Actions son públicos (ningún paso imprime datos), el respaldo no usa artefactos de Actions y `main` exige PR con CI requerido.
+- [ ] Decisiones aceptadas por Kevin: respaldos cifrados en un bucket privado de R2 (no en GitHub), terceros que procesan datos de salud (Neon, Render, Cloudflare), repos públicos, RPO/RTO.
 - [ ] Neon: proyecto PG 16 en us-east-1, ramas `production`/`dev`, ventana de restauración 7 días, *scale to zero* desactivado en producción.
 - [ ] Roles: `dentapp_app` y `dentapp_respaldo` creados con SQL y `DEFAULT PRIVILEGES` antes de la primera migración; `REVOKE` sobre `auditoria` y `_prisma_migrations` y consulta de comprobación sin permisos de más (§1.3).
 - [ ] Secretos generados y guardados (copia de `MFA_ENCRYPTION_KEY` y de la clave privada de respaldos fuera de Render/GitHub); ninguno en git; el rol propietario **no** está en Render.
@@ -254,12 +263,12 @@ Neon Free ($0, 6 h de historial, *scale to zero* obligatorio) no se recomienda p
 - [ ] Extensiones `btree_gist` y `pg_trgm` presentes (consulta de §1.4).
 - [ ] Render web desplegada; `config.json` apunta a `https://api.<DOMINIO>/api/v1`.
 - [ ] Cloudflare: DNS, proxy naranja, SSL Full (strict), HTTPS forzado, regla de límite, caché *bypass* en `api.`, regla `origen-verificado-api` (§5.3).
-- [ ] **BLOQUEANTE**: `renderSubdomainPolicy: disabled` en API y web; `*.onrender.com` responde 404 y la ruta directa a la API nunca llega a la app (§5.2 punto 5).
+- [ ] **BLOQUEANTE**: `renderSubdomainPolicy: disabled` en API y web (cambio de código con su PR, §5 punto 7); `*.onrender.com` responde 404 y la ruta directa a la API nunca llega a la app (§5.2 punto 5).
 - [ ] `TRUST_PROXY` verificado con la prueba de IP y la de falsificación (§5.2).
 - [ ] Cookie `dentapp_rt` con `Secure; HttpOnly; SameSite=Strict` y login + refresh funcionando entre `app.` y `api.`.
 - [ ] Cabeceras: `curl -sI https://app.<DOMINIO>` (CSP, HSTS) y `curl -s -D - -o /dev/null https://api.<DOMINIO>/api/v1/health`.
 - [ ] `init:doctor` ejecutado; MFA y cambio de contraseña del primer doctor completados.
-- [ ] Respaldos: primer *Run workflow* de `respaldo.yml` en verde, descifrado (y `AGE_PUBLIC_KEY` verificada contra la clave privada) y restauración de prueba en `dev` hechos (RTO medido ≤ 4 h); alerta por correo activa.
+- [ ] Respaldos: bucket privado de R2 con *bucket lock*, secretos `R2_RESPALDO_*` y `RESPALDO_ACTIVO=true` cargados; primer *Run workflow* de `respaldo.yml` en verde, descifrado (y `AGE_PUBLIC_KEY` verificada contra la clave privada) y restauración de prueba en una rama efímera hechos (RTO medido ≤ 4 h); alerta por correo activa.
 - [ ] Protección de la rama `main` (checks `build` y `docker` obligatorios).
 - [ ] Calendario de rotación de secretos anotado (§2.2).
 - [ ] Aprobación explícita de Kevin para el despliegue.

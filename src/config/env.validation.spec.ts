@@ -94,12 +94,18 @@ describe('validateEnv', () => {
       NODE_ENV: 'production',
       ORIGEN_SECRETO: b64(32),
       TRUST_PROXY: '2',
+      CORS_ORIGINS: 'https://app.dentapp.gt',
     });
     expect(env.COOKIE_SECURE).toBe(true);
   });
 
   it('TRUST_PROXY: en producción debe estar definido de forma explícita (0 incluido); fuera, 0 por defecto', () => {
-    const prod = { ...base(), NODE_ENV: 'production', ORIGEN_SECRETO: b64(32) };
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      ORIGEN_SECRETO: b64(32),
+      CORS_ORIGINS: 'https://app.dentapp.gt',
+    };
     expect(() => validateEnv(prod)).toThrow('TRUST_PROXY');
     expect(() => validateEnv({ ...prod, TRUST_PROXY: '' })).toThrow(
       'TRUST_PROXY',
@@ -233,7 +239,12 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
   });
 
   it('ORIGEN_SECRETO: obligatorio (mín. 32 caracteres) solo en producción; admite varios para rotar', () => {
-    const prod = { ...base(), NODE_ENV: 'production', TRUST_PROXY: '2' };
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      TRUST_PROXY: '2',
+      CORS_ORIGINS: 'https://app.dentapp.gt',
+    };
     expect(() => validateEnv(prod)).toThrow('ORIGEN_SECRETO');
     expect(() => validateEnv({ ...prod, ORIGEN_SECRETO: 'corto' })).toThrow(
       'ORIGEN_SECRETO',
@@ -247,7 +258,12 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
   });
 
   it('ORIGEN_SECRETO: ignora vacíos y exige que TODOS los valores tengan ≥ 32 caracteres', () => {
-    const prod = { ...base(), NODE_ENV: 'production', TRUST_PROXY: '2' };
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      TRUST_PROXY: '2',
+      CORS_ORIGINS: 'https://app.dentapp.gt',
+    };
     const largo = b64(32);
     expect(() =>
       validateEnv({ ...prod, ORIGEN_SECRETO: `${largo},corto` }),
@@ -258,6 +274,46 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     expect(() => validateEnv({ ...prod, ORIGEN_SECRETO: ' , ' })).toThrow(
       'ORIGEN_SECRETO',
     );
+  });
+
+  it('CORS_ORIGINS en producción: obligatorio, cada origen con https:// y sin comodín; en desarrollo sigue igual', () => {
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      ORIGEN_SECRETO: b64(32),
+      TRUST_PROXY: '2',
+    };
+    expect(() => validateEnv(prod)).toThrow('CORS_ORIGINS');
+    expect(() => validateEnv({ ...prod, CORS_ORIGINS: ' , ' })).toThrow(
+      'CORS_ORIGINS',
+    );
+    expect(() =>
+      validateEnv({ ...prod, CORS_ORIGINS: 'http://app.dentapp.gt' }),
+    ).toThrow('CORS_ORIGINS');
+    expect(() =>
+      validateEnv({
+        ...prod,
+        CORS_ORIGINS: 'https://app.dentapp.gt,http://otro.dentapp.gt',
+      }),
+    ).toThrow('CORS_ORIGINS');
+    expect(() => validateEnv({ ...prod, CORS_ORIGINS: '*' })).toThrow(
+      'CORS_ORIGINS',
+    );
+    expect(
+      validateEnv({ ...prod, CORS_ORIGINS: 'https://app.dentapp.gt' })
+        .CORS_ORIGINS,
+    ).toBe('https://app.dentapp.gt');
+    expect(() =>
+      validateEnv({
+        ...prod,
+        CORS_ORIGINS: 'https://app.dentapp.gt, https://admin.dentapp.gt',
+      }),
+    ).not.toThrow();
+    // Fuera de producción no cambia: vacío y http://localhost siguen siendo válidos.
+    expect(() => validateEnv(base())).not.toThrow();
+    expect(() =>
+      validateEnv({ ...base(), CORS_ORIGINS: 'http://localhost:8080' }),
+    ).not.toThrow();
   });
 });
 
