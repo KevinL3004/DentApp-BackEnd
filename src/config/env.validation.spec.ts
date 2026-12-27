@@ -1,6 +1,13 @@
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
-import { validateEnv } from './env.validation';
+import { Test } from '@nestjs/testing';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { getMetadataStorage } from 'class-validator';
+import {
+  EnvironmentVariables,
+  OPCIONALES,
+  validateEnv,
+} from './env.validation';
 
 const b64 = (n: number) => randomBytes(n).toString('base64');
 const base = () => ({
@@ -344,6 +351,101 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
         GOOGLE_TOKEN_KEY: '',
       }),
     ).toThrow('GOOGLE_CLIENT_SECRET');
+  });
+
+  it('OPCIONALES coincide con los campos @IsOptional de la clase (si añades una opcional, inclúyela)', () => {
+    const conIsOptional = getMetadataStorage()
+      .getTargetValidationMetadatas(EnvironmentVariables, '', false, false)
+      .filter((m) => m.type === 'conditionalValidation')
+      .map((m) => m.propertyName)
+      .sort();
+    expect([...OPCIONALES].sort()).toEqual(conIsOptional);
+  });
+
+  it('una opcional en blanco también desaparece de process.env: ConfigService.get no la ve', async () => {
+    const guardado = { ...process.env };
+    try {
+      Object.assign(process.env, base(), {
+        R2_ACCOUNT_ID: '  ',
+        GOOGLE_CLIENT_ID: ' ',
+        CORREO_REMITENTE: '',
+      });
+      const modulo = await Test.createTestingModule({
+        imports: [
+          ConfigModule.forRoot({ ignoreEnvFile: true, validate: validateEnv }),
+        ],
+      }).compile();
+      const config = modulo.get(ConfigService);
+      expect(config.get('R2_ACCOUNT_ID')).toBeUndefined();
+      expect(config.get('GOOGLE_CLIENT_ID')).toBeUndefined();
+      expect(config.get('CORREO_REMITENTE')).toBeUndefined();
+      expect(process.env.R2_ACCOUNT_ID).toBeUndefined();
+    } finally {
+      for (const k of Object.keys(process.env)) {
+        if (!(k in guardado)) delete process.env[k];
+      }
+      Object.assign(process.env, guardado);
+    }
+  });
+
+  it('una opcional con valor real en process.env no se borra aunque el objeto validado venga en blanco', () => {
+    const guardado = process.env.R2_BUCKET;
+    try {
+      process.env.R2_BUCKET = 'real';
+      validateEnv({ ...base(), R2_BUCKET: '' });
+      expect(process.env.R2_BUCKET).toBe('real');
+    } finally {
+      if (guardado === undefined) delete process.env.R2_BUCKET;
+      else process.env.R2_BUCKET = guardado;
+    }
+  });
+
+  it('CORS_ORIGINS en producción: cada origen debe ser exactamente su origin (sin barra final, ruta ni vacío)', () => {
+    const prod = {
+      ...base(),
+      NODE_ENV: 'production',
+      ORIGEN_SECRETO: b64(32),
+      TRUST_PROXY: '2',
+    };
+    for (const malo of [
+      'https://app.dentapp.gt/',
+      'https://app.dentapp.gt/portal',
+      'https://',
+      'https://app.dentapp.gt?x=1',
+      'https://app.dentapp.gt,https://',
+      'https://app.dentapp.gt/,https://otro.dentapp.gt',
+    ]) {
+      expect(() => validateEnv({ ...prod, CORS_ORIGINS: malo })).toThrow(
+        'CORS_ORIGINS',
+      );
+    }
+    expect(() =>
+      validateEnv({
+        ...prod,
+        CORS_ORIGINS: 'https://app.dentapp.gt,https://admin.dentapp.gt:8443',
+      }),
+    ).not.toThrow();
+  });
+
+  it('DATABASE_URL debe empezar por postgres:// o postgresql://', () => {
+    for (const malo of [
+      'mysql://u:p@h/db',
+      'u:p@h/db',
+      'postgresql://',
+      'postgresql:// x',
+    ]) {
+      expect(() => validateEnv({ ...base(), DATABASE_URL: malo })).toThrow(
+        'DATABASE_URL',
+      );
+    }
+    for (const bueno of [
+      'postgres://u:p@h/db',
+      'postgresql://u:p@h:5433/db?schema=public&sslmode=verify-full',
+    ]) {
+      expect(() =>
+        validateEnv({ ...base(), DATABASE_URL: bueno }),
+      ).not.toThrow();
+    }
   });
 
   it('CORS_ORIGINS en producción: obligatorio, cada origen con https:// y sin comodín; en desarrollo sigue igual', () => {
