@@ -21,7 +21,7 @@ Reglas de oro:
 ### 0.1 Decisiones
 - [ ] **Dominio propio** comprado (p. ej. en Namecheap, GoDaddy o el registrador `.gt` que prefieras). Es obligatorio: la web (`app.<DOMINIO>`) y la API (`api.<DOMINIO>`) deben ser del mismo sitio para que la cookie de sesión funcione. No sirve probar con las direcciones `*.onrender.com`.
 - [ ] **Planes de pago**: Render *Starter* para la API (≈ USD 7/mes; el gratuito se duerme y no tiene Shell), Neon *Launch* (pago por uso; el plan gratis guarda poco historial para datos de salud). Cloudflare *Free*. Verifica los precios vigentes en sus páginas.
-- [ ] **Repositorios públicos o privados** (ver §0.4: hoy los tres están **públicos**; es una decisión tuya antes de activar los respaldos).
+- [ ] **Repositorios públicos o privados** (ver §0.5: hoy los tres están **públicos** y cada opción tiene consecuencias; decídelo antes del §2).
 - [ ] Qué clínica será la primera (nombre, y los datos del primer doctor: nombre, correo, número de colegiado).
 
 ### 0.2 Cuentas (todas con MFA)
@@ -45,7 +45,30 @@ Reglas de oro:
 - [ ] **Un teléfono Android real de 64 bits** (con huella o PIN) para la prueba de humo del `.aab` (§13.5) y la prueba interna.
 - [ ] Si tu cuenta de Play es **personal** (creada después del 13/11/2023): **12 personas** con cuenta Google para la prueba cerrada de **14 días seguidos**. Verifica el requisito vigente en Play Console antes de empezar.
 
-> **Repos públicos — decisión tuya antes del §12.** Con `gh` (solo lectura) se comprobó el 2026-12-26 que `DentApp-BackEnd`, `DentApp-FrontEnd` y `DentApp-Mobil` son **públicos**, y el workflow de respaldos guarda el volcado de la base cifrado como *artefacto* del repo: en un repo público cualquiera con cuenta de GitHub puede descargarlo (cifrado con age, pero es tu base de datos de pacientes). Opciones: (a) pasar `DentApp-BackEnd` a **privado** (GitHub exige un plan de pago —Pro/Team— para usar *environments* con revisores y restricciones en repos privados; confirma en tu plan), o (b) mantenerlo público y **no activar** el workflow de respaldos hasta que el equipo cambie el destino de la copia (el PITR de Neon sigue cubriendo la restauración). Decide y anótalo; el resto del runbook funciona con cualquiera de las dos.
+### 0.5 Decisión tuya: repositorios públicos o privados (antes del §2)
+
+Hecho comprobado con `gh` (solo lectura, 2026-12-26): `DentApp-BackEnd`, `DentApp-FrontEnd` y `DentApp-Mobil` son **públicos**. Y lo que dice GitHub: los *environments* de Actions solo están disponibles en repos públicos con el plan Free, y en repos privados con Pro/Team «algunas funciones tienen disponibilidad limitada» (documentación de GitHub, *Managing environments*). En concreto, los **revisores obligatorios** y la **restricción de ramas** de un environment funcionan en repos **públicos**; en privados exigen un plan Enterprise. La **protección de rama** de `main` en un repo privado exige GitHub Pro. **Confirma en tu cuenta qué te deja configurar Settings → Environments y Settings → Branches** antes de decidir. Ninguna opción es «la buena»: cada una cambia una protección por otra.
+
+| | (a) Repos **privados** | (b) Repos **públicos** |
+|---|---|---|
+| Puerta de aprobación de producción (revisores en `production`) | **Se pierde** (en Free/Pro/Team no funciona en privados) | Funciona |
+| Protección de rama `main` | Solo con GitHub Pro | Gratis |
+| Código y *logs* de Actions | Solo los ves tú | **Cualquiera los lee** (el código nunca lleva secretos; GitHub oculta los secretos en los logs, pero hay que cuidar que ningún paso imprima datos) |
+| Qué compensa | Ver abajo | Revisores + protección de `main` (§2) |
+
+**Si eliges (a) privados**, la compensación es obligatoria: 1) el despliegue a producción **solo lo dispara Kevin a mano**: `autoDeployTrigger: off` ya está; además hay que **quitar el disparo automático** `workflow_run` de `migrar-y-desplegar.yml` (hoy, sin revisores, migraría y desplegaría solo tras cada CI verde; **no mergees nada a `main` hasta que el equipo lo cambie**, P-14); 2) el **secreto del propietario de la base no vive en GitHub**: las migraciones las aplicas tú desde tu Mac y el despliegue lo haces con *Manual Deploy* en Render:
+```bash
+cd <tu copia de DentApp-BackEnd, en main y limpia>      # fuera de iCloud si puedes
+git pull --ff-only && npm ci
+read -rs "DATABASE_URL?Pega la cadena DIRECTA del propietario (no se muestra): " && export DATABASE_URL
+npx prisma migrate deploy        # nunca migrate reset
+unset DATABASE_URL
+```
+y luego Render → `dentapp-api` → **Manual Deploy → Deploy latest commit** (comprueba `/api/v1/health`, que devuelve el `commit`). Con (a), en los pasos §2 y §6 omite lo que dice «solo opción b».
+
+**Si eliges (b) públicos**: sigue §2 y §6 tal como están (revisores en `production`, ramas restringidas, protección de `main`), y los **respaldos van fuera de GitHub** (§12: bucket privado de R2). No hay datos de pacientes ni secretos en el repo; los *logs* de Actions son públicos, así que ningún paso debe imprimir datos.
+
+**Las dos opciones exigen** que el respaldo **no** se guarde como artefacto de GitHub (en un repo público es descargable por cualquiera; en uno privado, por cualquiera con acceso al repo): el workflow `respaldo.yml` ya sube el volcado cifrado a un bucket privado de R2 (§12) y no corre hasta que lo actives. Anota tu decisión y la fecha.
 
 ---
 
@@ -53,7 +76,7 @@ Reglas de oro:
 
 Todos son **distintos entre sí** (la API se niega a arrancar si dos claves coinciden). Genera cada uno **una sola vez**, pégalo en tu gestor de contraseñas con el nombre de la variable, y luego úsalo en el panel que corresponda.
 
-Dónde: tu Mac, Terminal. Ejecuta (imprime una línea por secreto; cópialas al gestor y después limpia la pantalla con `clear`):
+Dónde: tu Mac, Terminal. Ejecuta (imprime una línea por secreto; cópialas al gestor y después borra la pantalla **y** el historial visible con `clear` y **Cmd+K** en Terminal):
 
 ```bash
 for n in JWT_SECRET SYNC_TOKEN_SECRET JWT_PORTAL_SECRET DPI_HMAC_KEY MFA_ENCRYPTION_KEY DATOS_PERSONALES_KEY ORIGEN_SECRETO; do
@@ -78,11 +101,11 @@ echo "CONTRASENA_ROL_dentapp_respaldo=$(openssl rand -hex 24)"
 
 **Copias de seguridad que no puedes perder** (aparte del gestor, p. ej. una nota cifrada en un USB guardado en otro lugar físico): `MFA_ENCRYPTION_KEY`, `DATOS_PERSONALES_KEY`, `DPI_HMAC_KEY`, la clave privada de respaldos (§12) y el keystore de Android (§13). Estos valores **no están en la base de datos**: si Render se pierde, sin ellos los datos cifrados no se recuperan.
 
-Comprobar: el gestor tiene 9 entradas (7 variables + 2 contraseñas) y no hay dos iguales. Si falla: vuelve a ejecutar solo la línea del secreto que falte.
+Comprobar: el gestor tiene estas 9 entradas (7 variables + 2 contraseñas de rol) y no hay dos iguales. **Más adelante se sumarán otras 5** que también son secretas y van al gestor en cuanto las generes: la clave R2 de archivos (Access Key ID + Secret, §4.2), la clave R2 de respaldos (§12), el Deploy Hook de Render (§5.3), la clave **privada** de age (§12) y el keystore de Android con su contraseña (§13.2). Total esperado al final: 14 entradas. Si falla: vuelve a ejecutar solo la línea del secreto que falte.
 
 ---
 
-## 2. GitHub: entornos y protección de `main`
+## 2. GitHub: entornos y protección de `main` (solo opción b, repos públicos; con la opción a, salta al §3 y revisa §0.5)
 
 Dónde: repo `DentApp-BackEnd` → **Settings**.
 
@@ -101,7 +124,7 @@ Estado actual (leído con `gh`, solo lectura): existen los *environments* `produ
 Los secretos de los environments se cargan después (§6 y §12), cuando tengas los valores.
 
 Comprobar (en tu Mac): `gh api repos/KevinL3004/DentApp-BackEnd/environments --jq '.environments[] | {name, reglas: [.protection_rules[].type], ramas: .deployment_branch_policy}'` debe mostrar `required_reviewers` en `production` y `custom_branch_policies: true` en ambos; `gh api repos/KevinL3004/DentApp-BackEnd/branches/main/protection --jq '.required_status_checks.contexts'` debe listar `build` y `docker`.
-Si falla: «Branch not protected» = falta el paso 3; si el plan de GitHub no deja poner revisores en un repo privado, vuelve a la decisión de §0.4.
+Si falla: «Branch not protected» = falta el paso 3; si el plan de GitHub no deja poner revisores en un repo privado, vuelve a la decisión de §0.5.
 
 ---
 
@@ -148,7 +171,12 @@ ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public GRANT SELECT ON 
 
 Los roles se crean **con SQL** (no con el botón de roles de la consola) porque los de la consola reciben el privilegio `neon_superuser`, que no queremos para la app.
 
-Comprobar: `SELECT rolname, rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname LIKE 'dentapp%';` → ambos roles con `f` (falso) en las tres columnas.
+Comprobar: `SELECT rolname, rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname LIKE 'dentapp%';` → ambos roles con `f` (falso) en las tres columnas. Y que ninguno heredó `neon_superuser`:
+```sql
+SELECT pg_has_role('dentapp_app','neon_superuser','member') AS app_es_superuser,
+       pg_has_role('dentapp_respaldo','neon_superuser','member') AS respaldo_es_superuser;
+```
+→ **`f` y `f`**. Si alguno da `t`, el rol quedó con privilegios de más (se creó desde la consola, no con SQL): bórralo y créalo de nuevo con `CREATE ROLE`.
 Si falla: «permission denied to create role» = estás conectado con un rol sin `CREATEROLE`; usa el propietario por defecto del proyecto.
 
 ### 3.4 Las dos cadenas de conexión
@@ -239,7 +267,7 @@ Comprobar: `curl -sI https://api.<DOMINIO>/api/v1/health` responde `HTTP/2 200` 
 
 ---
 
-## 6. Primera migración y primer despliegue (GitHub Actions)
+## 6. Primera migración y primer despliegue (GitHub Actions; con repos privados, ver la variante manual de §0.5)
 
 Aquí se conectan GitHub, Neon y Render. El workflow `.github/workflows/migrar-y-desplegar.yml` hace, **con tu aprobación**: `npm ci` → `prisma migrate deploy` (solo aplica migraciones pendientes; nunca borra ni reinicia nada) → llama al deploy hook de Render con el commit exacto → espera a que `/health` devuelva ese commit (hasta 10 min).
 
@@ -278,6 +306,7 @@ SELECT table_name, privilege_type FROM information_schema.role_table_grants
  WHERE grantee = 'dentapp_app' AND table_name IN ('auditoria', '_prisma_migrations')
  ORDER BY 1, 2;
 ```
+Y de nuevo que los roles no son superusuarios: `SELECT pg_has_role('dentapp_app','neon_superuser','member'), pg_has_role('dentapp_respaldo','neon_superuser','member');` → **`f | f`**.
 Extensiones (deben aparecer las dos): `SELECT extname, extversion FROM pg_extension WHERE extname IN ('btree_gist','pg_trgm');`
 Si falla: «relation auditoria does not exist» = la migración no terminó (revisa §6).
 Después de este paso, **reinicia la API** (Render → Manual Deploy → *Clear build cache & deploy* no hace falta; basta *Restart service*) para que los workers de fondo corran con las tablas ya presentes.
@@ -368,6 +397,7 @@ Comprobar:
 curl -sI https://app.<DOMINIO> | grep -i -E 'content-security|strict-transport|referrer|permissions|nosniff|cache-control'
 curl -s https://app.<DOMINIO>/config.json          # esperado: {"apiUrl":"https://api.<DOMINIO>/api/v1"}
 curl -s -o /dev/null -w '%{http_code}\n' https://app.<DOMINIO>/portal/entrar    # esperado: 200 (reescritura de la SPA)
+curl -sI https://app.<DOMINIO>/portal/entrar | grep -i cache-control    # esperado: no-store (ver P-16: puede faltar)
 ```
 y el CORS (esperado por el código: `204` con `access-control-allow-origin: https://app.<DOMINIO>` y `access-control-allow-credentials: true`; con otro `Origin`, sin esa cabecera):
 ```bash
@@ -399,16 +429,26 @@ Comprobar: abre `https://app.<DOMINIO>/p/<slug>` en una ventana privada: carga l
 
 ## 12. Respaldos
 
-Hay dos capas: (1) la restauración a un instante de Neon (PITR, ventana de 7 días, §3.2) y (2) una copia diaria cifrada con `age` guardada como artefacto de GitHub (30 días). **Antes del paso 2: lee la advertencia de repos públicos en §0.4.**
+Hay dos capas: (1) la restauración a un instante de Neon (**PITR**, ventana de 7 días, §3.2) y (2) una **copia diaria cifrada con `age`** que el workflow `respaldo.yml` sube a un **bucket privado de R2 distinto del de archivos**. **No** se guarda como artefacto de GitHub (ver §0.5). **Mientras no completes este paso, el workflow no corre** (necesita la variable `RESPALDO_ACTIVO=true`) y tu respaldo es el PITR de Neon.
 
 1. **Probar el PITR** (una vez, en la rama `dev`): Neon → Branches → `dev` → *Restore* a un instante pasado. Anota fecha y cuánto tardó (objetivos propuestos: pérdida máxima 24 h, recuperación 4 h; confírmalos tú).
-2. **Clave de cifrado** (en tu Mac, una vez): `age-keygen -o clave-respaldos.txt`. Guarda `clave-respaldos.txt` (contiene la clave **privada**) fuera de línea en **dos** lugares (gestor + USB aparte): sin ella los respaldos no se pueden abrir. La línea `# public key: age1…` va a GitHub.
-3. GitHub → Settings → Environments → **`respaldos`**: Secret `DATABASE_URL_RESPALDO` = cadena **directa** del rol `dentapp_respaldo` (§3.4, host sin `-pooler`); Variable `AGE_PUBLIC_KEY` = la clave pública `age1…`.
-4. Actions → **«Respaldo de la base» → Run workflow**.
-5. Descarga el artefacto `respaldo-dentapp` y pruébalo: `age -d -i clave-respaldos.txt dentapp-AAAA-MM-DD.dump.age > dentapp.dump` y `pg_restore --list dentapp.dump | head` (lista tablas). Restáuralo en una rama de prueba de Neon: `pg_restore --no-owner -d "<cadena directa de la rama dev>" dentapp.dump`.
-6. Cada **primer día del mes**: descarga el artefacto más reciente (`gh run download`) y guárdalo (cifrado tal cual) en un disco externo; conserva 12 meses. Revisa semanalmente que haya un respaldo reciente: GitHub **desactiva los workflows programados tras 60 días sin actividad** del repo.
+2. **Bucket de respaldos** (Cloudflare → R2 → *Create bucket*): nombre `dentapp-respaldos`, **privado** (sin acceso público ni dominio personalizado). Un bucket **aparte** del de archivos, para que un token filtrado no abra todo.
+3. **Token de R2 para el workflow**: R2 → *Manage API tokens* → *Create API token* → permiso **Object Read & Write** limitado **solo** al bucket `dentapp-respaldos`. **R2 no ofrece un token permanente de «solo escritura»** (las opciones son Admin y Object, lectura/escritura o solo lectura; según su documentación): por eso el paso 4 es obligatorio, para que quien robe ese token no pueda borrar ni sobrescribir respaldos. Copia Access Key ID y Secret (se ven una sola vez), más el Account ID, al gestor.
+4. **Bloqueo y ciclo de vida del bucket** (bucket → *Settings*):
+   - **Bucket lock** (bloqueo de objetos): regla de retención **30 días** sobre todo el bucket (CLI equivalente: `npx wrangler r2 bucket lock add dentapp-respaldos --name retener-30d --retention-days 30`). Mientras dure, nadie —ni el token— puede borrar ni sobrescribir un respaldo; ni tú desde el panel. Un archivo de prueba subido también queda 30 días.
+   - **Object lifecycle rule**: *Delete objects* tras **90 días** (elige entre 30 y 365 según cuánto histórico quieras; **nunca menos** que el bloqueo, que tiene prioridad sobre el ciclo de vida).
+5. **Clave de cifrado** (en tu Mac, una vez): crea una carpeta **fuera de iCloud y de cualquier repositorio** (en este Mac, `~/Desktop` y `~/Documents` pueden estar sincronizados con iCloud: verifica *Ajustes → ID de Apple → iCloud → iCloud Drive*; usa p. ej. `~/claves-tmp`): `umask 077; mkdir -p ~/claves-tmp && cd ~/claves-tmp && age-keygen -o clave-respaldos.txt`. Guarda `clave-respaldos.txt` (contiene la clave **privada**) en el gestor y en un USB guardado en otro lugar físico, y **bórrala del disco** (`rm clave-respaldos.txt`) cuando tengas las dos copias; sin ella los respaldos no se pueden abrir. La línea `# public key: age1…` es la única que va a GitHub.
+6. **GitHub** → `DentApp-BackEnd` → Settings → Environments → **`respaldos`** (o, si tus repos son privados y tu plan no permite environments, como secretos de repositorio; ver P-14): secretos `DATABASE_URL_RESPALDO` (cadena **directa** del rol `dentapp_respaldo`, §3.4, host sin `-pooler`), `R2_RESPALDO_ACCOUNT_ID`, `R2_RESPALDO_ACCESS_KEY_ID`, `R2_RESPALDO_SECRET_ACCESS_KEY`, `R2_RESPALDO_BUCKET` (`dentapp-respaldos`); variable `AGE_PUBLIC_KEY` = la clave pública `age1…`. Después, **Settings → Secrets and variables → Actions → Variables (repositorio)** → `RESPALDO_ACTIVO` = `true`. (Sin esta variable el job se omite; con ella activa, si falta cualquier secreto el workflow **falla** y abre un *issue*: falla cerrado.)
+7. Actions → **«Respaldo de la base» → Run workflow**. Los registros del workflow no muestran datos ni nombres de objetos; si falla, el *issue* solo trae el enlace a la ejecución.
+8. **Restaurar de prueba** (obligatorio una vez, y cada trimestre): el volcado y la clave son datos sensibles, así que:
+   1. Crea una carpeta temporal **fuera de iCloud y de repositorios**: `umask 077; mkdir -p ~/restauracion-tmp && chmod 700 ~/restauracion-tmp && cd ~/restauracion-tmp`.
+   2. Descarga el último respaldo desde Cloudflare → R2 → `dentapp-respaldos` → el objeto `dentapp-AAAA-MM-DD.dump.age` → *Download*, a esa carpeta. Trae también `clave-respaldos.txt` desde tu gestor/USB a la misma carpeta (`chmod 600`).
+   3. `age -d -i clave-respaldos.txt dentapp-AAAA-MM-DD.dump.age > dentapp.dump && chmod 600 dentapp.dump` y `pg_restore --list dentapp.dump | head` (lista tablas).
+   4. Restaura en una **rama efímera de Neon**, no en `dev`: Neon → Branches → *Create branch* desde `dev` (sin datos reales), nombre `restauracion-prueba`; `pg_restore --no-owner -d "<cadena directa de esa rama>" dentapp.dump`; comprueba que hay tablas y filas (`SELECT count(*) FROM pacientes;` etc.) y anota cuánto tardó (debe caber en el RTO).
+   5. **Limpia todo**: borra la rama `restauracion-prueba` en Neon; `cd ~ && rm -rf ~/restauracion-tmp` (incluye `dentapp.dump` y la copia de la clave); vacía la Papelera. Verifica con `ls ~/restauracion-tmp` que no existe.
+9. **Retención y vigilancia**: los diarios cubren el periodo del ciclo de vida (§4). Cada **primer día del mes**, descarga el último respaldo (cifrado tal cual) a un disco externo y consérvalo 12 meses. Revisa semanalmente que haya un respaldo reciente: GitHub **desactiva los workflows programados tras 60 días sin actividad** del repo.
 
-Comprobar: el workflow termina en verde y el descifrado produce un archivo que `pg_restore --list` lee. Si falla el workflow: se abre un *issue* automático y te llega correo; causas típicas: cadena de conexión mal (falla `pg_dump`), `AGE_PUBLIC_KEY` vacía.
+Comprobar: el workflow termina en verde; el bucket muestra el objeto del día (con su tamaño; el workflow ya compara el tamaño subido con el local); y la restauración de prueba funcionó. Si falla el workflow: se abre un *issue* y te llega correo. Causas típicas: `Respaldo activado pero faltan…` (secreto que no se cargó), `pg_dump falló` (cadena de conexión o rol sin permisos de lectura: repite los `GRANT SELECT` de §6.1), `AGE_PUBLIC_KEY no parece una clave pública age`, error de subida (token sin permiso en el bucket o Account ID mal).
 
 ---
 
@@ -428,7 +468,7 @@ Te pide una contraseña (con PKCS12 la contraseña de la llave es la misma que l
 Comprobar: `keytool -list -keystore dentapp-upload.jks` muestra el alias `upload`.
 
 ### 13.3 Construir el `.aab` firmado (recomendado: GitHub Actions)
-1. GitHub → repo `DentApp-Mobil` → **Settings → Secrets and variables → Actions → New repository secret**: `ANDROID_KEYSTORE_BASE64` (salida de `base64 -i dentapp-upload.jks | pbcopy`; luego pégalo), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`upload`), `ANDROID_KEY_PASSWORD` (igual que la del almacén).
+1. GitHub → repo `DentApp-Mobil` → **Settings → Environments → New environment** `release`, restringido a la rama `main` (*Deployment branches → Selected branches*), y **dentro de ese environment** → *Add environment secret* (no como secretos de repositorio, que cualquier workflow de cualquier rama puede leer). Si tu plan no permite environments en repos privados, usa secretos de repositorio y no permitas Actions de forks. Nota: `android-release.yml` hoy lee secretos de repositorio; para que lea los del environment hace falta añadir `environment: release` al job (cambio del equipo móvil, P-15): hasta entonces, déjalos como secretos de repositorio. Los cuatro secretos: `ANDROID_KEYSTORE_BASE64` (salida de `base64 -i dentapp-upload.jks | pbcopy`; luego pégalo), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`upload`), `ANDROID_KEY_PASSWORD` (igual que la del almacén).
 2. **Actions → «Android release (AAB firmado)» → Run workflow**: `api_url` = `https://api.<DOMINIO>/api/v1` (**https obligatorio**; la app rechaza http fuera de depuración) y `build_number` (versionCode; **debe ser mayor que el anterior subido a Play**, empieza en `1`; sube el número cada vez, aunque sea una prueba).
 3. Descarga los artefactos: `dentapp-aab` (el `.aab`, 14 días) y `dentapp-simbolos-dart` (símbolos para leer errores ofuscados; **guárdalos** por versión). El workflow **no publica nada solo**.
 Comprobar: el workflow termina en verde; incluye pasos de verificación de firma (falla si el `.aab` quedó firmado con la llave de depuración) y de alineación a 16 KB. Si falla por «Falta la llave de release»: faltan secretos o están mal escritos.
@@ -469,6 +509,7 @@ Hazla **completa** y en este orden después del §11. Marca cada línea.
 **Web**
 - [ ] `https://app.<DOMINIO>` carga; `curl -sI` muestra CSP, HSTS, `Referrer-Policy`, `Permissions-Policy`; `config.json` apunta a `https://api.<DOMINIO>/api/v1`.
 - [ ] Iniciar sesión (doctor) con MFA: en DevTools (F12) → *Application → Cookies* → `https://api.<DOMINIO>` → cookie `dentapp_rt` con **Secure**, **HttpOnly**, **SameSite=Strict** y **sin** `Domain`. Recarga la página: la sesión se renueva sola (refresh por cookie).
+- [ ] `curl -sI https://app.<DOMINIO>/portal/entrar | grep -i cache-control` → debe incluir `no-store`. Hoy el `render.yaml` de la web solo lo declara para `/index.html` y `/config.json`; si en una ruta profunda no aparece (o aparece una caché larga), anótalo: es el **P-16** para el equipo web. No bloquea la salida (es la cáscara de la aplicación, sin datos), pero no debe quedar con una caché larga.
 - [ ] Sin errores rojos de CSP ni CORS en la consola del navegador.
 - [ ] Crear un paciente y una cita de prueba; ver la agenda.
 
@@ -518,9 +559,9 @@ Si cualquier línea falla y no está claro por qué, **no des acceso a pacientes
 
 Detectadas al contrastar `render.yaml`, `.env.example`, `validateEnv` y los repos de web/móvil el 2026-12-26.
 
-- **P-1 Repos públicos y respaldos.** Los tres repos son públicos; `docs/despliegue.md` §11 exige «repositorio privado» y `respaldo.yml` sube el volcado (cifrado) como artefacto, descargable por cualquiera en un repo público. Además `production`/`respaldos` no tienen revisores ni restricción de rama y `main` no tiene protección (se hace en §2). Decisión de Kevin (§0.4); si se mantiene público, mover el destino del respaldo (p. ej. a un almacenamiento privado como R2) antes de activarlo.
+- **P-1 Repos públicos y protecciones.** Los tres repos son públicos (`docs/despliegue.md` §11 exige «repositorio privado»); `production` y `respaldos` existen sin revisores ni restricción de rama y `main` no tiene protección (se configura en §2 solo con repos públicos). Con repos privados la puerta de aprobación se pierde (§0.5). Decisión de Kevin. **Resuelto en este PR**: `respaldo.yml` ya no sube artefactos de Actions: cifra con age y sube a un bucket privado de R2, con imágenes fijadas por digest y falla cerrado (§12). Falta que alguien lo ejecute realmente.
 - **P-2 `render.yaml` incompleto respecto a `validateEnv`.** No declara `R2_*` ni `CORREO_*` ni `GOOGLE_*` (todas opcionales), y su último comentario («se declaran aquí cuando esa funcionalidad se fusione a main») está obsoleto: Google y archivos ya están en `main` y en `.env.example`. Hoy se agregan a mano en el Dashboard (§5.2). Verificar con Render si una sincronización posterior del Blueprint conserva las variables no declaradas; si no, declararlas con `sync: false`.
-- **P-3 `docs/despliegue.md` desactualizado.** La tabla de §2 dice que `JWT_PORTAL_SECRET` y las `R2_*` («nombres provisionales») se añaden «al fusionar»: ya existen y están confirmadas en `env.validation.ts`; el bloque SQL del rol de respaldo (§1.3) termina con las tres comillas de cierre pegadas a la última línea (falta el salto de línea). Tampoco menciona que `renderSubdomainPolicy` requiere un cambio de código/PR.
+- **P-3 `docs/despliegue.md` desactualizado.** §1.5 y el diagrama siguen describiendo el respaldo como artefacto de GitHub (ahora va a R2, §12 de este runbook) y citan `AGE_PUBLIC_KEY` sin las variables nuevas. La tabla de §2 dice que `JWT_PORTAL_SECRET` y las `R2_*` («nombres provisionales») se añaden «al fusionar»: ya existen y están confirmadas en `env.validation.ts`; el bloque SQL del rol de respaldo (§1.3) termina con las tres comillas de cierre pegadas a la última línea (falta el salto de línea). Tampoco menciona que `renderSubdomainPolicy` requiere un cambio de código/PR.
 - **P-4 `docs/runbook-lanzamiento.md`** describía «cinco migraciones»; hay 13 en `prisma/migrations` (incluye `google_importacion`, `google_paginas`, `agenda*`, y `20261225000100_cargo_anulado_por_cita`). Las migraciones sin script `.down.sql` en `prisma/rollback/` son todas menos cuatro: documentar el rollback de las demás o declarar que solo se restaura el respaldo. (Se actualizó el texto de `runbook-lanzamiento.md` para apuntar a este runbook, sin cambiar sus instrucciones.)
 - **P-5 Web sin páginas de política de privacidad ni términos.** El registro del portal (`portal-registro.ts`) pide aceptar «los términos y el aviso de privacidad» sin enlace, y no existen rutas públicas con esos textos. Play exige una URL pública de la política enlazada también dentro de la app. Falta que el equipo agregue las páginas (el texto lo aporta Kevin).
 - **P-6 Versiones de términos/privacidad en tres sitios.** `PORTAL_TERMINOS_VERSION` / `PORTAL_PRIVACIDAD_VERSION` (backend, por defecto `1`), constantes `TERMINOS_VERSION`/`PRIVACIDAD_VERSION` en la web (`portal.constantes.ts`) y `--dart-define=PORTAL_*_VERSION` en el móvil (por defecto `1`; el workflow `android-release.yml` no los pasa). Si se sube la versión en uno, el registro responde 422 `TERMINOS_DESACTUALIZADOS`. Mantenerlos sincronizados o exponer la versión por API.
@@ -531,6 +572,9 @@ Detectadas al contrastar `render.yaml`, `.env.example`, `validateEnv` y los repo
 - **P-11 `TRUST_PROXY=2` sin confirmar con Render real.** Correcto según Express para cliente → Cloudflare → balanceador de Render → app; no se pudo confirmar si Render añade un salto extra (la documentación de Render consultada no lo describe). Sigue la prueba de §9; el valor final debe quedar en `render.yaml` y `CLAUDE.md`.
 - **P-12 Primer despliegue automático al crear el servicio** (Render ejecuta uno aunque `autoDeployTrigger: off`) corre antes de la primera migración; los workers de fondo (`TAREAS_WORKER_ACTIVO`, Google) pueden registrar errores por tablas inexistentes hasta §6. No se probó si el arranque lo tolera; confirmar y, si no, documentarlo o retrasar los workers.
 - **P-13 Nombre de repo móvil**: la carpeta local es `DentApp-Mobile` y el repo de GitHub es `DentApp-Mobil`; `CLAUDE.md` usa `DentApp-Mobil`. Unificar en la documentación.
+- **P-14 Flujo para repos privados.** `migrar-y-desplegar.yml` asume la opción (b): se dispara solo con `workflow_run` tras el CI y su única puerta es el environment `production` con revisores. Con repos privados esa puerta no existe: antes de mergear nada a `main`, quitar `workflow_run` (dejar solo `workflow_dispatch`) y decidir si las migraciones salen del workflow (secreto del propietario en GitHub) o se aplican a mano (§0.5). Igual con `respaldo.yml` (`environment: respaldos`) si el plan no admite environments.
+- **P-15 Secretos `ANDROID_*` sin environment.** `DentApp-Mobil/.github/workflows/android-release.yml` lee secretos de repositorio. Crear el environment `release` (rama `main`) y añadir `environment: release` al job para que solo `main` pueda firmar.
+- **P-16 `Cache-Control: no-store` en rutas profundas de la web.** `DentApp-FrontEnd/render.yaml` lo declara solo para `/index.html` y `/config.json`; las rutas reescritas a la SPA (`/portal/entrar`, `/p/<slug>`…) pueden no heredarlo. Comprobar con el `curl` del §14 y, si falta, añadir la cabecera para esas rutas (o para `/*` salvo los `.js`/`.css` con hash).
 
 ---
 
@@ -544,5 +588,7 @@ Detectadas al contrastar `render.yaml`, `.env.example`, `validateEnv` y los repo
 - `pg-connection-string` 2.14.1 con la cadena de Neon: trata `sslmode=require` como `verify-full` con aviso e ignora `channel_binding`.
 - Documentación de Render (vía Context7 y su sitio): `renderSubdomainPolicy: disabled` (404 en el subdominio; exige un dominio propio), `autoDeployTrigger: off|checksPass|commit`, `headers` y `routes` de sitios estáticos, y el parámetro `ref` del deploy hook.
 - GitHub (`gh`, solo lectura): repos públicos; `production` y `respaldos` existen sin reglas ni secretos; `main` sin protección.
+- `respaldo.yml` nuevo: YAML válido (cargado con Ruby) y `bash -n` correcto en cada paso; el paso «Comprobar la configuración» se ejecutó en local: sin variables → falla listando los nombres faltantes; con `AGE_PUBLIC_KEY` sin prefijo `age1` → falla; con todo → pasa. El filtro `sed` del error de `pg_dump` oculta URL y host `*.neon.tech`. Imágenes: `postgres:16-alpine@sha256:e7642ac3…` (digest del índice multi-arquitectura leído del registro) y `amazon/aws-cli:2.44.8@sha256:907b5412…` (`aws --version` en local: 2.44.8). El resto de workflows con secretos (`migrar-y-desplegar.yml`) no usa imágenes de contenedor; el `postgres:16-alpine` de `ci.yml` es un servicio de pruebas sin secretos y no se tocó.
+- Documentación de Cloudflare R2 (herramienta de búsqueda de su documentación): los tokens permanentes de R2 son Admin Read & Write/Read only y Object Read & Write/Read only (no existe «solo escritura»); las reglas de *bucket lock* tienen prioridad sobre las de ciclo de vida. Documentación de GitHub: los *environments* de repos privados dependen del plan.
 
-**No verificado (requiere los servicios reales):** menús y nombres exactos de los paneles de Neon, Render, Cloudflare y Play Console; compatibilidad del *pooler* de Neon, del rol `dentapp_app` y del `migrate deploy` contra un Neon real; el número de saltos de proxy de Render; el comportamiento del primer despliegue sobre una base vacía; precios y límites de los planes; los workflows de GitHub no se han ejecutado; el `.aab` no se construyó ni se subió a Play; los textos legales no existen todavía.
+**No verificado (requiere los servicios reales):** menús y nombres exactos de los paneles de Neon, Render, Cloudflare y Play Console; compatibilidad del *pooler* de Neon, del rol `dentapp_app` y del `migrate deploy` contra un Neon real; el número de saltos de proxy de Render; el comportamiento del primer despliegue sobre una base vacía; precios y límites de los planes; los workflows de GitHub no se han ejecutado; el `.aab` no se construyó ni se subió a Play; la subida real a R2 y la restauración completa con el workflow nuevo no se probaron (no hay bucket ni secretos); si el plan de GitHub deja usar revisores en repos privados; los textos legales no existen todavía.

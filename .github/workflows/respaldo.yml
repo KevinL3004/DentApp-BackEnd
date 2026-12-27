@@ -1,5 +1,10 @@
-# Respaldo lógico diario de Neon, cifrado con age y guardado como artefacto privado del repo
-# (30 días). Complementa el PITR de Neon. Rol de solo lectura (dentapp_respaldo). Ver docs/despliegue.md §1.5.
+# Respaldo lógico diario de Neon, cifrado con age y subido a un bucket PRIVADO de R2 (`dentapp-respaldos`,
+# distinto del de archivos). Complementa el PITR de Neon. Rol de solo lectura (dentapp_respaldo).
+# Ya NO se guarda como artefacto de Actions (en un repo público sería descargable por cualquiera).
+# Falla cerrado: solo corre si el repositorio tiene la variable RESPALDO_ACTIVO=true (Settings → Secrets and
+# variables → Actions → Variables, a nivel de repositorio) y, una vez activo, falla si falta cualquier secreto.
+# Mientras no esté configurado, el respaldo es el PITR de Neon. Ver docs/runbook-kevin.md §12 y docs/despliegue.md §1.5.
+# Los logs no imprimen datos ni nombres de objetos: la salida de pg_dump y de la subida se filtra o se descarta.
 name: Respaldo de la base
 
 on:
@@ -11,33 +16,97 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  group: respaldo-base
+  cancel-in-progress: false
+
+env:
+  # Imágenes fijadas por versión Y digest (reproducible; sin sorpresas con secretos en el entorno).
+  POSTGRES_IMAGE: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+  AWSCLI_IMAGE: amazon/aws-cli:2.44.8@sha256:907b541299a1205cec6fb80ac7c4aec3c7bff7159b1cf5e2241a03fe253e60a1
+
 jobs:
   respaldo:
-    runs-on: ubuntu-latest
+    # Variable de REPOSITORIO (las de environment aún no existen al evaluar este `if`).
+    if: ${{ vars.RESPALDO_ACTIVO == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     environment: respaldos
     steps:
+      - name: Comprobar la configuración (falla cerrado si falta algo)
+        env:
+          DATABASE_URL_RESPALDO: ${{ secrets.DATABASE_URL_RESPALDO }}
+          AGE_PUBLIC_KEY: ${{ vars.AGE_PUBLIC_KEY }}
+          R2_RESPALDO_ACCOUNT_ID: ${{ secrets.R2_RESPALDO_ACCOUNT_ID }}
+          R2_RESPALDO_ACCESS_KEY_ID: ${{ secrets.R2_RESPALDO_ACCESS_KEY_ID }}
+          R2_RESPALDO_SECRET_ACCESS_KEY: ${{ secrets.R2_RESPALDO_SECRET_ACCESS_KEY }}
+          R2_RESPALDO_BUCKET: ${{ secrets.R2_RESPALDO_BUCKET }}
+        run: |
+          faltan=""
+          for v in DATABASE_URL_RESPALDO AGE_PUBLIC_KEY R2_RESPALDO_ACCOUNT_ID R2_RESPALDO_ACCESS_KEY_ID R2_RESPALDO_SECRET_ACCESS_KEY R2_RESPALDO_BUCKET; do
+            [ -n "${!v}" ] || faltan="$faltan $v"
+          done
+          if [ -n "$faltan" ]; then
+            echo "::error::Respaldo activado pero faltan en el environment respaldos:$faltan"
+            exit 1
+          fi
+          case "$AGE_PUBLIC_KEY" in
+            age1*) ;;
+            *) echo "::error::AGE_PUBLIC_KEY no parece una clave pública age (debe empezar por age1)"; exit 1 ;;
+          esac
       - name: Volcado (pg_dump 16, formato custom)
         env:
           PGURL: ${{ secrets.DATABASE_URL_RESPALDO }}
-        run: docker run --rm -e PGURL postgres:16-alpine sh -c 'pg_dump -Fc --no-owner "$PGURL"' > dentapp.dump
+        run: |
+          umask 077
+          if ! docker run --rm -e PGURL "$POSTGRES_IMAGE" sh -c 'pg_dump -Fc --no-owner "$PGURL"' > dentapp.dump 2> pg_dump.err; then
+            echo "::error::pg_dump falló; se muestran solo las primeras líneas del error, sin URL ni host"
+            head -n 3 pg_dump.err | sed -E 's#postgres(ql)?://[^[:space:]]*#<url>#g; s#[A-Za-z0-9.-]+\.neon\.tech#<host>#g'
+            rm -f dentapp.dump pg_dump.err
+            exit 1
+          fi
+          rm -f pg_dump.err
       - name: El volcado es legible y no está vacío
         run: |
           test "$(stat -c %s dentapp.dump)" -gt 20000
-          docker run --rm -i postgres:16-alpine pg_restore --list < dentapp.dump | grep -q "TABLE DATA"
+          docker run --rm -i "$POSTGRES_IMAGE" pg_restore --list < dentapp.dump | grep -q "TABLE DATA"
       - name: Cifrar con age (clave pública; la privada la guarda Kevin fuera de línea)
         env:
           AGE_PUBLIC_KEY: ${{ vars.AGE_PUBLIC_KEY }}
         run: |
-          sudo apt-get install -y --no-install-recommends age
-          age -r "$AGE_PUBLIC_KEY" -o "dentapp-$(date -u +%F).dump.age" dentapp.dump
-          rm dentapp.dump
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: respaldo-dentapp
-          path: dentapp-*.dump.age
-          retention-days: 30
-          if-no-files-found: error
-      - name: Avisar si falla (abre un issue)
+          umask 077
+          sudo apt-get install -y --no-install-recommends age > /dev/null
+          ARCHIVO="dentapp-$(date -u +%F).dump.age"
+          age -r "$AGE_PUBLIC_KEY" -o "$ARCHIVO" dentapp.dump
+          rm -f dentapp.dump
+          echo "ARCHIVO=$ARCHIVO" >> "$GITHUB_ENV"
+      - name: Subir a R2 (bucket privado de respaldos) y comprobar el tamaño
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_RESPALDO_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_RESPALDO_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: https://${{ secrets.R2_RESPALDO_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_DEFAULT_REGION: auto
+          # R2 no admite los checksums opcionales que añaden las versiones recientes de la CLI
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          BUCKET: ${{ secrets.R2_RESPALDO_BUCKET }}
+        run: |
+          docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_ENDPOINT_URL -e AWS_DEFAULT_REGION \
+            -e AWS_REQUEST_CHECKSUM_CALCULATION -e AWS_RESPONSE_CHECKSUM_VALIDATION \
+            -v "$PWD:/datos:ro" "$AWSCLI_IMAGE" \
+            s3 cp --only-show-errors "/datos/$ARCHIVO" "s3://$BUCKET/$ARCHIVO"
+          local_size="$(stat -c %s "$ARCHIVO")"
+          remoto="$(docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_ENDPOINT_URL -e AWS_DEFAULT_REGION \
+            -e AWS_REQUEST_CHECKSUM_CALCULATION -e AWS_RESPONSE_CHECKSUM_VALIDATION "$AWSCLI_IMAGE" \
+            s3api head-object --bucket "$BUCKET" --key "$ARCHIVO" --query ContentLength --output text)"
+          if [ "$remoto" != "$local_size" ]; then
+            echo "::error::El tamaño subido no coincide con el local"
+            exit 1
+          fi
+      - name: Borrar copias locales
+        if: ${{ always() }}
+        run: rm -f dentapp.dump dentapp-*.dump.age pg_dump.err
+      - name: Avisar si falla (abre un issue sin datos)
         if: ${{ failure() }}
         env:
           GH_TOKEN: ${{ github.token }}
