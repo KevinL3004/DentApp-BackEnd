@@ -439,6 +439,103 @@ describe('Portal: registro, login, sesiones y cuenta (e2e)', () => {
         .expect(401);
     });
 
+    const inactivarMovil = (sesionId: string, minutos: number) =>
+      ctx.prisma.sesionPortal.update({
+        where: { id: sesionId },
+        data: { ultimaActividadEn: new Date(Date.now() - minutos * 60_000) },
+      });
+    const sesionMovilNueva = (cuentaId: string) =>
+      ctx.prisma.sesionPortal.findFirstOrThrow({
+        where: { cuentaPacienteId: cuentaId, cliente: 'MOVIL' },
+        orderBy: { creadoEn: 'desc' },
+      });
+
+    it('inactividad de 30 min móvil: vence en el servidor (acceso y refresh → SESION_INVALIDA y revoca)', async () => {
+      const cuenta = await crearCuenta(ctx);
+
+      const acceso = await loginPaciente(ctx, cuenta.celularNormalizado!, {
+        cliente: 'MOVIL',
+      });
+      const sAcceso = await sesionMovilNueva(cuenta.id);
+      await inactivarMovil(sAcceso.id, 31);
+      const r1 = await ctx
+        .http()
+        .get('/api/v1/portal/cuenta')
+        .set('Authorization', bearerPaciente(acceso))
+        .expect(401);
+      expect(json<{ codigo: string }>(r1).codigo).toBe('SESION_INVALIDA');
+      const revocadaAcceso = await ctx.prisma.sesionPortal.findUniqueOrThrow({
+        where: { id: sAcceso.id },
+      });
+      expect(revocadaAcceso.revocadaEn).not.toBeNull();
+      expect(revocadaAcceso.motivoRevocacion).toBe('INACTIVIDAD');
+
+      const refresco = await loginPaciente(ctx, cuenta.celularNormalizado!, {
+        cliente: 'MOVIL',
+      });
+      const sRefresco = await sesionMovilNueva(cuenta.id);
+      expect(sRefresco.id).not.toBe(sAcceso.id);
+      await inactivarMovil(sRefresco.id, 31);
+      const r2 = await ctx
+        .http()
+        .post('/api/v1/portal/auth/refresh')
+        .send({ refreshToken: refresco.refreshToken })
+        .expect(401);
+      expect(json<{ codigo: string }>(r2).codigo).toBe('SESION_INVALIDA');
+      const revocadaRefresco = await ctx.prisma.sesionPortal.findUniqueOrThrow({
+        where: { id: sRefresco.id },
+      });
+      expect(revocadaRefresco.motivoRevocacion).toBe('INACTIVIDAD');
+      await ctx
+        .http()
+        .get('/api/v1/portal/cuenta')
+        .set('Authorization', bearerPaciente(refresco))
+        .expect(401);
+    });
+
+    it('móvil activo (29 min) refresca y accede; el latido GET /portal/cuenta cuenta como actividad; web activa sigue igual', async () => {
+      const cuenta = await crearCuenta(ctx);
+      const m = await loginPaciente(ctx, cuenta.celularNormalizado!, {
+        cliente: 'MOVIL',
+      });
+      const s = await sesionMovilNueva(cuenta.id);
+
+      await inactivarMovil(s.id, 29);
+      await ctx
+        .http()
+        .get('/api/v1/portal/cuenta')
+        .set('Authorization', bearerPaciente(m))
+        .expect(200);
+      const tras = await ctx.prisma.sesionPortal.findUniqueOrThrow({
+        where: { id: s.id },
+      });
+      expect(Date.now() - tras.ultimaActividadEn.getTime()).toBeLessThan(
+        60_000,
+      );
+
+      await inactivarMovil(s.id, 29);
+      await ctx
+        .http()
+        .post('/api/v1/portal/auth/refresh')
+        .send({ refreshToken: m.refreshToken })
+        .expect(200);
+      const vigente = await ctx.prisma.sesionPortal.findUniqueOrThrow({
+        where: { id: s.id },
+      });
+      expect(vigente.revocadaEn).toBeNull();
+
+      const w = await loginPaciente(ctx, cuenta.celularNormalizado!);
+      await ctx.prisma.sesionPortal.updateMany({
+        where: { cuentaPacienteId: cuenta.id, cliente: 'WEB' },
+        data: { ultimaActividadEn: new Date(Date.now() - 29 * 60_000) },
+      });
+      await ctx
+        .http()
+        .get('/api/v1/portal/cuenta')
+        .set('Authorization', bearerPaciente(w))
+        .expect(200);
+    });
+
     it('sesiones propias: listar, cerrar una (404 si es ajena) y cerrar todas', async () => {
       const a = await crearCuenta(ctx);
       const b = await crearCuenta(ctx);

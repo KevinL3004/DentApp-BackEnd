@@ -63,6 +63,17 @@ export class SesionesPortalService {
     return this.config.getOrThrow<number>(clave);
   }
 
+  /** Inactividad máxima comprobada en el servidor: web y móvil (Kevin, 2026-12-26: móvil también 30 min). */
+  private inactividadMaxMs(cliente: Cliente): number {
+    return (
+      this.num(
+        cliente === 'MOVIL'
+          ? 'PORTAL_MOVIL_INACTIVIDAD_MIN'
+          : 'PORTAL_WEB_INACTIVIDAD_MIN',
+      ) * MS_MIN
+    );
+  }
+
   /** Una sesión por dispositivo: la anterior del mismo dispositivo se revoca. */
   async crear(
     datos: {
@@ -240,9 +251,8 @@ export class SesionesPortalService {
 
       if (!sesionValida) return { tipo: 'INVALIDA' } as const;
       if (
-        sesion.cliente === 'WEB' &&
         ahora.getTime() - sesion.ultimaActividadEn.getTime() >
-          this.num('PORTAL_WEB_INACTIVIDAD_MIN') * MS_MIN
+        this.inactividadMaxMs(sesion.cliente)
       ) {
         return { tipo: 'INACTIVO', sesion } as const;
       }
@@ -388,10 +398,7 @@ export class SesionesPortalService {
       throw noAutorizado();
     }
     const inactivo = ahora.getTime() - sesion.ultimaActividadEn.getTime();
-    if (
-      sesion.cliente === 'WEB' &&
-      inactivo > this.num('PORTAL_WEB_INACTIVIDAD_MIN') * MS_MIN
-    ) {
+    if (inactivo > this.inactividadMaxMs(sesion.cliente)) {
       await this.revocar(sesion.id, 'INACTIVIDAD');
       throw noAutorizado();
     }
