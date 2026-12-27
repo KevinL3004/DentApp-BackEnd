@@ -73,11 +73,18 @@ jobs:
       - name: Cifrar con age (clave pública; la privada la guarda Kevin fuera de línea)
         env:
           AGE_PUBLIC_KEY: ${{ vars.AGE_PUBLIC_KEY }}
+          AGE_VERSION: v1.2.1
+          AGE_SHA256: 7df45a6cc87d4da11cc03a539a7470c15b1041ab2b396af088fe9990f7c79d50
         run: |
+          set -euo pipefail
           umask 077
-          sudo apt-get install -y --no-install-recommends age > /dev/null
+          # age fijado en v1.2.1 y verificado por SHA-256 antes de ejecutarlo.
+          curl -fsSL -o "$RUNNER_TEMP/age.tgz" \
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "$AGE_SHA256  $RUNNER_TEMP/age.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/age.tgz" -C "$RUNNER_TEMP" age/age
           ARCHIVO="dentapp-$(date -u +%F).dump.age"
-          age -r "$AGE_PUBLIC_KEY" -o "$ARCHIVO" dentapp.dump
+          "$RUNNER_TEMP/age/age" -r "$AGE_PUBLIC_KEY" -o "$ARCHIVO" dentapp.dump
           rm -f dentapp.dump
           echo "ARCHIVO=$ARCHIVO" >> "$GITHUB_ENV"
       - name: Subir a R2 (bucket privado de respaldos) y comprobar el tamaño
