@@ -485,6 +485,85 @@ describe('B5: avisos del personal, notificaciones del paciente, configuración y
       expect(rb.body.accesosFallidosRepetidos).toEqual([]);
       expect(rb.body.cambiosDeCredenciales).toEqual([]);
     });
+
+    it('matriz rol → sección: bloqueos y actividad inusual solo DOCTOR; borrado, reactivaciones y credenciales solo gestores; ASISTENTE nada de eso', async () => {
+      const borrado = await ctx.prisma.solicitudBorradoPortal.create({
+        data: {
+          clinicaId: a.clinicaId,
+          identificadorHmac: randomBytes(32).toString('hex'),
+        },
+      });
+      const pSus = await crearPaciente(ctx, a, { nombres: 'Suspendida2' });
+      const cSus = await crearCuenta(ctx);
+      const eSus = await enlazar(ctx, a, cSus.id, pSus.id);
+      await ctx.prisma.enlacePortal.update({
+        where: { id: eSus.id },
+        data: {
+          revocadoEn: new Date(),
+          revocadoMotivo: 'SUSPENDIDO_RESTABLECIMIENTO',
+        },
+      });
+      const pCred = await crearPaciente(ctx, a, { nombres: 'Credencial2' });
+      const cCred = await crearCuenta(ctx);
+      await enlazar(ctx, a, cCred.id, pCred.id);
+      await ctx.prisma.auditoria.create({
+        data: {
+          clinicaId: a.clinicaId,
+          cuentaPacienteId: cCred.id,
+          accion: 'PORTAL_PASSWORD_CAMBIADO',
+          entidad: 'CuentaPaciente',
+          entidadId: cCred.id,
+        },
+      });
+      for (let i = 0; i < 3; i++) {
+        await ctx.prisma.auditoria.create({
+          data: {
+            cuentaPacienteId: cCred.id,
+            accion: 'PORTAL_CUENTA_BLOQUEADA',
+            entidad: 'CuentaPaciente',
+            entidadId: cCred.id,
+          },
+        });
+      }
+      await ctx.prisma.auditoria.create({
+        data: {
+          clinicaId: a.clinicaId,
+          usuarioId: a.usuarios.asistente.id,
+          accion: 'PORTAL_ACTIVIDAD_LIMITADA',
+          entidad: 'Usuario',
+          entidadId: a.usuarios.asistente.id,
+        },
+      });
+
+      const contiene = (seccion: unknown, id: string) =>
+        JSON.stringify(seccion).includes(id);
+      const ver = async (quien: 'doctor' | 'encargada' | 'asistente') =>
+        (await personal(s[quien]).get('/avisos').expect(200)).body;
+
+      const d = await ver('doctor');
+      expect(contiene(d.solicitudesBorrado, borrado.id)).toBe(true);
+      expect(contiene(d.reactivacionesPendientes, eSus.id)).toBe(true);
+      expect(contiene(d.cambiosDeCredenciales, pCred.id)).toBe(true);
+      expect(contiene(d.accesosFallidosRepetidos, pCred.id)).toBe(true);
+      expect(contiene(d.actividadInusual, a.usuarios.asistente.id)).toBe(true);
+
+      const e = await ver('encargada');
+      expect(contiene(e.solicitudesBorrado, borrado.id)).toBe(true);
+      expect(contiene(e.reactivacionesPendientes, eSus.id)).toBe(true);
+      expect(contiene(e.cambiosDeCredenciales, pCred.id)).toBe(true);
+      expect(e.accesosFallidosRepetidos).toEqual([]);
+      expect(e.actividadInusual).toEqual([]);
+
+      const x = await ver('asistente');
+      expect(x.solicitudesBorrado).toEqual([]);
+      expect(x.reactivacionesPendientes).toEqual([]);
+      expect(x.cambiosDeCredenciales).toEqual([]);
+      expect(x.accesosFallidosRepetidos).toEqual([]);
+      expect(x.actividadInusual).toEqual([]);
+      // Las secciones de trabajo diario siguen para toda la plantilla.
+      expect(Array.isArray(x.solicitudesPortal)).toBe(true);
+      expect(Array.isArray(x.citasSinPago)).toBe(true);
+    });
   });
 
   // ------------------------------------------------------------------ worker

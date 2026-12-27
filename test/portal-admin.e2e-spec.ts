@@ -331,6 +331,45 @@ describe('Portal: gestión del personal y contexto (e2e)', () => {
       expect(r.status).toBe(409);
     });
 
+    it('accesos: cuenta lleva solo { id, nombres, celularParcial }; cuentas de otra clínica no aparecen; paciente ajeno → 404 uniforme', async () => {
+      const otra = await sembrarClinicaPortal(ctx, 'acc');
+      const propia = await crearCuenta(ctx);
+      const ajena = await crearCuenta(ctx);
+      const pac = await crearPaciente(ctx, clinica);
+      const pacOtra = await crearPaciente(ctx, otra);
+      const enlace = await enlazar(ctx, clinica, propia.id, pac.id);
+      // la cuenta propia también tiene acceso en la otra clínica, y la ajena solo allí
+      await enlazar(ctx, otra, propia.id, pacOtra.id);
+      await enlazar(ctx, otra, ajena.id, pacOtra.id, 'TUTOR');
+
+      const r = await admin(asistente)
+        .get(`/pacientes/${pac.id}/accesos`)
+        .expect(200);
+      const lista = json<
+        {
+          enlaceId: string;
+          cuenta: Record<string, unknown>;
+        }[]
+      >(r);
+      expect(lista).toHaveLength(1);
+      expect(lista[0].enlaceId).toBe(enlace.id);
+      expect(Object.keys(lista[0].cuenta).sort()).toEqual([
+        'celularParcial',
+        'id',
+        'nombres',
+      ]);
+      expect(lista[0].cuenta.id).toBe(propia.id);
+      expect(JSON.stringify(lista)).not.toContain(ajena.id);
+
+      const ajeno = await admin(doctor)
+        .get(`/pacientes/${pacOtra.id}/accesos`)
+        .expect(404);
+      const inexistente = await admin(doctor)
+        .get(`/pacientes/${randomUUID()}/accesos`)
+        .expect(404);
+      expect(ajeno.body).toEqual(inexistente.body);
+    });
+
     it('IDOR: enlace de otra cuenta, inexistente, tutor de un menor ya adulto, clínica con portal inactivo → mismo 404', async () => {
       const contexto = ctx.app.get(ContextoPortalService);
       const a = await crearCuenta(ctx);

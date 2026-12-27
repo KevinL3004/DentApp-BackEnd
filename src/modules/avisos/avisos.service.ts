@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ROLES_GESTORES } from '../auth/auth.constants';
 import type { UsuarioAutenticado } from '../auth/auth.tipos';
 import {
   BLOQUEOS_REPETIDOS,
@@ -37,6 +38,10 @@ export class AvisosService {
 
   calcular(actor: UsuarioAutenticado, ahora = new Date()) {
     const clinicaId = actor.clinicaId;
+    // Matriz rol → sección (diseño web A6 + CTO): bloqueos repetidos y actividad inusual solo DOCTOR;
+    // borrado, reactivaciones y credenciales solo gestores. A los demás, [] sin consultar.
+    const esDoctor = actor.rol === 'DOCTOR';
+    const esGestor = ROLES_GESTORES.includes(actor.rol);
     return this.prisma.$transaction(
       async (tx) => {
         const solicitudes = await tx.solicitudPortal.findMany({
@@ -119,54 +124,63 @@ export class AvisosService {
           take: MAX,
         });
 
-        const borrados = await tx.solicitudBorradoPortal.findMany({
-          where: { clinicaId, estado: 'PENDIENTE', borradoEn: null },
-          select: { id: true, creadoEn: true },
-          orderBy: { creadoEn: 'asc' },
-          take: MAX,
-        });
+        const borrados = esGestor
+          ? await tx.solicitudBorradoPortal.findMany({
+              where: { clinicaId, estado: 'PENDIENTE', borradoEn: null },
+              select: { id: true, creadoEn: true },
+              orderBy: { creadoEn: 'asc' },
+              take: MAX,
+            })
+          : [];
 
         // A2: suspendido por una contraseña temporal de otra clínica y la persona ya la cambió.
-        const reactivaciones = await tx.enlacePortal.findMany({
-          where: {
-            clinicaId,
-            revocadoMotivo: 'SUSPENDIDO_RESTABLECIMIENTO',
-            revocadoEn: { not: null },
-            borradoEn: null,
-            cuenta: { debeCambiarPassword: false },
-          },
-          select: {
-            id: true,
-            relacion: true,
-            revocadoEn: true,
-            paciente: nombre,
-          },
-          orderBy: { revocadoEn: 'asc' },
-          take: MAX,
-        });
+        const reactivaciones = esGestor
+          ? await tx.enlacePortal.findMany({
+              where: {
+                clinicaId,
+                revocadoMotivo: 'SUSPENDIDO_RESTABLECIMIENTO',
+                revocadoEn: { not: null },
+                borradoEn: null,
+                cuenta: { debeCambiarPassword: false },
+              },
+              select: {
+                id: true,
+                relacion: true,
+                revocadoEn: true,
+                paciente: nombre,
+              },
+              orderBy: { revocadoEn: 'asc' },
+              take: MAX,
+            })
+          : [];
 
         // M8: la bitácora de la clínica (`auditarEnClinicas`, sin usuario del personal).
-        const cambios = await tx.auditoria.findMany({
-          where: {
-            clinicaId,
-            usuarioId: null,
-            cuentaPacienteId: { not: null },
-            accion: { in: Object.keys(CAMBIOS) },
-            creadoEn: {
-              gte: new Date(ahora.getTime() - DIAS_CAMBIOS_CREDENCIALES * D),
-            },
-          },
-          select: { accion: true, cuentaPacienteId: true, creadoEn: true },
-          orderBy: { creadoEn: 'desc' },
-          take: MAX,
-        });
+        const cambios = esGestor
+          ? await tx.auditoria.findMany({
+              where: {
+                clinicaId,
+                usuarioId: null,
+                cuentaPacienteId: { not: null },
+                accion: { in: Object.keys(CAMBIOS) },
+                creadoEn: {
+                  gte: new Date(
+                    ahora.getTime() - DIAS_CAMBIOS_CREDENCIALES * D,
+                  ),
+                },
+              },
+              select: { accion: true, cuentaPacienteId: true, creadoEn: true },
+              orderBy: { creadoEn: 'desc' },
+              take: MAX,
+            })
+          : [];
 
         // MP-11: los bloqueos son eventos de cuenta (sin clínica); solo cuentan las enlazadas aquí.
         // El filtro por enlace va en SQL para no recorrer los bloqueos de todas las clínicas.
         const desdeBloqueos = new Date(ahora.getTime() - D).toISOString();
-        const repetidos = await tx.$queryRaw<
-          { cuentaPacienteId: string; bloqueos: number; ultimoEn: Date }[]
-        >`
+        const repetidos = esDoctor
+          ? await tx.$queryRaw<
+              { cuentaPacienteId: string; bloqueos: number; ultimoEn: Date }[]
+            >`
           SELECT a."cuentaPacienteId", count(*)::int AS bloqueos, max(a."creadoEn") AS "ultimoEn"
           FROM auditoria a
           WHERE a."clinicaId" IS NULL
@@ -181,7 +195,8 @@ export class AvisosService {
           GROUP BY a."cuentaPacienteId"
           HAVING count(*) >= ${BLOQUEOS_REPETIDOS}
           ORDER BY max(a."creadoEn") DESC
-          LIMIT ${MAX}`;
+          LIMIT ${MAX}`
+          : [];
 
         const cuentas = [
           ...new Set([
@@ -212,10 +227,9 @@ export class AvisosService {
             )
             .map((e) => e.paciente);
 
-        const actividadInusual =
-          actor.rol === 'DOCTOR'
-            ? await this.actividadInusual(tx, clinicaId, ahora)
-            : [];
+        const actividadInusual = esDoctor
+          ? await this.actividadInusual(tx, clinicaId, ahora)
+          : [];
 
         return {
           generadoEn: ahora,

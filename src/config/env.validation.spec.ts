@@ -201,6 +201,19 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     expect(env.ARCHIVOS_URL_TTL_S).toBe(300);
   });
 
+  it('portal: PORTAL_MOVIL_INACTIVIDAD_MIN vale 30 por defecto y exige un entero ≥ 1', () => {
+    expect(validateEnv(base()).PORTAL_MOVIL_INACTIVIDAD_MIN).toBe(30);
+    expect(
+      validateEnv({ ...base(), PORTAL_MOVIL_INACTIVIDAD_MIN: '45' })
+        .PORTAL_MOVIL_INACTIVIDAD_MIN,
+    ).toBe(45);
+    for (const malo of ['0', '-5', 'abc', '1.5']) {
+      expect(() =>
+        validateEnv({ ...base(), PORTAL_MOVIL_INACTIVIDAD_MIN: malo }),
+      ).toThrow('PORTAL_MOVIL_INACTIVIDAD_MIN');
+    }
+  });
+
   it('lanzamiento: R2 y SMTP son opcionales; R2 es todo o nada', () => {
     const env = validateEnv(base());
     expect(env.R2_BUCKET).toBeUndefined();

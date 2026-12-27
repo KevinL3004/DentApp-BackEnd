@@ -751,13 +751,17 @@ export class AdminPortalService {
       },
       orderBy: { aprobadoEn: 'asc' },
       include: {
-        cuenta: { select: { nombres: true, celularNormalizado: true } },
+        cuenta: {
+          select: { id: true, nombres: true, celularNormalizado: true },
+        },
       },
     });
+    // Lista blanca: de la cuenta solo el id (para POST /cuentas/:cuentaId/password-temporal), nombres y celular parcial.
     return enlaces.map((e) => ({
       enlaceId: e.id,
       relacion: e.relacion,
       cuenta: {
+        id: e.cuenta.id,
         nombres: e.cuenta.nombres,
         celularParcial: celularParcial(e.cuenta.celularNormalizado),
       },

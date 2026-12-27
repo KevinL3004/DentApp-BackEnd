@@ -252,6 +252,11 @@ class EnvironmentVariables {
   @Min(1)
   PORTAL_WEB_INACTIVIDAD_MIN: number = 30;
 
+  /** Inactividad del portal móvil, comprobada en el servidor (minutos); el latido es GET /portal/cuenta. */
+  @IsInt()
+  @Min(1)
+  PORTAL_MOVIL_INACTIVIDAD_MIN: number = 30;
+
   @IsInt()
   @Min(1)
   PORTAL_WEB_SESION_MAX_H: number = 12;
