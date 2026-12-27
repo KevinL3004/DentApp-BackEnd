@@ -1,0 +1,548 @@
+# Runbook de despliegue de DentApp — guía para Kevin
+
+Esta guía es para que **tú** lleves DentApp a producción, paso a paso, sin ayuda de agentes. Está en el orden en que se ejecuta: no saltes pasos. Cada paso dice **qué hacer**, **dónde**, **qué valor poner**, **cómo comprobar** que quedó bien y **qué hacer si falla**.
+
+Quién hace qué: **nadie más despliega ni toca los paneles de Neon, Render, Cloudflare, GitHub o Google Play**. Este documento solo se prepara y se revisa en el repositorio.
+
+Estado al escribirlo (2026-12-26): **nada está desplegado**. Los nombres de menús de los paneles cambian con frecuencia; si no encuentras un botón, busca por el nombre en negrita del paso. Lo que dice «esperado» se dedujo del código y de la documentación de cada proveedor, pero **no se probó contra los servicios reales** (ver «Qué se verificó» al final).
+
+Documentos relacionados (más detalle técnico): `docs/despliegue.md` (diseño, roles, rotación de secretos, respaldos), `docs/runbook-lanzamiento.md` (migraciones del lanzamiento y su rollback), `docs/runbook-agenda.md` (restaurar y época de sincronización, Google). Del móvil: `DentApp-Mobile/docs/play-store.md`.
+
+Reglas de oro:
+- **Nunca pegues un secreto** (contraseñas, claves, cadenas de conexión) en un chat, correo, issue ni archivo del repositorio. Solo en tu gestor de contraseñas y en el campo del panel donde se usa.
+- **Nunca ejecutes `prisma migrate reset`** ni `migrate dev` contra producción. Solo `migrate deploy` (lo hace el workflow).
+- Activa **verificación en dos pasos (MFA)** en GitHub, Neon, Render, Cloudflare y Google Play **antes** de crear nada.
+- `<DOMINIO>` = tu dominio (ejemplo: `miclinica.gt`). En todo el documento, sustitúyelo por el real.
+
+---
+
+## 0. Qué debes tener antes de empezar
+
+### 0.1 Decisiones
+- [ ] **Dominio propio** comprado (p. ej. en Namecheap, GoDaddy o el registrador `.gt` que prefieras). Es obligatorio: la web (`app.<DOMINIO>`) y la API (`api.<DOMINIO>`) deben ser del mismo sitio para que la cookie de sesión funcione. No sirve probar con las direcciones `*.onrender.com`.
+- [ ] **Planes de pago**: Render *Starter* para la API (≈ USD 7/mes; el gratuito se duerme y no tiene Shell), Neon *Launch* (pago por uso; el plan gratis guarda poco historial para datos de salud). Cloudflare *Free*. Verifica los precios vigentes en sus páginas.
+- [ ] **Repositorios públicos o privados** (ver §0.4: hoy los tres están **públicos**; es una decisión tuya antes de activar los respaldos).
+- [ ] Qué clínica será la primera (nombre, y los datos del primer doctor: nombre, correo, número de colegiado).
+
+### 0.2 Cuentas (todas con MFA)
+- [ ] GitHub (`KevinL3004`, repos `DentApp-BackEnd`, `DentApp-FrontEnd`, `DentApp-Mobil`).
+- [ ] Neon (neon.com), Render (render.com), Cloudflare (cloudflare.com): crea cada cuenta con tu correo y conecta Render a GitHub dando acceso **solo** a los repos de DentApp.
+- [ ] Google Play Console (play.google.com/console): pago único de **USD 25**. Elige cuenta **personal** u **organización** (ver §13).
+- [ ] Un **gestor de contraseñas** (1Password, Bitwarden, etc.) con una entrada por secreto (§1). Es el único lugar donde viven los secretos.
+- [ ] Una tarjeta para Render, Neon, Cloudflare (R2 pide tarjeta aunque el uso entre en el plan gratis) y Google.
+- [ ] Un correo de soporte para la ficha de Play y para la clínica (p. ej. `soporte@<DOMINIO>`).
+
+### 0.3 Tu Mac
+- [ ] Terminal con `openssl` (viene con macOS), `curl`, `git`, `gh` (ya autenticado) y `keytool` (viene con Java/JDK 17; si falta: `brew install --cask temurin@17` o el instalador de Adoptium; en este Mac `brew` puede no tener paquetes precompilados: descarga el instalador).
+- [ ] `age` para los respaldos (§12). Si `brew install age` no funciona en tu macOS, descarga el binario de github.com/FiloSottile/age/releases.
+- [ ] `psql` es **opcional** (todo se puede hacer desde el *SQL Editor* de Neon).
+
+### 0.4 Contenido y materiales para Android / Play
+- [ ] **Texto de la política de privacidad** y **texto de los términos de uso** (los redacta tú o un abogado; tratan datos de salud, DPI y comprobantes de pago). Deben decir como mínimo: qué datos se recogen, para qué, dónde se guardan, con quién se comparten, cuánto tiempo se conservan, cómo pedir acceso/corrección/borrado y un contacto. **Hoy la web no tiene páginas para estos textos** (ver «Pendientes para el equipo» §P-5): Play exige una **URL pública** de la política; hasta que el equipo agregue la página, puedes publicarla en cualquier página web pública (no un PDF) y usar esa URL.
+- [ ] **Ícono** 512×512 PNG (el de la app es provisional) y **gráfico de funciones** 1024×500.
+- [ ] **Capturas** de teléfono (2 a 8, PNG/JPG) con **datos ficticios**, nunca de pacientes reales.
+- [ ] **Descripción corta** (máx. 80 caracteres) y **descripción completa** (hay un borrador en `DentApp-Mobile/docs/play-store.md` §5).
+- [ ] **Un teléfono Android real de 64 bits** (con huella o PIN) para la prueba de humo del `.aab` (§13.5) y la prueba interna.
+- [ ] Si tu cuenta de Play es **personal** (creada después del 13/11/2023): **12 personas** con cuenta Google para la prueba cerrada de **14 días seguidos**. Verifica el requisito vigente en Play Console antes de empezar.
+
+> **Repos públicos — decisión tuya antes del §12.** Con `gh` (solo lectura) se comprobó el 2026-12-26 que `DentApp-BackEnd`, `DentApp-FrontEnd` y `DentApp-Mobil` son **públicos**, y el workflow de respaldos guarda el volcado de la base cifrado como *artefacto* del repo: en un repo público cualquiera con cuenta de GitHub puede descargarlo (cifrado con age, pero es tu base de datos de pacientes). Opciones: (a) pasar `DentApp-BackEnd` a **privado** (GitHub exige un plan de pago —Pro/Team— para usar *environments* con revisores y restricciones en repos privados; confirma en tu plan), o (b) mantenerlo público y **no activar** el workflow de respaldos hasta que el equipo cambie el destino de la copia (el PITR de Neon sigue cubriendo la restauración). Decide y anótalo; el resto del runbook funciona con cualquiera de las dos.
+
+---
+
+## 1. Genera y guarda los secretos
+
+Todos son **distintos entre sí** (la API se niega a arrancar si dos claves coinciden). Genera cada uno **una sola vez**, pégalo en tu gestor de contraseñas con el nombre de la variable, y luego úsalo en el panel que corresponda.
+
+Dónde: tu Mac, Terminal. Ejecuta (imprime una línea por secreto; cópialas al gestor y después limpia la pantalla con `clear`):
+
+```bash
+for n in JWT_SECRET SYNC_TOKEN_SECRET JWT_PORTAL_SECRET DPI_HMAC_KEY MFA_ENCRYPTION_KEY DATOS_PERSONALES_KEY ORIGEN_SECRETO; do
+  echo "$n=$(openssl rand -base64 32)"
+done
+echo "CONTRASENA_ROL_dentapp_app=$(openssl rand -hex 24)"
+echo "CONTRASENA_ROL_dentapp_respaldo=$(openssl rand -hex 24)"
+```
+
+| Variable | Qué es | Formato exigido por la API | Si se pierde |
+|---|---|---|---|
+| `JWT_SECRET` | firma las sesiones del personal | base64, ≥ 32 bytes | todos tienen que volver a iniciar sesión (sin pérdida de datos) |
+| `SYNC_TOKEN_SECRET` | firma los tokens de la sincronización del móvil | base64, ≥ 32 bytes | los móviles reinician la carga inicial |
+| `JWT_PORTAL_SECRET` | firma las sesiones del portal de pacientes | base64, ≥ 32 bytes; **distinta** de `JWT_SECRET` | los pacientes vuelven a entrar |
+| `DPI_HMAC_KEY` | índice ciego para buscar por DPI | base64, ≥ 32 bytes | **ya no se puede buscar por DPI** |
+| `MFA_ENCRYPTION_KEY` | cifra el secreto MFA (TOTP) de cada usuario | base64, **exactamente 32 bytes** | **todos los MFA quedan inservibles** (hay que reenrolar a todos) |
+| `DATOS_PERSONALES_KEY` | cifra datos personales (DPI) | base64, **exactamente 32 bytes** | **el DPI guardado queda ilegible** |
+| `ORIGEN_SECRETO` | secreto que Cloudflare añade a cada petición | texto de ≥ 32 caracteres | se cambia sin pérdida (ver `docs/despliegue.md` §2.2) |
+| contraseñas de rol | `dentapp_app` y `dentapp_respaldo` en Neon | cualquier texto (aquí hex, sin caracteres raros) | se restablecen en Neon |
+
+> **Usa siempre `openssl rand -base64 32`.** No uses `-base64 48` (u otro tamaño) en `MFA_ENCRYPTION_KEY`, `DATOS_PERSONALES_KEY` ni `GOOGLE_TOKEN_KEY`: exigen **exactamente** 32 bytes y la API **no arrancaría**. (Comprobado con el validador de la API: con `-base64 48` en `MFA_ENCRYPTION_KEY` responde «Configuración inválida: MFA_ENCRYPTION_KEY»; con `-base64 32` en todas, pasa.)
+
+**Copias de seguridad que no puedes perder** (aparte del gestor, p. ej. una nota cifrada en un USB guardado en otro lugar físico): `MFA_ENCRYPTION_KEY`, `DATOS_PERSONALES_KEY`, `DPI_HMAC_KEY`, la clave privada de respaldos (§12) y el keystore de Android (§13). Estos valores **no están en la base de datos**: si Render se pierde, sin ellos los datos cifrados no se recuperan.
+
+Comprobar: el gestor tiene 9 entradas (7 variables + 2 contraseñas) y no hay dos iguales. Si falla: vuelve a ejecutar solo la línea del secreto que falte.
+
+---
+
+## 2. GitHub: entornos y protección de `main`
+
+Dónde: repo `DentApp-BackEnd` → **Settings**.
+
+Estado actual (leído con `gh`, solo lectura): existen los *environments* `production` y `respaldos` **sin revisores ni restricción de rama**, sin secretos, y `main` **sin protección**.
+
+1. **Settings → Environments → `production`**:
+   - **Required reviewers**: añade tu usuario (`KevinL3004`). Deja **desmarcado** «Prevent self-review» (si lo marcas y eres el único, nadie puede aprobar y el despliegue se queda esperando para siempre).
+   - **Deployment branches and tags** → *Selected branches* → añade `main`.
+2. **Settings → Environments → `respaldos`**: *Selected branches* → `main` (sin revisores: corre solo).
+3. **Settings → Branches → Add branch ruleset** (o *Add classic branch protection rule*) para `main`:
+   - Require a pull request before merging.
+   - Require status checks to pass → añade `build` y `docker` (son los jobs de `.github/workflows/ci.yml`; aparecen en el buscador después de que el CI haya corrido al menos una vez).
+   - Block force pushes; no permitir borrar la rama.
+4. **Settings → Notifications** (tu cuenta de GitHub) → Actions: activa el correo por ejecuciones fallidas.
+
+Los secretos de los environments se cargan después (§6 y §12), cuando tengas los valores.
+
+Comprobar (en tu Mac): `gh api repos/KevinL3004/DentApp-BackEnd/environments --jq '.environments[] | {name, reglas: [.protection_rules[].type], ramas: .deployment_branch_policy}'` debe mostrar `required_reviewers` en `production` y `custom_branch_policies: true` en ambos; `gh api repos/KevinL3004/DentApp-BackEnd/branches/main/protection --jq '.required_status_checks.contexts'` debe listar `build` y `docker`.
+Si falla: «Branch not protected» = falta el paso 3; si el plan de GitHub no deja poner revisores en un repo privado, vuelve a la decisión de §0.4.
+
+---
+
+## 3. Neon (base de datos PostgreSQL)
+
+### 3.1 Crear el proyecto
+Dónde: console.neon.tech → **New project**.
+- Nombre: `dentapp`. **Postgres version: 16**. **Region: AWS US East 1 (N. Virginia)** (`aws-us-east-1`): coincide con la región `virginia` de Render (`render.yaml`). Si no la ofrece, usa US East 2 (Ohio) y avisa al equipo: Render tendría que usar `ohio` y **la región de Render no se puede cambiar después**.
+- Plan **Launch** (en *Billing*).
+
+Comprobar: en el panel del proyecto, la región y la versión 16 aparecen en *Project settings / Overview*. Si falla: borra el proyecto vacío y créalo de nuevo (todavía no hay datos).
+
+### 3.2 Ramas, historial y cómputo
+Dónde: proyecto → **Branches** y **Settings**.
+- La rama por defecto se llama `production` (renómbrala si trae otro nombre, p. ej. `main`). Crea después la rama `dev` (para ensayar migraciones y restauraciones; no la uses en la API real).
+- **Restore window / History retention** (PITR, restauración a un instante): ponla en **7 días** (máximo del plan Launch; verifica el valor vigente).
+- Rama `production` → **Computes → Edit**: desactiva **Scale to zero** (evita que la primera petición del día espere a que despierte la base).
+
+Comprobar: en *Settings* se ve la ventana de 7 días y el cómputo de `production` sin «suspend after». Si no encuentras la opción: sigue; apunta que está pendiente y revísala antes de dar acceso a nadie.
+
+### 3.3 Roles: el dueño (migraciones) y la app (mínimo privilegio)
+Hay **dos usuarios de base de datos distintos** a propósito:
+- el **propietario** (`neondb_owner`, el que crea Neon): puede crear tablas; solo lo usa GitHub para migrar;
+- **`dentapp_app`**: el que usa la API en Render; **no** puede crear ni borrar tablas, ni modificar la bitácora de auditoría.
+
+Dónde: **SQL Editor** del proyecto, rama `production`, base `neondb` (verifica el nombre de la base y del propietario en *Databases* y *Roles*; si no son `neondb` y `neondb_owner`, sustitúyelos en el SQL). **Antes de la primera migración**, ejecuta (sustituye `<CONTRASENA_ROL_dentapp_app>` por la del gestor):
+
+```sql
+CREATE ROLE dentapp_app WITH LOGIN PASSWORD '<CONTRASENA_ROL_dentapp_app>';
+GRANT CONNECT ON DATABASE neondb TO dentapp_app;
+GRANT USAGE ON SCHEMA public TO dentapp_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO dentapp_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO dentapp_app;
+
+-- Rol de solo lectura para el respaldo diario (§12)
+CREATE ROLE dentapp_respaldo WITH LOGIN PASSWORD '<CONTRASENA_ROL_dentapp_respaldo>';
+GRANT CONNECT ON DATABASE neondb TO dentapp_respaldo;
+GRANT USAGE ON SCHEMA public TO dentapp_respaldo;
+ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public GRANT SELECT ON TABLES TO dentapp_respaldo;
+ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public GRANT SELECT ON SEQUENCES TO dentapp_respaldo;
+```
+
+Los roles se crean **con SQL** (no con el botón de roles de la consola) porque los de la consola reciben el privilegio `neon_superuser`, que no queremos para la app.
+
+Comprobar: `SELECT rolname, rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname LIKE 'dentapp%';` → ambos roles con `f` (falso) en las tres columnas.
+Si falla: «permission denied to create role» = estás conectado con un rol sin `CREATEROLE`; usa el propietario por defecto del proyecto.
+
+### 3.4 Las dos cadenas de conexión
+Dónde: panel del proyecto → botón **Connect** → elige rama `production`, base `neondb`.
+- **Cadena DIRECTA** (host `ep-xxxx.<región>.aws.neon.tech`, **sin** `-pooler`; rol propietario): para migraciones y respaldos. Va **solo** a GitHub (§6). Desactiva el interruptor «Connection pooling» para verla.
+- **Cadena POOLED** (host `ep-xxxx-pooler.<región>.aws.neon.tech`): para la API. **No** copies la del propietario: arma la de la app con el rol `dentapp_app`:
+
+```
+postgresql://dentapp_app:<CONTRASENA_ROL_dentapp_app>@ep-xxxx-pooler.<región>.aws.neon.tech/neondb?sslmode=require
+```
+
+Reglas: usa el host de **Connect** con `-pooler`, tu base (`neondb`) y `?sslmode=require`. Si Neon añade `&channel_binding=require`, **quítalo** (el cliente de la API no lo usa). La contraseña va en hexadecimal (§1) para no tener que codificar caracteres especiales.
+Para respaldos, la cadena directa del rol `dentapp_respaldo` es la misma forma con host **sin** `-pooler`.
+
+Comprobar: en el SQL Editor no se puede probar la cadena; se prueba al arrancar la API (§5) y al migrar (§6). Si luego la API muestra «password authentication failed», revisa la contraseña y que el rol exista; «SSL» o «certificate»: revisa que sea `sslmode=require` y el host correcto. *No verificado contra un Neon real* (la API usa `pg` 8.23, que con `sslmode=require` trata la conexión como `verify-full` y emite un aviso en el log; funciona con los certificados públicos de Neon).
+
+---
+
+## 4. Cloudflare: dominio y almacenamiento de archivos (R2)
+
+### 4.1 Agregar el dominio
+Dónde: dash.cloudflare.com → **Add a domain** → escribe `<DOMINIO>` → plan **Free**.
+1. Cloudflare te da **dos nameservers** (p. ej. `ana.ns.cloudflare.com`). Entra a tu **registrador** y reemplaza los nameservers del dominio por esos dos.
+2. Espera a que el panel diga **Active** (minutos a horas).
+
+Comprobar: `dig NS <DOMINIO> +short` (o dnschecker.org) muestra los nameservers de Cloudflare. Si tarda más de 24 h: revisa que copiaste exactamente los dos y que no quedó el DNSSEC viejo del registrador activado (desactívalo o actualiza el DS).
+
+### 4.2 R2 (archivos y comprobantes): sí lo usa el código
+Sí: `src/modules/archivos/almacen-objetos.ts` guarda las fotos, comprobantes y archivos del paciente en R2 (bucket **privado**; la API sube los archivos ella misma y entrega a quien tenga permiso una dirección temporal de lectura de 5 minutos; `ARCHIVOS_URL_TTL_S`). Sin R2 la API **arranca igual**, pero los endpoints de archivos responden 503 (no se podrían subir comprobantes).
+
+Dónde: Cloudflare → **R2 Object Storage** (te pedirá activar R2 y una tarjeta; el uso inicial entra en el plan gratis, verifica los límites vigentes).
+1. **Create bucket**: nombre `dentapp-archivos`, ubicación automática. **No actives** acceso público ni dominio personalizado (el bucket debe quedar privado).
+2. R2 → **Manage API tokens** → **Create API token**: permisos **Object Read & Write**, limitado **solo al bucket** `dentapp-archivos`. Crea y copia **Access Key ID** y **Secret Access Key** (se muestran **una sola vez**) al gestor.
+3. Copia también el **Account ID** (panel de R2, columna derecha).
+
+Variables que llevarás a Render (§5): `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Son **todas o ninguna**: si defines unas sí y otras no, la API no arranca («R2_* (definir las cuatro o ninguna)»).
+
+CORS del bucket: **no hace falta configurarlo**. La web abre el archivo con una navegación en otra pestaña (no con `fetch`), y el móvil no usa CORS. Si algún día se cambia a que el navegador lea el archivo con `fetch`, habrá que añadir una regla CORS al bucket.
+
+Comprobar: el bucket aparece en la lista con acceso público **desactivado**. La prueba funcional (subir y abrir un archivo) está en el §14. Si falla más adelante con 503 `ARCHIVOS_NO_CONFIGURADO` o similar: revisa que las cuatro variables estén en Render y que el token tenga permiso de escritura en ese bucket.
+
+---
+
+## 5. Render: la API
+
+### 5.1 Crear el servicio desde `render.yaml`
+Dónde: dashboard.render.com → **New +** → **Blueprint** → elige el repo `DentApp-BackEnd`, rama `main` (el `render.yaml` ya está en `main`).
+Render lee el archivo y propone el servicio **`dentapp-api`**: Docker, región `virginia`, plan `starter`, `healthCheckPath: /api/v1/health`, **despliegue automático desactivado** (`autoDeployTrigger: off`: Render no despliega ni migra por su cuenta; lo hace el workflow de GitHub, §6).
+
+Render te pedirá los valores de las variables marcadas `sync: false`. Pégalos desde el gestor (**nunca** desde un chat):
+
+| Variable | Valor | ¿Secreta? |
+|---|---|---|
+| `DATABASE_URL` | cadena **pooled** del rol `dentapp_app` (§3.4) | sí |
+| `ORIGEN_SECRETO` | el de §1 (≥ 32 caracteres; sin comas; la coma separa varios valores para rotar) | sí |
+| `CORS_ORIGINS` | `https://app.<DOMINIO>` (un solo origen, sin `/` al final, sin comodín) | no |
+| `JWT_SECRET` | §1 | sí |
+| `SYNC_TOKEN_SECRET` | §1 | sí |
+| `MFA_ENCRYPTION_KEY` | §1 (32 bytes exactos) | sí |
+| `JWT_PORTAL_SECRET` | §1 (distinta de `JWT_SECRET`) | sí |
+| `DPI_HMAC_KEY` | §1 | sí |
+| `DATOS_PERSONALES_KEY` | §1 (32 bytes exactos) | sí |
+
+Ya vienen fijas en `render.yaml` (no las toques): `NODE_ENV=production`, `COOKIE_SECURE=true` (la API **no arranca** en producción con otro valor), `TRUST_PROXY=2` (ver §9), `CORS_METHODS=GET,POST,PUT,PATCH,DELETE,OPTIONS`, `CORS_HEADERS=Content-Type,Authorization,X-Dispositivo-Id`. **No definas `PORT`**: Render lo inyecta y la API lo lee.
+
+Esas son **todas** las variables que `validateEnv` (`src/config/env.validation.ts`) exige en producción sin valor por defecto: `DATABASE_URL`, `JWT_SECRET`, `SYNC_TOKEN_SECRET`, `MFA_ENCRYPTION_KEY`, `JWT_PORTAL_SECRET`, `DPI_HMAC_KEY`, `DATOS_PERSONALES_KEY`, más `TRUST_PROXY`, `ORIGEN_SECRETO` y `COOKIE_SECURE=true` (obligatorias solo en producción). Todas las demás tienen valor por defecto razonable (`THROTTLE_*`, `LOGIN_*`, `PORTAL_*`, `PAGO_MONTO_MAXIMO`…) y no hace falta tocarlas.
+
+Reglas que la API comprueba al arrancar y que verías como error «Configuración inválida: …» en el log (solo nombra variables, nunca valores): las claves deben ser base64 y **todas distintas entre sí** (se comparan por sus bytes); `CORS_*` no admite `*`; `ORIGEN_SECRETO` ≥ 32 caracteres cada valor.
+
+Después de crear: **Apply**. Render hará un primer despliegue automático al crear el servicio; **puede fallar o mostrar errores** porque la base aún no tiene tablas. No es un problema: el despliegue real lo hace el workflow en §6.
+
+### 5.2 Variables opcionales (añádelas en Environment del servicio, no están en `render.yaml`)
+Dónde: Render → `dentapp-api` → **Environment** → *Add Environment Variable*.
+- **Archivos (R2)**: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (de §4.2). Recomendado desde el día 1 (el portal usa comprobantes de pago). Opcional `ARCHIVOS_URL_TTL_S=300` (30–900).
+- **Correo** (opcional; sin él, el adaptador nulo no envía y todo funciona): `CORREO_SMTP_URL` (`smtps://usuario:clave@host:465`) y `CORREO_REMITENTE`.
+- **Importación de Google Calendar** (opcional; déjala para después): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://api.<DOMINIO>/api/v1/agenda/google/callback`, `GOOGLE_RETORNO_WEB=https://app.<DOMINIO>/administracion/agenda/google`, `GOOGLE_TOKEN_KEY` (`openssl rand -base64 32`, **distinta** de las demás). Es todo o nada: si pones `GOOGLE_CLIENT_ID`, el resto es obligatorio. Pasos en la consola de Google: `docs/runbook-agenda.md` §4.1.
+- **Calibración** (no necesarias): `PORTAL_TERMINOS_VERSION` y `PORTAL_PRIVACIDAD_VERSION` (por defecto `1`; si las subes, la web y el móvil deben coincidir, ver §P-6), `TAREAS_WORKER_ACTIVO` (por defecto `true`: déjalo así, es el proceso que vence solicitudes y purga archivos; usa **una sola** instancia de la API).
+
+Comprobar: Render → `dentapp-api` → **Environment** lista las 9 variables `sync: false` más las fijas; ninguna con el valor visible en el repo. Si te equivocas en una: edítala y haz **Manual Deploy → Deploy latest commit**; la API relee el entorno al arrancar.
+
+### 5.3 Dominio de la API y deploy hook
+1. Render → `dentapp-api` → **Settings → Custom Domains → Add**: `api.<DOMINIO>`. Render muestra el destino CNAME (esperado: `dentapp-api.onrender.com`).
+2. Cloudflare → `<DOMINIO>` → **DNS → Records → Add record**: Tipo `CNAME`, Nombre `api`, Destino `dentapp-api.onrender.com`, **Proxy status: DNS only (nube GRIS)**. Importante: en gris primero, para que Render verifique el dominio y emita el certificado.
+3. Vuelve a Render y pulsa **Verify**. Espera a que diga *Verified* y el certificado *Issued* (minutos).
+4. Render → `dentapp-api` → **Settings → Deploy Hook**: copia la URL a tu gestor (contiene una clave secreta; trátala como contraseña). Va a GitHub en §6.
+
+Comprobar: `curl -sI https://api.<DOMINIO>/api/v1/health` responde `HTTP/2 200` (la ruta `health` está exenta de la comprobación de origen; aún no hay migraciones, pero `health` solo hace `SELECT 1`). Si da 5xx o no conecta: mira Render → **Logs**; si ves «Configuración inválida: X», corrige la variable X; «Can't reach database»: revisa `DATABASE_URL` (§3.4). Si el dominio no verifica: revisa que el CNAME exista y esté en gris, y espera unos minutos.
+
+---
+
+## 6. Primera migración y primer despliegue (GitHub Actions)
+
+Aquí se conectan GitHub, Neon y Render. El workflow `.github/workflows/migrar-y-desplegar.yml` hace, **con tu aprobación**: `npm ci` → `prisma migrate deploy` (solo aplica migraciones pendientes; nunca borra ni reinicia nada) → llama al deploy hook de Render con el commit exacto → espera a que `/health` devuelva ese commit (hasta 10 min).
+
+1. GitHub → `DentApp-BackEnd` → **Settings → Environments → `production`**:
+   - **Secrets**: `DATABASE_URL_MIGRACIONES` = cadena **DIRECTA del propietario** (§3.4, la que el panel de Neon te muestra sin `-pooler`, con `?sslmode=require`); `RENDER_DEPLOY_HOOK_API` = la URL del deploy hook (§5.3).
+   - **Variables**: `API_URL` = `https://api.<DOMINIO>/api/v1`.
+2. GitHub → **Actions → «Migrar y desplegar (producción)» → Run workflow** → rama `main`.
+3. Cuando el job quede «Waiting» (esperando revisión): **Review deployments → Approve and deploy**. (Cuando el CI de `main` termine en verde, el workflow arranca solo y también espera tu aprobación; solo en este primer despliegue lo lanzas a mano.)
+
+Comprobar: el job termina en verde con la línea `Desplegado: <sha>`. Y:
+```bash
+curl -s https://api.<DOMINIO>/api/v1/health
+```
+→ `{"status":"ok","commit":"<los 40 caracteres del commit>"}`.
+En Neon (SQL Editor, como propietario): `SELECT count(*) FROM _prisma_migrations;` debe dar el número de carpetas de `prisma/migrations` (hoy 13) y `SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NULL;` no debe devolver filas.
+
+Si falla:
+- *«Waiting» y nadie aprueba*: falta tu aprobación (§2 paso 1) o está marcado «Prevent self-review».
+- *Falla `prisma migrate deploy`*: no se desplegó nada y la versión anterior sigue sirviendo. Lee el error: «authentication failed»/«can't reach» = revisa `DATABASE_URL_MIGRACIONES` (debe ser la **directa**, sin `-pooler`); `permission denied to create extension` = en el SQL Editor, como propietario, ejecuta `CREATE EXTENSION IF NOT EXISTS btree_gist; CREATE EXTENSION IF NOT EXISTS pg_trgm;` y vuelve a lanzar el workflow. **No uses `migrate reset` ni `migrate resolve` sin hablar con el equipo.**
+- *El hook devuelve 401/404*: copia de nuevo el Deploy Hook de Render (si regeneraste la clave, el viejo deja de servir).
+- *Se agota la espera de `/health`*: mira Render → Logs; si la versión nueva no arranca, haz rollback (§16).
+
+### 6.1 Cerrar los permisos de la app (justo después de la primera migración)
+Dónde: SQL Editor de Neon, rama `production`, como propietario. Ahora que las tablas existen:
+
+```sql
+REVOKE UPDATE, DELETE, TRUNCATE ON auditoria FROM dentapp_app;
+REVOKE ALL ON _prisma_migrations FROM dentapp_app;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO dentapp_respaldo;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO dentapp_respaldo;
+```
+
+Comprobar (debe dar **solo** `INSERT` y `SELECT` para `auditoria` y **ninguna fila** para `_prisma_migrations`):
+```sql
+SELECT table_name, privilege_type FROM information_schema.role_table_grants
+ WHERE grantee = 'dentapp_app' AND table_name IN ('auditoria', '_prisma_migrations')
+ ORDER BY 1, 2;
+```
+Extensiones (deben aparecer las dos): `SELECT extname, extversion FROM pg_extension WHERE extname IN ('btree_gist','pg_trgm');`
+Si falla: «relation auditoria does not exist» = la migración no terminó (revisa §6).
+Después de este paso, **reinicia la API** (Render → Manual Deploy → *Clear build cache & deploy* no hace falta; basta *Restart service*) para que los workers de fondo corran con las tablas ya presentes.
+
+---
+
+## 7. Cloudflare: proxy, HTTPS y reglas de seguridad
+
+Hazlo **después** de que §5.3 y §6 funcionen en nube gris. Dónde: Cloudflare → `<DOMINIO>`.
+
+1. **Regla de origen secreto (hazla ANTES de activar el proxy)** — **Rules → Transform Rules → Modify Request Header → Create rule**:
+   - Nombre: `origen-verificado-api`.
+   - Si: *Custom filter expression* `(http.host eq "api.<DOMINIO>")`.
+   - Entonces: **Set static** → cabecera `X-Origen-Verificado` → valor = el `ORIGEN_SECRETO` del gestor (idéntico, carácter por carácter).
+   Sin esta regla, **toda** la API (menos `/health`) responde `403 ORIGEN_NO_VERIFICADO` aunque todo lo demás esté bien. La web (`app.`) no necesita esta regla.
+2. **SSL/TLS → Overview**: modo **Full (strict)**. **Edge Certificates**: *Always Use HTTPS* activado, *Minimum TLS Version* 1.2, *Automatic HTTPS Rewrites* activado.
+3. **DNS → Records**: edita el registro `api` y pasa **Proxy status** a **Proxied (nube NARANJA)**.
+4. **Caching → Cache Rules → Create rule**: nombre `api-sin-cache`; si `(http.host eq "api.<DOMINIO>")`; acción **Bypass cache**.
+5. **Security → WAF → Managed rules**: activa los gratuitos. **Rate limiting rules** (el plan Free permite pocas; verifica el cupo): una regla sobre `api.<DOMINIO>`, ruta que empiece por `/api/v1/auth/`, p. ej. 30 peticiones por 10 s por IP → bloquear 1 minuto. La API ya limita por su cuenta (login 10/min, refresh 30/min); es una segunda capa.
+6. **No** actives *Bot Fight Mode* ni *Under Attack* permanente sobre `api.`: bloquearían la app móvil (que no es un navegador).
+7. Para la web (`app.`), cuando exista (§10): desactiva *Rocket Loader* (Speed → Optimization) y *Email Address Obfuscation* (Scrape Shield); reescriben HTML y romperían la política de seguridad de contenido.
+
+Comprobar:
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://api.<DOMINIO>/api/v1/agenda/citas        # esperado: 401 (llegó a la app vía Cloudflare, falta sesión)
+curl -sI https://api.<DOMINIO>/api/v1/health | grep -i -E 'cf-cache-status|strict-transport|content-security|referrer'
+```
+→ `cf-cache-status: DYNAMIC` o `BYPASS` (nunca `HIT`), HSTS (`max-age=31536000; includeSubDomains`), `content-security-policy: default-src 'none'; frame-ancestors 'none'`, `referrer-policy: no-referrer`.
+Si falla:
+- `403` en `agenda/citas` = la regla del paso 1 no coincide (host mal escrito, valor distinto, o regla desactivada) o el secreto de Cloudflare no es el mismo que `ORIGEN_SECRETO` en Render.
+- Error 525/526 = el modo SSL no es *Full (strict)* o el certificado de Render aún no se emitió (vuelve a nube gris, espera, repite).
+- Error 521/522 = Render caído o dominio sin verificar en Render.
+- Bucle de redirecciones = SSL en modo *Flexible*; ponlo en *Full (strict)*.
+
+---
+
+## 8. Render: cerrar `*.onrender.com`
+
+Objetivo: que nadie pueda llegar a la API saltándose Cloudflare. La API ya se defiende con el secreto de origen (§7), pero esto es la segunda barrera y es **bloqueante para salir a producción**.
+
+Dónde: repo `DentApp-BackEnd`, archivo `render.yaml`. Requiere al menos un dominio propio verificado (ya lo tienes).
+1. En una rama nueva, descomenta la línea `renderSubdomainPolicy: disabled` del servicio (comentario «Cuando exista el dominio propio…»), commit, PR, CI verde, merge.
+2. Lanza de nuevo «Migrar y desplegar» (§6, paso 2-3) para que Render lea el cambio, o aplica el Blueprint (Render → Blueprints → *Manual sync*).
+
+Comprobar:
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://dentapp-api.onrender.com/api/v1/agenda/citas   # esperado: 404
+```
+(Según la documentación de Render, con la política en `disabled` el subdominio responde 404.) Si da `403` (`ORIGEN_NO_VERIFICADO`) el secreto sigue protegiendo pero falta cerrar el subdominio; si da `401`/`400`, **STOP**: la ruta directa llega a la app, no sigas hasta corregirlo. Si Render rechaza el cambio, comprueba que el dominio `api.<DOMINIO>` figure como verificado.
+El nombre real de tu servicio puede ser distinto (`dentapp-api-xxxx.onrender.com`): míralo en Render → `dentapp-api` → arriba.
+
+---
+
+## 9. `TRUST_PROXY=2`: comprobar que la API ve la IP real
+
+**Por qué importa.** La API limita intentos por IP (anti fuerza bruta) y guarda la IP en la bitácora. Detrás de Cloudflare y Render, la conexión llega «desde» el balanceador de Render; la IP del cliente viaja en la cabecera `X-Forwarded-For`, que cada proxy va ampliando por la derecha. `TRUST_PROXY=N` le dice a la API (Express) cuántos saltos desde la derecha son de confianza.
+
+**Por qué 2.** Cadena: cliente → **Cloudflare** → **balanceador de Render** → API. La conexión directa a la API es el balanceador de Render (salto 1); la última IP de `X-Forwarded-For` es la de Cloudflare (salto 2); la anterior es el cliente real. Con `N=2` la API confía en esos dos saltos y toma el siguiente. Comprobado con Express en este repositorio (`trust proxy` y una petición con `X-Forwarded-For: 6.6.6.6, 203.0.113.7, 198.41.200.1`): con `1` devuelve `198.41.200.1` (IP de Cloudflare: el límite se compartiría entre usuarios), con **`2` devuelve `203.0.113.7` (el cliente real, ignora la IP falsificada `6.6.6.6`)**, con `3` devuelve `6.6.6.6` (el cliente podría falsificar su IP). Lo que **no** se puede confirmar sin el entorno real es si el balanceador de Render añade un salto propio extra; por eso `2` es el valor inicial y la comprobación de abajo es **obligatoria** antes de dar acceso a nadie.
+
+Prueba (no necesita usuarios):
+1. En tu Mac: `curl -s https://ifconfig.me` (tu IP pública; anótala).
+2. ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://api.<DOMINIO>/api/v1/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"correo":"prueba-ip@ejemplo.gt","password":"Xx-12345678-abc","cliente":"WEB","dispositivoId":"3f1c2b1e-8f3a-4c2e-9d44-2b7a1f0e5a11"}'
+   ```
+   Esperado: `401`.
+3. En Neon (SQL Editor): `SELECT ip, "creadoEn" FROM auditoria WHERE accion = 'LOGIN_FALLIDO' ORDER BY "creadoEn" DESC LIMIT 1;`
+4. **Debe salir tu IP.** Si sale una de Cloudflare (104.x, 172.64–71.x, 162.158.x, 141.101.x…): sube `TRUST_PROXY` a `3` en Render → Environment → *Save and deploy*, y repite.
+5. Prueba de falsificación: repite el `curl` del paso 2 añadiendo `-H 'X-Forwarded-For: 6.6.6.6'`. La IP guardada **no** puede ser `6.6.6.6`. Si lo es, baja `TRUST_PROXY` en 1.
+6. Anota el valor final (y avisa al equipo para actualizar `render.yaml` si cambió).
+
+---
+
+## 10. Render: la web (sitio estático)
+
+La web Angular se publica como **Static Site** en Render (repo `DentApp-FrontEnd`, `render.yaml` propio).
+
+1. **Edita `<DOMINIO>` en el repo `DentApp-FrontEnd`** (rama nueva → PR → CI verde → merge): en `render.yaml` hay **dos** lugares con `<DOMINIO>`: la variable `API_URL` (`https://api.<DOMINIO>/api/v1`) y la política `Content-Security-Policy` (`connect-src 'self' https://api.<DOMINIO>`). Sustituye **ambos** (búsqueda: `grep -n DOMINIO render.yaml` no debe devolver nada). Si olvidas el de la CSP, el navegador **bloquea** las llamadas a la API aunque todo lo demás esté bien.
+2. Render → **New + → Blueprint** → repo `DentApp-FrontEnd`, rama `main`. Crea `dentapp-web`: build `npm ci && npm run build:render` (genera `config.json` con `API_URL`; **el build falla a propósito si no es `https`**), publica `./dist/dentapp-web/browser`, redirige todas las rutas a `index.html` (para que `/portal/entrar` o `/p/<clinica>` funcionen al recargar) y despliega solo cuando el CI de GitHub está en verde.
+3. **Settings → Custom Domains → Add**: `app.<DOMINIO>`. En Cloudflare crea el `CNAME` `app` → `dentapp-web.onrender.com` en **nube gris**; en Render **Verify**; cuando esté verificado con certificado, pasa a **nube naranja**. Haz lo de §7 punto 7 (Rocket Loader / Email Obfuscation).
+4. Cierra también `*.onrender.com` de la web (§8): Render → `dentapp-web` → agrega `renderSubdomainPolicy: disabled` en su `render.yaml` (misma mecánica).
+
+Cabeceras de seguridad que el sitio debe enviar (están en `render.yaml` de la web): `Content-Security-Policy` estricta (`default-src 'self'; script-src 'self'; … connect-src 'self' https://api.<DOMINIO>; frame-ancestors 'none'`), `Strict-Transport-Security` (1 año), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` (sin cámara, micrófono, geolocalización ni pagos), y `Cache-Control: no-store` en `index.html` y `config.json` (JS y CSS con caché larga porque llevan hash).
+
+Comprobar:
+```bash
+curl -sI https://app.<DOMINIO> | grep -i -E 'content-security|strict-transport|referrer|permissions|nosniff|cache-control'
+curl -s https://app.<DOMINIO>/config.json          # esperado: {"apiUrl":"https://api.<DOMINIO>/api/v1"}
+curl -s -o /dev/null -w '%{http_code}\n' https://app.<DOMINIO>/portal/entrar    # esperado: 200 (reescritura de la SPA)
+```
+y el CORS (esperado por el código: `204` con `access-control-allow-origin: https://app.<DOMINIO>` y `access-control-allow-credentials: true`; con otro `Origin`, sin esa cabecera):
+```bash
+curl -si -X OPTIONS https://api.<DOMINIO>/api/v1/auth/login \
+  -H 'Origin: https://app.<DOMINIO>' -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: content-type' | head -12
+```
+Si falla: *config.json con localhost* = el build no usó `API_URL` (revisa la variable en Render → Environment); *falta una cabecera* = no se aplicó el Blueprint (Render → Blueprints → Manual sync); *CORS sin `allow-origin`* = `CORS_ORIGINS` en la API no es exactamente `https://app.<DOMINIO>` (sin barra final, con `https`); la web carga pero «no conecta con la API» en la consola del navegador (F12) casi siempre es CSP (`connect-src`) o CORS.
+
+---
+
+## 11. Primer usuario y activar el portal
+
+### 11.1 Crear al primer doctor
+No hay registro público de personal. Dónde: Render → `dentapp-api` → **Shell** (exige plan de pago: ya lo tienes con Starter):
+
+```bash
+node dist/cli/crear-doctor-inicial.js --clinica "Nombre de la clínica" --nombre "Dr. Nombre Apellido" --correo correo@clinica.gt --colegiado 1234
+```
+Imprime la **contraseña temporal una sola vez**: cópiala **al instante** al gestor y entrégala por un canal seguro (vence en 72 h, `PASSWORD_TEMPORAL_HORAS`). En el primer ingreso (`https://app.<DOMINIO>/iniciar-sesion`) el doctor cambia la contraseña y configura MFA (aplicación de autenticación) y guarda sus códigos de recuperación.
+Si la cuenta se bloquea o la temporal vence: `node dist/cli/desbloquear-usuario.js --correo correo@clinica.gt --reasignar-password`.
+Comprobar: inicias sesión en la web con ese correo y la temporal, te pide cambiarla y configurar MFA, y entras a la agenda. Si falla con «Credenciales inválidas»: revisa el correo y la temporal (¡sin espacios!); si falla con error de base de datos, mira los logs (§6.1).
+
+### 11.2 Activar el portal de pacientes
+Con sesión de doctor en la web: **Administración del portal → Configuración** (ruta `/portal-admin/configuracion`): activa el portal, define el **slug** (3–40 caracteres, minúsculas, números y guiones; p. ej. `clinica-ejemplo`), el teléfono y los medios de pago. El enlace público de los pacientes es `https://app.<DOMINIO>/p/<slug>` (puedes generar un QR con él).
+Comprobar: abre `https://app.<DOMINIO>/p/<slug>` en una ventana privada: carga la página de la clínica. Antes de publicar el enlace, resuelve la política de privacidad y los términos (§0.4, §P-5).
+
+---
+
+## 12. Respaldos
+
+Hay dos capas: (1) la restauración a un instante de Neon (PITR, ventana de 7 días, §3.2) y (2) una copia diaria cifrada con `age` guardada como artefacto de GitHub (30 días). **Antes del paso 2: lee la advertencia de repos públicos en §0.4.**
+
+1. **Probar el PITR** (una vez, en la rama `dev`): Neon → Branches → `dev` → *Restore* a un instante pasado. Anota fecha y cuánto tardó (objetivos propuestos: pérdida máxima 24 h, recuperación 4 h; confírmalos tú).
+2. **Clave de cifrado** (en tu Mac, una vez): `age-keygen -o clave-respaldos.txt`. Guarda `clave-respaldos.txt` (contiene la clave **privada**) fuera de línea en **dos** lugares (gestor + USB aparte): sin ella los respaldos no se pueden abrir. La línea `# public key: age1…` va a GitHub.
+3. GitHub → Settings → Environments → **`respaldos`**: Secret `DATABASE_URL_RESPALDO` = cadena **directa** del rol `dentapp_respaldo` (§3.4, host sin `-pooler`); Variable `AGE_PUBLIC_KEY` = la clave pública `age1…`.
+4. Actions → **«Respaldo de la base» → Run workflow**.
+5. Descarga el artefacto `respaldo-dentapp` y pruébalo: `age -d -i clave-respaldos.txt dentapp-AAAA-MM-DD.dump.age > dentapp.dump` y `pg_restore --list dentapp.dump | head` (lista tablas). Restáuralo en una rama de prueba de Neon: `pg_restore --no-owner -d "<cadena directa de la rama dev>" dentapp.dump`.
+6. Cada **primer día del mes**: descarga el artefacto más reciente (`gh run download`) y guárdalo (cifrado tal cual) en un disco externo; conserva 12 meses. Revisa semanalmente que haya un respaldo reciente: GitHub **desactiva los workflows programados tras 60 días sin actividad** del repo.
+
+Comprobar: el workflow termina en verde y el descifrado produce un archivo que `pg_restore --list` lee. Si falla el workflow: se abre un *issue* automático y te llega correo; causas típicas: cadena de conexión mal (falla `pg_dump`), `AGE_PUBLIC_KEY` vacía.
+
+---
+
+## 13. Android / Google Play
+
+El detalle técnico y las decisiones están en `DentApp-Mobile/docs/play-store.md`; aquí está el orden de ejecución. **iOS no va.** `applicationId`: **`com.dentapp.app`** (definitivo: no se puede cambiar después de la primera subida).
+
+### 13.1 Cuenta de Play Console
+Dónde: play.google.com/console → crear cuenta de desarrollador (USD 25), verificar identidad (documento y teléfono). **Personal** (exige la prueba cerrada de 12 testers × 14 días antes de producción) u **organización** (verificación D-U-N-S, sin esa prueba). Comprobar: la consola te deja crear apps. Si la verificación se atasca: contacta al soporte de Play desde la consola.
+
+### 13.2 Llave de firma (keystore): **fuera del repositorio**
+En tu Mac:
+```bash
+keytool -genkeypair -v -storetype PKCS12 -keystore dentapp-upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+```
+Te pide una contraseña (con PKCS12 la contraseña de la llave es la misma que la del almacén). Guarda `dentapp-upload.jks` y su contraseña en el gestor **más** una copia cifrada en otro lugar físico. Nunca dentro de `DentApp-Mobile`/`DentApp-Mobil` (el `.gitignore` ya excluye `*.jks`, pero no confíes solo en eso). Es una llave **de subida**: Google guarda la de firma definitiva (*Play App Signing*) y, si pierdes la de subida, Play permite reemplazarla (con soporte, es lento).
+Comprobar: `keytool -list -keystore dentapp-upload.jks` muestra el alias `upload`.
+
+### 13.3 Construir el `.aab` firmado (recomendado: GitHub Actions)
+1. GitHub → repo `DentApp-Mobil` → **Settings → Secrets and variables → Actions → New repository secret**: `ANDROID_KEYSTORE_BASE64` (salida de `base64 -i dentapp-upload.jks | pbcopy`; luego pégalo), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`upload`), `ANDROID_KEY_PASSWORD` (igual que la del almacén).
+2. **Actions → «Android release (AAB firmado)» → Run workflow**: `api_url` = `https://api.<DOMINIO>/api/v1` (**https obligatorio**; la app rechaza http fuera de depuración) y `build_number` (versionCode; **debe ser mayor que el anterior subido a Play**, empieza en `1`; sube el número cada vez, aunque sea una prueba).
+3. Descarga los artefactos: `dentapp-aab` (el `.aab`, 14 días) y `dentapp-simbolos-dart` (símbolos para leer errores ofuscados; **guárdalos** por versión). El workflow **no publica nada solo**.
+Comprobar: el workflow termina en verde; incluye pasos de verificación de firma (falla si el `.aab` quedó firmado con la llave de depuración) y de alineación a 16 KB. Si falla por «Falta la llave de release»: faltan secretos o están mal escritos.
+Alternativa local: `flutter build appbundle --release --dart-define=API_URL=https://api.<DOMINIO>/api/v1 --obfuscate --split-debug-info=build/simbolos` con `android/key.properties` (plantilla `android/key.properties.example`).
+
+### 13.4 Ficha de la tienda (Play Console → Crear app)
+Nombre `DentApp`; idioma por defecto español (Latinoamérica); tipo *App*; *Gratis*. Luego, en **Panel → Configura tu app**:
+- **Política de privacidad**: la **URL pública** del texto (§0.4). Debe estar también enlazada dentro de la app.
+- **Seguridad de los datos (Data safety)**: el borrador de `play-store.md` §8 **está desactualizado**: ahora la app incluye el **portal de pacientes** (registro de pacientes con nombre, fecha de nacimiento, teléfono/correo y DPI opcional, citas, comprobantes de pago —archivos—, historia y plan de tratamiento, es decir **datos de salud y financieros**), cifrado en tránsito (HTTPS), y los datos viajan a tu servidor. Declara cada tipo de dato y que **se pueden eliminar**. Revisa estas respuestas con tu política y, si dudas, con un abogado (ver §P-7).
+- **Eliminación de cuenta/datos** (obligatoria si la app permite crear cuentas): URL web `https://app.<DOMINIO>/portal/solicitar-borrado` (existe en la web) y la opción dentro de la app (Mi cuenta → eliminar cuenta).
+- **Acceso a la app**: toda la app exige inicio de sesión con **MFA (TOTP)**. Crea una **cuenta de revisión** en una clínica de demostración con datos ficticios y escribe en «Acceso a la app» el correo, la contraseña y cómo obtener el código (secreto TOTP compartido o código de recuperación vigente). Sin esto, Google rechaza la app.
+- **Clasificación de contenido** (cuestionario IARC), **público objetivo** (adultos 18+, no niños), **declaración de apps de salud** (maneja datos de salud; no es app médica ni de diagnóstico), **anuncios**: no.
+- **Ficha principal**: descripciones, ícono 512, gráfico 1024×500, capturas (§0.4), categoría *Medicina* (o *Productividad*), correo de soporte.
+
+### 13.5 Prueba de humo del `.aab` ANTES de subirlo
+(De `play-store.md` §4.1.) Instala el `.aab` en tu Android 64 bits (con `bundletool build-apks --connected-device` o una APK universal firmada) y comprueba en orden: abre sin cerrarse; crear paciente y cita, cerrar del todo y reabrir: siguen ahí; iniciar sesión, cerrar y abrir (con y sin red): la sesión se conserva; crear PIN y huella, mandar al fondo 5 min y desbloquear con huella y con PIN. Si algo falla, **no subas**.
+
+### 13.6 Prueba interna → cerrada → producción
+1. **Testing → Internal testing → Create new release**: sube el `.aab`, acepta **Play App Signing**, agrega testers (hasta 100, por correo) y comparte el enlace de prueba. Instala desde ahí y repite la prueba de humo contra la **API de producción**.
+2. Si tu cuenta es **personal**: **Closed testing** con ≥ 12 testers (con *opt-in*) durante **14 días seguidos** antes de poder pedir producción (verifica el requisito vigente).
+3. **Production → Create release** → *Apply for production* y completa el cuestionario de Google. La revisión puede tardar días.
+
+Comprobar: la versión aparece como «Disponible para testers» y se instala desde Play. Si Play rechaza el `.aab`: «versionCode ya usado» → sube `build_number`; «firmado con la llave de depuración» → faltan los secretos del paso 13.3; «política de privacidad» → falta la URL.
+
+---
+
+## 14. Prueba de humo posterior al despliegue (smoke test)
+
+Hazla **completa** y en este orden después del §11. Marca cada línea.
+
+**API y red**
+- [ ] `curl -s https://api.<DOMINIO>/api/v1/health` → `{"status":"ok","commit":"<sha del último despliegue>"}`.
+- [ ] `curl -sI https://api.<DOMINIO>/api/v1/health` → HSTS, `content-security-policy: default-src 'none'…`, `referrer-policy: no-referrer`, `cf-cache-status` = `DYNAMIC`/`BYPASS`.
+- [ ] `curl -s -o /dev/null -w '%{http_code}' https://api.<DOMINIO>/api/v1/agenda/citas` → `401`.
+- [ ] `curl -s -o /dev/null -w '%{http_code}' https://dentapp-api.onrender.com/api/v1/agenda/citas` → `404` (o, como mínimo, `403`; nunca `401`).
+- [ ] `TRUST_PROXY` verificado (§9) y anotado.
+
+**Web**
+- [ ] `https://app.<DOMINIO>` carga; `curl -sI` muestra CSP, HSTS, `Referrer-Policy`, `Permissions-Policy`; `config.json` apunta a `https://api.<DOMINIO>/api/v1`.
+- [ ] Iniciar sesión (doctor) con MFA: en DevTools (F12) → *Application → Cookies* → `https://api.<DOMINIO>` → cookie `dentapp_rt` con **Secure**, **HttpOnly**, **SameSite=Strict** y **sin** `Domain`. Recarga la página: la sesión se renueva sola (refresh por cookie).
+- [ ] Sin errores rojos de CSP ni CORS en la consola del navegador.
+- [ ] Crear un paciente y una cita de prueba; ver la agenda.
+
+**Archivos (R2)**
+- [ ] Subir una foto/archivo a un paciente de prueba y abrirlo (se abre en otra pestaña con una dirección temporal que vence a los 5 min). Si da 503: revisa las 4 variables `R2_*` (§5.2).
+
+**Portal**
+- [ ] `https://app.<DOMINIO>/p/<slug>` en ventana privada: se ve la clínica; el registro de prueba termina en «En revisión»; en la administración aparece la solicitud.
+
+**Móvil**
+- [ ] Instalar desde la prueba interna de Play: iniciar sesión (con MFA), ver la agenda, crear una cita sin red y comprobar que sincroniza al volver la red.
+
+**Base y respaldos**
+- [ ] SQL de §6.1 (permisos) con el resultado esperado; `SELECT count(*) FROM _prisma_migrations` = número de migraciones.
+- [ ] Último respaldo en verde (§12) y PITR probado en `dev`.
+
+**GitHub**
+- [ ] Un PR de prueba no se puede mergear sin `build` y `docker` en verde; `production` pide tu aprobación.
+
+Si cualquier línea falla y no está claro por qué, **no des acceso a pacientes**: mira Render → Logs, el *issue* de respaldos, y la consola del navegador, y avisa al equipo.
+
+---
+
+## 15. Operación diaria (resumen)
+
+- **Cada cambio de código**: se mergea a `main` por PR → corre el CI → el workflow «Migrar y desplegar» queda esperando **tu aprobación** → apruebas → migra (solo lo pendiente) y despliega ese commit exacto. Si la migración falla, **no se despliega nada**.
+- **Revisa semanalmente**: último respaldo, PR de Dependabot (no los mergees a ciegas), correos de GitHub/Render/Neon.
+- **Rotación de secretos**: cada 12 meses (tokens de Cloudflare/GitHub, 6) y de inmediato ante cualquier sospecha: tabla y procedimiento en `docs/despliegue.md` §2.2. **No rotes `MFA_ENCRYPTION_KEY`, `DATOS_PERSONALES_KEY` ni `DPI_HMAC_KEY` sin un plan** (invalidan MFA/DPI).
+
+---
+
+## 16. Rollback (qué hacer si algo sale mal)
+
+| Situación | Qué hacer |
+|---|---|
+| **Despliegue malo** (la API no arranca o falla algo nuevo) | Render → `dentapp-api` → **Deploys** → un despliegue anterior bueno → **Rollback**. Revierte solo el código, no la base. Las migraciones son aditivas (expandir/contraer), así que el código anterior sigue funcionando con el esquema nuevo. Como `autoDeployTrigger: off`, Render no vuelve a desplegar solo; no relances el workflow hasta corregir el commit. |
+| **Migración fallida** | El workflow se detiene antes de llamar al hook: no se despliega nada nuevo y la versión anterior sigue sirviendo. Lee el error, corrige con una **migración nueva** (nunca se edita una ya aplicada) y vuelve a lanzar. |
+| **Datos borrados o corrompidos** | Neon → Branches → **Restore** al instante anterior al problema: **primero a una rama nueva** para comprobar; luego, si es correcto, sobre `production` (o cambia `DATABASE_URL` a la rama restaurada y actualiza `DATABASE_URL_MIGRACIONES` y `DATABASE_URL_RESPALDO`). **Obligatorio después** (porque los móviles quedarían con cursores adelantados): en la Shell de Render `node dist/cli/nueva-epoca-sync.js --todas` y comprueba `GET /api/v1/sync/cambios` con un cursor viejo → 409 (`docs/runbook-agenda.md` §1). Antes de restaurar sobre producción haz un `pg_dump` del estado actual. |
+| **Revertir una migración del lanzamiento** | **DESTRUCTIVO** (borra datos): solo con respaldo y con tu autorización explícita; sigue `docs/runbook-lanzamiento.md` (orden inverso, scripts en `prisma/rollback/`). Preferible siempre restaurar el respaldo. |
+| **Secreto filtrado** | Rota el secreto afectado de inmediato (`docs/despliegue.md` §2.2); si pudo ser `dentapp_app` o `JWT_SECRET`, revoca todas las sesiones con el SQL de esa tabla y revisa la bitácora (`auditoria`); si pudo ser el propietario, rótalo y revisa `_prisma_migrations` y permisos. |
+| **Emergencia general** | Render → `dentapp-api` → **Suspend** (la API deja de responder) mientras investigas; o en Cloudflare, una regla WAF que bloquee `api.<DOMINIO>`. |
+| **Android** | En Play Console, *Halt rollout* si hay un lanzamiento por etapas, y publica una versión nueva con `versionCode` mayor. Una versión ya publicada no se «borra»; se supera con otra. |
+
+---
+
+## 17. Pendientes para el equipo (inconsistencias encontradas; **no se corrigieron en código**)
+
+Detectadas al contrastar `render.yaml`, `.env.example`, `validateEnv` y los repos de web/móvil el 2026-12-26.
+
+- **P-1 Repos públicos y respaldos.** Los tres repos son públicos; `docs/despliegue.md` §11 exige «repositorio privado» y `respaldo.yml` sube el volcado (cifrado) como artefacto, descargable por cualquiera en un repo público. Además `production`/`respaldos` no tienen revisores ni restricción de rama y `main` no tiene protección (se hace en §2). Decisión de Kevin (§0.4); si se mantiene público, mover el destino del respaldo (p. ej. a un almacenamiento privado como R2) antes de activarlo.
+- **P-2 `render.yaml` incompleto respecto a `validateEnv`.** No declara `R2_*` ni `CORREO_*` ni `GOOGLE_*` (todas opcionales), y su último comentario («se declaran aquí cuando esa funcionalidad se fusione a main») está obsoleto: Google y archivos ya están en `main` y en `.env.example`. Hoy se agregan a mano en el Dashboard (§5.2). Verificar con Render si una sincronización posterior del Blueprint conserva las variables no declaradas; si no, declararlas con `sync: false`.
+- **P-3 `docs/despliegue.md` desactualizado.** La tabla de §2 dice que `JWT_PORTAL_SECRET` y las `R2_*` («nombres provisionales») se añaden «al fusionar»: ya existen y están confirmadas en `env.validation.ts`; el bloque SQL del rol de respaldo (§1.3) termina con las tres comillas de cierre pegadas a la última línea (falta el salto de línea). Tampoco menciona que `renderSubdomainPolicy` requiere un cambio de código/PR.
+- **P-4 `docs/runbook-lanzamiento.md`** describía «cinco migraciones»; hay 13 en `prisma/migrations` (incluye `google_importacion`, `google_paginas`, `agenda*`, y `20261225000100_cargo_anulado_por_cita`). Las migraciones sin script `.down.sql` en `prisma/rollback/` son todas menos cuatro: documentar el rollback de las demás o declarar que solo se restaura el respaldo. (Se actualizó el texto de `runbook-lanzamiento.md` para apuntar a este runbook, sin cambiar sus instrucciones.)
+- **P-5 Web sin páginas de política de privacidad ni términos.** El registro del portal (`portal-registro.ts`) pide aceptar «los términos y el aviso de privacidad» sin enlace, y no existen rutas públicas con esos textos. Play exige una URL pública de la política enlazada también dentro de la app. Falta que el equipo agregue las páginas (el texto lo aporta Kevin).
+- **P-6 Versiones de términos/privacidad en tres sitios.** `PORTAL_TERMINOS_VERSION` / `PORTAL_PRIVACIDAD_VERSION` (backend, por defecto `1`), constantes `TERMINOS_VERSION`/`PRIVACIDAD_VERSION` en la web (`portal.constantes.ts`) y `--dart-define=PORTAL_*_VERSION` en el móvil (por defecto `1`; el workflow `android-release.yml` no los pasa). Si se sube la versión en uno, el registro responde 422 `TERMINOS_DESACTUALIZADOS`. Mantenerlos sincronizados o exponer la versión por API.
+- **P-7 `DentApp-Mobile/docs/play-store.md` §7–§9 desactualizado**: el borrador de «Seguridad de los datos» dice que solo se recogen datos de agenda y que no hay registro de pacientes; la app ya incluye el portal (datos de salud, DPI, comprobantes) y borrado de cuenta. Actualizar antes de enviar el formulario a Google.
+- **P-8 `CORS_ORIGINS` no es obligatorio en producción.** `validateEnv` lo acepta vacío (por defecto `''`); en producción eso deja a toda web bloqueada sin aviso. Convendría exigirlo (y exigir `https://`) cuando `NODE_ENV=production`.
+- **P-9 `<DOMINIO>` escrito a mano** en `DentApp-FrontEnd/render.yaml` (`API_URL` y `connect-src` de la CSP). Un olvido en la CSP bloquea la API en el navegador sin que falle el build. Parametrizar en el build o añadir una comprobación en el CI.
+- **P-10 `sslmode=require` y `pg` 8.23.** El cliente `pg` emite un aviso de seguridad (en la próxima mayor, `require` pasará a la semántica de libpq, más débil); decidir si se fija `sslmode=verify-full` para la API (funciona con los certificados públicos de Neon; `prisma migrate deploy` conviene dejarlo en `require` hasta probarlo). Quitar `&channel_binding=require` de las cadenas de Neon.
+- **P-11 `TRUST_PROXY=2` sin confirmar con Render real.** Correcto según Express para cliente → Cloudflare → balanceador de Render → app; no se pudo confirmar si Render añade un salto extra (la documentación de Render consultada no lo describe). Sigue la prueba de §9; el valor final debe quedar en `render.yaml` y `CLAUDE.md`.
+- **P-12 Primer despliegue automático al crear el servicio** (Render ejecuta uno aunque `autoDeployTrigger: off`) corre antes de la primera migración; los workers de fondo (`TAREAS_WORKER_ACTIVO`, Google) pueden registrar errores por tablas inexistentes hasta §6. No se probó si el arranque lo tolera; confirmar y, si no, documentarlo o retrasar los workers.
+- **P-13 Nombre de repo móvil**: la carpeta local es `DentApp-Mobile` y el repo de GitHub es `DentApp-Mobil`; `CLAUDE.md` usa `DentApp-Mobil`. Unificar en la documentación.
+
+---
+
+## 18. Qué se verificó y cómo (y qué no)
+
+**Verificado (comando y resultado):**
+- Todas las variables de este documento existen en `src/config/env.validation.ts`; cruce automático de `.env.example` y `render.yaml` contra `validateEnv`: sin variables faltantes, solo `DB_PORT` (de `docker-compose`) y `RENDER_GIT_COMMIT` (la define Render) fuera de él.
+- Prueba con el validador real (Jest temporal, borrado después): con `openssl rand -base64 32` en todas las claves → válido; `-base64 48` en las de ≥ 32 bytes → válido; `-base64 48` en `MFA_ENCRYPTION_KEY` → «Configuración inválida: MFA_ENCRYPTION_KEY»; sin `TRUST_PROXY` en producción → rechaza; `JWT_PORTAL_SECRET` igual a `JWT_SECRET` → rechaza; `ORIGEN_SECRETO` vacío → rechaza.
+- `TRUST_PROXY`: Express con `trust proxy` 1, 2 y 3 y la cabecera `X-Forwarded-For: 6.6.6.6, 203.0.113.7, 198.41.200.1` → `198.41.200.1`, `203.0.113.7`, `6.6.6.6` respectivamente (§9).
+- Código: `health` exento de la comprobación de origen (`src/common/origen-verificado.middleware.ts`), `/api/v1/health` devuelve `commit` (`src/health/health.controller.ts`); CLI `dist/cli/crear-doctor-inicial.js` y `desbloquear-usuario.js` (`src/cli/`); R2 solo por subida del servidor y lectura con dirección temporal navegada (sin `fetch` del navegador, por eso no hay CORS de bucket); rutas web `/p/:slug`, `/portal/solicitar-borrado`, `/portal-admin/configuracion`; `applicationId com.dentapp.app` y firma por `key.properties`/`DENTAPP_*` en `build.gradle`; workflow `android-release.yml` y sus secretos `ANDROID_*`; jobs `build` y `docker` en `ci.yml`.
+- `pg-connection-string` 2.14.1 con la cadena de Neon: trata `sslmode=require` como `verify-full` con aviso e ignora `channel_binding`.
+- Documentación de Render (vía Context7 y su sitio): `renderSubdomainPolicy: disabled` (404 en el subdominio; exige un dominio propio), `autoDeployTrigger: off|checksPass|commit`, `headers` y `routes` de sitios estáticos, y el parámetro `ref` del deploy hook.
+- GitHub (`gh`, solo lectura): repos públicos; `production` y `respaldos` existen sin reglas ni secretos; `main` sin protección.
+
+**No verificado (requiere los servicios reales):** menús y nombres exactos de los paneles de Neon, Render, Cloudflare y Play Console; compatibilidad del *pooler* de Neon, del rol `dentapp_app` y del `migrate deploy` contra un Neon real; el número de saltos de proxy de Render; el comportamiento del primer despliegue sobre una base vacía; precios y límites de los planes; los workflows de GitHub no se han ejecutado; el `.aab` no se construyó ni se subió a Play; los textos legales no existen todavía.
