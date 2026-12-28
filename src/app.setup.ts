@@ -45,18 +45,11 @@ export function configurarApp(app: NestExpressApplication) {
   app.use('/api/v1/sync/operaciones', json({ limit: '128kb' }));
   app.useBodyParser('json', { limit: '64kb' });
 
-  // Respuestas con credenciales o tokens: nunca se guardan en cachés (auth/*, contraseñas temporales).
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    const ruta = req.path;
-    if (
-      ruta.startsWith('/api/v1/auth') ||
-      // Portal de pacientes y su gestión: nunca se cachea nada, tampoco errores ni PDF (§2.7 B2).
-      /^\/api\/v1\/(portal|admin-portal)(\/|$)/.test(ruta) ||
-      ruta.endsWith('/password-temporal') ||
-      (req.method === 'POST' && /^\/api\/v1\/usuarios\/?$/.test(ruta))
-    ) {
-      res.setHeader('Cache-Control', 'no-store');
-    }
+  // Toda la API devuelve datos clínicos, personales, financieros o credenciales: ninguna respuesta
+  // de /api/v1 se guarda en cachés (JSON, errores, PDF y archivos). Va antes de las rutas para
+  // cubrir también 401/404 de guards y filtros; un handler puede endurecerlo (p. ej. `private, no-store`).
+  app.use('/api/v1', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
     next();
   });
 

@@ -11,6 +11,18 @@ export const LIMITE_LOGIN_PORTAL = { default: { limit: 10, ttl: 60_000 } };
 /** Rutas que comprueban la contraseña actual: 10/min por IP (además del bloqueo por fallos). */
 export const LIMITE_PASSWORD_ACTUAL = { default: { limit: 10, ttl: 60_000 } };
 
+/**
+ * Rutas públicas del portal (auditoría final). Topes por IP del throttler (429), además de las
+ * cuotas silenciosas del servicio (202 uniforme): registro 5/min (cuota 5/h por IP y 3/día por par),
+ * solicitar borrado 10/h (cuota 5/h por IP, que así sigue respondiendo 202) y ficha pública de la
+ * clínica 30/min.
+ */
+export const LIMITE_REGISTRO_PORTAL = { default: { limit: 5, ttl: 60_000 } };
+export const LIMITE_SOLICITAR_BORRADO = {
+  default: { limit: 10, ttl: 3_600_000 },
+};
+export const LIMITE_CLINICA_PUBLICA = { default: { limit: 30, ttl: 60_000 } };
+
 export const MS_MIN = 60_000;
 export const MS_HORA = 3_600_000;
 export const MS_DIA = 86_400_000;
