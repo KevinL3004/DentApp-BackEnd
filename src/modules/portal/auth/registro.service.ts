@@ -71,8 +71,8 @@ export class RegistroService {
   }
 
   /**
-   * Registro: SIEMPRE el mismo 202, y siempre se calcula Argon2 (mismo coste con o sin
-   * coincidencia, cuota superada, slug inexistente…). Solo la validación de forma propia da 422
+   * Registro: SIEMPRE el mismo 202. Dentro de cuota siempre se calcula Argon2 (mismo coste con o
+   * sin coincidencia, slug inexistente…); fuera de cuota no. Solo la validación de forma propia da 422
    * (§2.1, §2.7 M3). Ninguna cuenta se activa sola: todo pasa por el personal (RN-PP-01).
    */
   async registrar(
@@ -126,16 +126,20 @@ export class RegistroService {
       );
     }
 
-    // Argon2 SIEMPRE (también si luego no se crea nada): igual coste y tiempo en todas las ramas.
+    // La cuota va ANTES de Argon2 (auditoría final): fuera de cuota no se ocupa el semáforo que el
+    // registro comparte con el login del portal. Ese 202 es más rápido, pero solo revela el estado de
+    // la cuota de quien pregunta (su IP y su par identificador+IP), no si una cuenta o clínica existe.
+    if (!this.dentroDeCuota(celular ?? correo!, ctx.ip)) {
+      await this.auditarRechazo(ctx);
+      return RESPUESTA_REVISION;
+    }
+
+    // Dentro de cuota, Argon2 SIEMPRE (también si luego no se crea nada): igual coste y tiempo con
+    // clínica inexistente, identificador en uso o duplicado.
     const passwordHash = await this.argon.hash(dto.password);
 
-    if (!this.dentroDeCuota(celular ?? correo!, ctx.ip) || !clinica) {
-      await this.auditoria.registrar({
-        accion: 'PORTAL_REGISTRO_RECHAZADO',
-        entidad: 'SolicitudPortal',
-        cambio: { resultado: 'RECHAZADO' },
-        ip: truncarIp(ctx.ip),
-      });
+    if (!clinica) {
+      await this.auditarRechazo(ctx);
       return RESPUESTA_REVISION;
     }
 
@@ -159,6 +163,15 @@ export class RegistroService {
       }
     }
     return RESPUESTA_REVISION;
+  }
+
+  private auditarRechazo(ctx: ContextoRegistro) {
+    return this.auditoria.registrar({
+      accion: 'PORTAL_REGISTRO_RECHAZADO',
+      entidad: 'SolicitudPortal',
+      cambio: { resultado: 'RECHAZADO' },
+      ip: truncarIp(ctx.ip),
+    });
   }
 
   /** 5/h por IP y 3/día por (celular|correo, IP): la cuota es por par, nadie agota la de un tercero. */

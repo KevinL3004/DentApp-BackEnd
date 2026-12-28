@@ -157,6 +157,64 @@ describe('Portal: registro, login, sesiones y cuenta (e2e)', () => {
       });
       expect(a.body).toEqual(b.body);
     });
+
+    describe('límites propios por IP de las rutas públicas (auditoría final)', () => {
+      const repetir = async (n: number, pedir: () => Promise<number>) => {
+        const estados: number[] = [];
+        for (let i = 0; i < n; i++) estados.push(await pedir());
+        return estados;
+      };
+
+      it('POST /portal/registro: 5/min por IP; la 6.ª → 429 sin tocar a otras IP', async () => {
+        const ip = ipNueva();
+        // Forma inválida (términos viejos): no consume la cuota del servicio ni calcula Argon2.
+        const pedir = async () =>
+          (
+            await post(
+              '/portal/registro',
+              datosRegistro(clinica.slug, { terminosVersion: '0' }),
+              ip,
+            )
+          ).status;
+        expect(await repetir(5, pedir)).toEqual([422, 422, 422, 422, 422]);
+        const r = await post(
+          '/portal/registro',
+          datosRegistro(clinica.slug),
+          ip,
+        );
+        expect(r.status).toBe(429);
+        expect(json<{ codigo: string }>(r).codigo).toBe('DEMASIADOS_INTENTOS');
+        expect(r.headers['cache-control']).toBe('no-store');
+        await post('/portal/registro', datosRegistro(clinica.slug)).expect(202);
+      });
+
+      it('POST /portal/solicitar-borrado: 10/h por IP; la 11.ª → 429', async () => {
+        const ip = ipNueva();
+        const pedir = async () =>
+          (
+            await post(
+              '/portal/solicitar-borrado',
+              { clinicaSlug: 'no-existe', identificador: celularAleatorio() },
+              ip,
+            )
+          ).status;
+        expect(new Set(await repetir(10, pedir))).toEqual(new Set([202]));
+        expect(await pedir()).toBe(429);
+      });
+
+      it('GET /portal/clinicas/:slug: 30/min por IP; la 31.ª → 429', async () => {
+        const ip = ipNueva();
+        const pedir = async () =>
+          (
+            await ctx
+              .http()
+              .get('/api/v1/portal/clinicas/no-existe-abc')
+              .set('X-Forwarded-For', ip)
+          ).status;
+        expect(new Set(await repetir(30, pedir))).toEqual(new Set([404]));
+        expect(await pedir()).toBe(429);
+      });
+    });
   });
 
   describe('login', () => {

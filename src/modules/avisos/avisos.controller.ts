@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { LimiteUsuarioService } from '../../common/limite-usuario.service';
 import type { CuentaAutenticada, UsuarioAutenticado } from '../auth/auth.tipos';
@@ -26,7 +26,6 @@ export class AvisosController {
 
   @Roles(...ROLES_PERSONAL)
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
-  @Header('Cache-Control', 'no-store')
   @Get()
   listar(@UsuarioActual() actor: UsuarioAutenticado) {
     this.limite.consumir('avisos', actor.id, 1, 30, 60_000);

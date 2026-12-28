@@ -925,6 +925,36 @@ describe('B1: perfil, historia clínica, notas y archivos (e2e)', () => {
       ).toBeNull();
     });
   });
+
+  describe('Cache-Control en lecturas clínicas (auditoría final)', () => {
+    it('pacientes, ficha, perfil, historia, versiones y notas responden no-store, también en errores', async () => {
+      const id = await nuevoPaciente();
+      const rutas = [
+        '/pacientes?q=Ana',
+        `/pacientes/${id}/ficha`,
+        `/pacientes/${id}/perfil`,
+        `/pacientes/${id}/historia`,
+        `/pacientes/${id}/historia/versiones`,
+        `/pacientes/${id}/notas`,
+      ];
+      for (const ruta of rutas) {
+        const r = await api(e, 'doctor').get(ruta);
+        expect([ruta, r.status, r.headers['cache-control']]).toEqual([
+          ruta,
+          200,
+          'no-store',
+        ]);
+      }
+      const ajeno = await api(e, 'doctor').get(
+        `/pacientes/${randomUUID()}/historia`,
+      );
+      expect(ajeno.status).toBe(404);
+      expect(ajeno.headers['cache-control']).toBe('no-store');
+      const sinSesion = await ctx.http().get(`/api/v1/pacientes/${id}/ficha`);
+      expect(sinSesion.status).toBe(401);
+      expect(sinSesion.headers['cache-control']).toBe('no-store');
+    });
+  });
 });
 
 describe('B1: archivos con R2 sin configurar', () => {

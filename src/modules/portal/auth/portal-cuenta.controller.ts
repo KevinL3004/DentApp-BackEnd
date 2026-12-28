@@ -14,7 +14,12 @@ import type { Request } from 'express';
 import { contextoPeticion } from '../../../common/contexto';
 import type { CuentaAutenticada } from '../../auth/auth.tipos';
 import { CuentaActual, Portal, Public } from '../../auth/decoradores';
-import { LIMITE_PASSWORD_ACTUAL } from './portal.constants';
+import {
+  LIMITE_CLINICA_PUBLICA,
+  LIMITE_PASSWORD_ACTUAL,
+  LIMITE_REGISTRO_PORTAL,
+  LIMITE_SOLICITAR_BORRADO,
+} from './portal.constants';
 import { ActualizarCuentaDto, EliminarCuentaDto } from './cuenta.dto';
 import { CuentaService } from './cuenta.service';
 import {
@@ -33,12 +38,14 @@ export class PortalCuentaController {
   ) {}
 
   @Public()
+  @Throttle(LIMITE_CLINICA_PUBLICA)
   @Get('clinicas/:slug')
   clinica(@Param('slug') slug: string) {
     return this.registro.clinicaPublica(slug);
   }
 
   @Public()
+  @Throttle(LIMITE_REGISTRO_PORTAL)
   @HttpCode(202)
   @Post('registro')
   registrar(@Body() dto: RegistroPortalDto, @Req() req: Request) {
@@ -46,6 +53,7 @@ export class PortalCuentaController {
   }
 
   @Public()
+  @Throttle(LIMITE_SOLICITAR_BORRADO)
   @HttpCode(202)
   @Post('solicitar-borrado')
   solicitarBorrado(@Body() dto: SolicitarBorradoDto, @Req() req: Request) {
