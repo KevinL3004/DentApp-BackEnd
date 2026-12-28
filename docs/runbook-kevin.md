@@ -111,7 +111,7 @@ Dónde: repo `DentApp-BackEnd` → **Settings**.
 
 **Orden obligatorio: crea y protege cada environment ANTES de cargar secretos en él.** Si un workflow menciona un environment que no existe, GitHub lo crea al vuelo **sin reglas de rama ni revisores**, y un secreto cargado allí quedaría disponible para cualquier rama. Vale para `production` y `respaldos` (este repo) y para `release` (`DentApp-Mobil`, §13.3).
 
-Estado actual (leído con `gh`, solo lectura): existen los *environments* `production` y `respaldos` **sin revisores ni restricción de rama**, sin secretos, y `main` **sin protección**.
+Estado actual (**configurado con `gh` el 2026-12-27**, con autorización de Kevin): `production` (revisor KevinL3004 + solo `main`), `respaldos` (solo `main`, sin revisores) y `release` en `DentApp-Mobil` (revisor + solo `main`), todos **sin secretos todavía**; `main` protegida en los 3 repos (PR obligatorio con 0 aprobaciones, CI requerido —`build`+`docker` / `test` / `test`—, también para administradores, sin force-push ni borrado); Dependabot (alertas y *security updates*) activado en los 3. Los pasos 1–3 de abajo ya están hechos: solo usa el **Comprobar** y carga los secretos en cada environment.
 
 1. **Settings → Environments → `production`**:
    - **Required reviewers**: añade tu usuario (`KevinL3004`). Deja **desmarcado** «Prevent self-review»: con un solo revisor no se puede activar (si lo marcas y eres tú quien dispara el despliegue, nadie puede aprobar y se queda esperando para siempre). Con un segundo revisor de confianza sí se activa.
