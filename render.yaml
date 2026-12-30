@@ -9,7 +9,9 @@ services:
     # No se puede cambiar después de crear el servicio.
     # Neon está en AWS us-east-2 (Ohio): Render en la misma región para minimizar la latencia API <-> base.
     region: ohio
-    plan: starter # el plan gratuito se duerme y no ofrece Shell
+    # Decisión de Kevin (2026-12-30): plan gratuito al inicio. Se duerme tras ~15 min sin tráfico (la primera
+    # petición tarda ~1 min) y mientras duerme no corre el worker de tareas. Subir a starter con tráfico real.
+    plan: free
     healthCheckPath: /api/v1/health
     # El despliegue lo dispara el workflow `migrar-y-desplegar` (GitHub Actions, environment
     # `production` con aprobación manual): primero migra con el rol propietario de Neon y luego llama
