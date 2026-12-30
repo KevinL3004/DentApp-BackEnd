@@ -1,6 +1,6 @@
 # Blueprint de Render para la API de DentApp. Guía completa: docs/despliegue.md
 # Nada de secretos aquí: las variables con `sync: false` se piden en el Dashboard al crear el Blueprint.
-# Dominio: estratok11.com (API en api.estratok11.com, web en app.estratok11.com).
+# Dominio: estratok11.com (API en api.estratok11.com, web en dentapp.estratok11.com).
 services:
   - type: web
     name: dentapp-api
