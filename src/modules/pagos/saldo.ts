@@ -53,6 +53,7 @@ export const creditoLibre = (cargos: CargoSaldo[], abonos: PagoSaldo[]) =>
  * ÚNICA fórmula del saldo del paciente (centavos, con signo): positivo = debe; negativo = a favor.
  * saldo = Σ_{vigente(c)} (monto − pagos vigentes) − creditoLibre.
  */
+/** Ojo: `inicio.service.ts` (finanzas.saldoPendienteTotal) replica esta fórmula con groupBy; si cambias una, cambia la otra (e2e de paridad en test/inicio.e2e-spec.ts). */
 export const saldoPaciente = (cargos: CargoSaldo[], abonos: PagoSaldo[]) =>
   cargos
     .filter(esVigente)
