@@ -69,6 +69,13 @@ function montar() {
       .mockResolvedValue({ accessToken: 'a', accessExpiraEn: new Date() }),
   };
   const auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
+  const dispositivos = {
+    usar: jest.fn().mockResolvedValue(false),
+    crear: jest.fn().mockResolvedValue({
+      token: 'tok-confianza',
+      expiraEn: new Date('2027-03-30T12:00:00.000Z'),
+    }),
+  };
   const config = { getOrThrow: (k: string) => CONFIG[k] };
   const servicio = new AuthService(
     prisma as never,
@@ -77,8 +84,17 @@ function montar() {
     passwords as never,
     sesiones as never,
     auditoria as never,
+    dispositivos as never,
   );
-  return { prisma, jwt, passwords, sesiones, auditoria, servicio };
+  return {
+    prisma,
+    jwt,
+    passwords,
+    sesiones,
+    auditoria,
+    dispositivos,
+    servicio,
+  };
 }
 
 const dto = {
@@ -489,4 +505,217 @@ describe('AuthService: mfaToken vencido o inválido', () => {
       });
     },
   );
+});
+
+describe('AuthService: dispositivo de confianza (MFA solo la 1.ª vez y cada 90 días)', () => {
+  const TOKEN = 'b'.repeat(43);
+  const conToken = { ...dto, dispositivoConfianza: TOKEN };
+
+  function conPassword(extra: Record<string, unknown> = {}) {
+    const m = montar();
+    m.prisma.usuario.findUnique.mockResolvedValue(
+      usuarioBase({ mfaSecretoCifrado: 'cifrado', ...extra }),
+    );
+    m.passwords.verificar.mockResolvedValue(true);
+    return m;
+  }
+
+  it('login con token válido del mismo usuario, cliente y dispositivo salta el MFA y emite la sesión', async () => {
+    const { dispositivos, sesiones, prisma, jwt, servicio } = conPassword();
+    dispositivos.usar.mockResolvedValue(true);
+    const r = await servicio.login(conToken, ctx);
+    expect(dispositivos.usar).toHaveBeenCalledWith(
+      TOKEN,
+      { usuarioId: 'usu-1', cliente: 'WEB', dispositivoId: 'dev' },
+      ctx,
+    );
+    expect(r).toMatchObject({
+      siguientePaso: 'COMPLETADO',
+      resultado: { accessToken: 'a', refreshToken: 'rt' },
+    });
+    expect(jwt.signAsync).not.toHaveBeenCalled();
+    expect(sesiones.crear).toHaveBeenCalledWith(
+      contiene({ usuarioId: 'usu-1', cliente: 'WEB', dispositivoId: 'dev' }),
+      prisma,
+    );
+    // Igual que un MFA correcto: reinicia el contador de fallos.
+    expect(prisma.usuario.update).toHaveBeenCalledWith({
+      where: { id: 'usu-1', clinicaId: 'cli-1' },
+      data: { intentosFallidos: 0, bloqueadoHasta: null },
+    });
+    // No se emite otro token: la vigencia de 90 días es fija.
+    expect(dispositivos.crear).not.toHaveBeenCalled();
+  });
+
+  it('token inválido (otro usuario, cliente, revocado o vencido): flujo MFA normal, mismo cuerpo que sin token', async () => {
+    const { dispositivos, servicio } = conPassword();
+    dispositivos.usar.mockResolvedValue(false);
+    await expect(servicio.login(conToken, ctx)).resolves.toEqual({
+      mfaToken: 'mfa-token',
+      siguientePaso: 'VERIFICAR',
+    });
+  });
+
+  it('sin token no consulta los dispositivos', async () => {
+    const { dispositivos, servicio } = conPassword();
+    await servicio.login(dto, ctx);
+    expect(dispositivos.usar).not.toHaveBeenCalled();
+  });
+
+  it('el primer ingreso (CONFIGURAR MFA) no se salta aunque llegue un token', async () => {
+    const { dispositivos, servicio } = conPassword({
+      mfaActivo: false,
+      mfaSecretoCifrado: null,
+    });
+    dispositivos.usar.mockResolvedValue(true);
+    await expect(servicio.login(conToken, ctx)).resolves.toEqual({
+      mfaToken: 'mfa-token',
+      siguientePaso: 'CONFIGURAR',
+    });
+    expect(dispositivos.usar).not.toHaveBeenCalled();
+  });
+
+  it('con contraseña temporal pendiente de cambio no se salta el MFA', async () => {
+    const { dispositivos, servicio } = conPassword({
+      debeCambiarPassword: true,
+      passwordTemporalExpiraEn: new Date(Date.now() + 3_600_000),
+    });
+    dispositivos.usar.mockResolvedValue(true);
+    await expect(servicio.login(conToken, ctx)).resolves.toMatchObject({
+      siguientePaso: 'VERIFICAR',
+    });
+    expect(dispositivos.usar).not.toHaveBeenCalled();
+  });
+
+  it('contraseña incorrecta con token válido: 401 sin mirar el token', async () => {
+    const { dispositivos, passwords, servicio } = conPassword();
+    passwords.verificar.mockResolvedValue(false);
+    dispositivos.usar.mockResolvedValue(true);
+    await expect(servicio.login(conToken, ctx)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(dispositivos.usar).not.toHaveBeenCalled();
+  });
+
+  describe('emisión tras el MFA', () => {
+    const secreto = new Secret({ size: 20 });
+    const codigo = () =>
+      new TOTP({
+        secret: secreto,
+        algorithm: 'SHA1',
+        digits: 6,
+        period: 30,
+      }).generate();
+
+    function listo(extra: Record<string, unknown> = {}) {
+      const m = montar();
+      m.jwt.verifyAsync.mockResolvedValue({
+        sub: 'usu-1',
+        etapa: 'VERIFICAR',
+        cliente: 'MOVIL',
+        dispositivoId: 'dev',
+      });
+      m.prisma.usuario.findUnique.mockResolvedValue(
+        usuarioBase({
+          mfaSecretoCifrado: cifrarSecreto(CLAVE, 'usu-1', secreto.base32),
+          ...extra,
+        }),
+      );
+      m.prisma.usuario.updateMany.mockResolvedValue({ count: 1 });
+      return m;
+    }
+
+    it('verificarMfa correcto emite el token del mismo cliente y dispositivo (por defecto recordar = true)', async () => {
+      const { dispositivos, prisma, servicio } = listo();
+      const r = await servicio.verificarMfa(
+        { mfaToken: 't', codigo: codigo() },
+        ctx,
+      );
+      expect(dispositivos.crear).toHaveBeenCalledWith(
+        contiene({
+          usuarioId: 'usu-1',
+          clinicaId: 'cli-1',
+          cliente: 'MOVIL',
+          dispositivoId: 'dev',
+        }),
+        prisma,
+      );
+      expect(r.dispositivoConfianza).toEqual({
+        token: 'tok-confianza',
+        expiraEn: new Date('2027-03-30T12:00:00.000Z'),
+      });
+    });
+
+    it('verificarMfa con recordarDispositivo = false no emite token (equipo compartido)', async () => {
+      const { dispositivos, servicio } = listo();
+      const r = await servicio.verificarMfa(
+        { mfaToken: 't', codigo: codigo(), recordarDispositivo: false },
+        ctx,
+      );
+      expect(dispositivos.crear).not.toHaveBeenCalled();
+      expect(r.dispositivoConfianza).toBeUndefined();
+      expect(r.accessToken).toBe('a');
+    });
+
+    it('con un código de recuperación también emite el token', async () => {
+      const { dispositivos, prisma, servicio } = listo();
+      prisma.codigoRecuperacion.updateMany.mockResolvedValue({ count: 1 });
+      await servicio.verificarMfa(
+        { mfaToken: 't', codigoRecuperacion: 'ABCD-EFGH-JKMN-PQRS' },
+        ctx,
+      );
+      expect(dispositivos.crear).toHaveBeenCalled();
+    });
+
+    it('con contraseña temporal pendiente no emite token (el cambio de contraseña lo revocaría)', async () => {
+      const { dispositivos, servicio } = listo({ debeCambiarPassword: true });
+      const r = await servicio.verificarMfa(
+        { mfaToken: 't', codigo: codigo() },
+        ctx,
+      );
+      expect(dispositivos.crear).not.toHaveBeenCalled();
+      expect(r.dispositivoConfianza).toBeUndefined();
+    });
+
+    it('un TOTP incorrecto no emite token', async () => {
+      const { dispositivos, servicio } = listo();
+      await expect(
+        servicio.verificarMfa({ mfaToken: 't', codigo: '000000' }, ctx),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(dispositivos.crear).not.toHaveBeenCalled();
+    });
+
+    function paraActivar(recordar?: boolean) {
+      const m = montar();
+      m.jwt.verifyAsync.mockResolvedValue({
+        sub: 'usu-1',
+        etapa: 'CONFIGURAR',
+        cliente: 'WEB',
+        dispositivoId: 'dev',
+      });
+      m.prisma.usuario.findUnique.mockResolvedValue(
+        usuarioBase({
+          mfaActivo: false,
+          mfaSecretoCifrado: cifrarSecreto(CLAVE, 'usu-1', secreto.base32),
+        }),
+      );
+      m.prisma.usuario.updateMany.mockResolvedValue({ count: 1 });
+      Object.assign(m.prisma, {
+        codigoRecuperacion: { updateMany: jest.fn(), createMany: jest.fn() },
+      });
+      return { ...m, recordar };
+    }
+
+    it('activarMfa correcto emite el token; con recordarDispositivo = false no', async () => {
+      const a = paraActivar();
+      const r1 = await a.servicio.activarMfa('t', codigo(), ctx);
+      expect(a.dispositivos.crear).toHaveBeenCalled();
+      expect(r1.resultado.dispositivoConfianza?.token).toBe('tok-confianza');
+
+      const b = paraActivar(false);
+      const r2 = await b.servicio.activarMfa('t', codigo(), ctx, false);
+      expect(b.dispositivos.crear).not.toHaveBeenCalled();
+      expect(r2.resultado.dispositivoConfianza).toBeUndefined();
+    });
+  });
 });

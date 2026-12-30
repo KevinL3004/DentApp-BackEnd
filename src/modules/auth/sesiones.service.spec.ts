@@ -34,6 +34,9 @@ function montar(config: Record<string, number> = CONFIG) {
       update: jest.fn().mockResolvedValue({}),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    dispositivoConfianza: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
     $transaction: jest.fn(),
     $queryRaw: jest.fn().mockResolvedValue([]),
   };
@@ -622,6 +625,34 @@ describe('SesionesService: revocaciones y gestión', () => {
       data: { revocadaEn: AHORA, motivoRevocacion: 'PASSWORD' },
     });
   });
+
+  it.each([
+    'LOGOUT_TODAS',
+    'PASSWORD',
+    'RESTABLECIMIENTO',
+    'PASSWORD_TEMPORAL',
+    'MFA_RESET',
+    'DESACTIVACION',
+  ] as const)(
+    'revocarDeUsuario con %s revoca también los dispositivos de confianza',
+    async (motivo) => {
+      const { prisma, servicio } = montar();
+      await servicio.revocarDeUsuario('cli-1', 'usu-1', motivo, 'ses-actual');
+      expect(prisma.dispositivoConfianza.updateMany).toHaveBeenCalledWith({
+        where: { clinicaId: 'cli-1', usuarioId: 'usu-1', revocadoEn: null },
+        data: { revocadoEn: AHORA, motivoRevocacion: motivo },
+      });
+    },
+  );
+
+  it.each(['LOGOUT', 'ROL', 'INACTIVIDAD'] as const)(
+    'revocarDeUsuario con %s NO toca los dispositivos de confianza',
+    async (motivo) => {
+      const { prisma, servicio } = montar();
+      await servicio.revocarDeUsuario('cli-1', 'usu-1', motivo);
+      expect(prisma.dispositivoConfianza.updateMany).not.toHaveBeenCalled();
+    },
+  );
 
   it('cerrarPropia responde 404 si la sesión no es del usuario', async () => {
     const { prisma, servicio } = montar();

@@ -17,10 +17,14 @@ import type { Request, Response } from 'express';
 import { contextoPeticion } from '../../common/contexto';
 import { errorApi, noAutorizado } from '../../common/error-api';
 import {
+  COOKIE_CONFIANZA,
   COOKIE_REFRESH,
   LIMITE_LOGIN,
+  LIMITE_OLVIDO,
   LIMITE_REFRESH,
+  LIMITE_RESTABLECER,
   ROLES_PERSONAL,
+  RUTA_COOKIE_CONFIANZA,
   RUTA_COOKIE_REFRESH,
 } from './auth.constants';
 import {
@@ -30,7 +34,9 @@ import {
   MfaActivacionDto,
   MfaTokenDto,
   MfaVerificacionDto,
+  OlvidoPasswordDto,
   RefreshDto,
+  RestablecerPasswordDto,
 } from './auth.dto';
 import { AuthService, ResultadoSesion } from './auth.service';
 import type { UsuarioAutenticado } from './auth.tipos';
@@ -40,7 +46,15 @@ import {
   Roles,
   UsuarioActual,
 } from './decoradores';
+import { DispositivosConfianzaService } from './dispositivos-confianza.service';
+import { RecuperacionPasswordService } from './recuperacion-password.service';
 import { SesionesService } from './sesiones.service';
+
+/** Misma respuesta exista o no la cuenta (sin enumeración). */
+const RESPUESTA_OLVIDO = {
+  mensaje:
+    'Si el correo pertenece a una cuenta del personal, recibirás un enlace para restablecer la contraseña.',
+};
 
 @Controller('auth')
 export class AuthController {
@@ -50,6 +64,8 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly sesiones: SesionesService,
     private readonly config: ConfigService,
+    private readonly dispositivos: DispositivosConfianzaService,
+    private readonly recuperacion: RecuperacionPasswordService,
   ) {
     this.origenesPermitidos = this.config
       .get<string>('CORS_ORIGINS', '')
@@ -58,9 +74,18 @@ export class AuthController {
       .filter(Boolean);
   }
 
-  /** Entrega: WEB recibe el refresh en cookie HttpOnly; MOVIL lo recibe en el cuerpo. */
+  /**
+   * Entrega: WEB recibe el refresh (y el token de dispositivo de confianza) en cookies HttpOnly;
+   * MOVIL los recibe en el cuerpo (`refreshToken`, `dispositivoConfianza`).
+   */
   private entregar(res: Response, r: ResultadoSesion) {
-    const { refreshToken, cliente, sesionExpiraEn, ...cuerpo } = r;
+    const {
+      refreshToken,
+      cliente,
+      sesionExpiraEn,
+      dispositivoConfianza,
+      ...cuerpo
+    } = r;
     if (cliente === 'WEB') {
       res.cookie(COOKIE_REFRESH, refreshToken, {
         httpOnly: true,
@@ -69,9 +94,24 @@ export class AuthController {
         path: RUTA_COOKIE_REFRESH,
         expires: sesionExpiraEn,
       });
+      if (dispositivoConfianza) {
+        res.cookie(COOKIE_CONFIANZA, dispositivoConfianza.token, {
+          httpOnly: true,
+          secure: this.config.getOrThrow<boolean>('COOKIE_SECURE'),
+          sameSite: 'strict',
+          path: RUTA_COOKIE_CONFIANZA,
+          maxAge: dispositivoConfianza.expiraEn.getTime() - Date.now(),
+        });
+      }
       return cuerpo;
     }
-    return { ...cuerpo, refreshToken };
+    return {
+      ...cuerpo,
+      refreshToken,
+      ...(dispositivoConfianza
+        ? { dispositivoConfianza: dispositivoConfianza.token }
+        : {}),
+    };
   }
 
   /** Defensa CSRF de las rutas que usan la cookie: SameSite=Strict + Origin permitido. */
@@ -95,11 +135,28 @@ export class AuthController {
   @Throttle(LIMITE_LOGIN)
   @HttpCode(200)
   @Post('login')
-  login(@Body() dto: LoginDto, @Req() req: Request) {
-    return this.auth.login(dto, {
-      ...contextoPeticion(req),
-      cliente: dto.cliente,
-    });
+  async login(
+    @Body() dto: LoginDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    // Cada canal trae el token de confianza por su vía: la web, en su cookie; el móvil, en el cuerpo.
+    const cookies = req.cookies as Record<string, string> | undefined;
+    const dispositivoConfianza =
+      dto.cliente === 'WEB'
+        ? cookies?.[COOKIE_CONFIANZA]
+        : dto.dispositivoConfianza;
+    const r = await this.auth.login(
+      { ...dto, dispositivoConfianza },
+      { ...contextoPeticion(req), cliente: dto.cliente },
+    );
+    if (r.siguientePaso === 'COMPLETADO') {
+      return {
+        siguientePaso: r.siguientePaso,
+        ...this.entregar(res, r.resultado),
+      };
+    }
+    return r;
   }
 
   @Public()
@@ -123,6 +180,7 @@ export class AuthController {
       dto.mfaToken,
       dto.codigo,
       contextoPeticion(req),
+      dto.recordarDispositivo !== false,
     );
     return { ...this.entregar(res, resultado), codigosRecuperacion };
   }
@@ -211,6 +269,51 @@ export class AuthController {
     @Req() req: Request,
   ) {
     await this.sesiones.cerrarPropia(actual, id, contextoPeticion(req));
+  }
+
+  @Roles(...ROLES_PERSONAL)
+  @Get('dispositivos')
+  listarDispositivos(@UsuarioActual() actual: UsuarioAutenticado) {
+    return this.dispositivos.listar(actual);
+  }
+
+  @Roles(...ROLES_PERSONAL)
+  @HttpCode(204)
+  @Delete('dispositivos/:id')
+  async revocarDispositivo(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UsuarioActual() actual: UsuarioAutenticado,
+    @Req() req: Request,
+  ) {
+    await this.dispositivos.revocarPropio(actual, id, contextoPeticion(req));
+  }
+
+  /** Siempre 202 con el mismo cuerpo: el trabajo (y el correo) va en segundo plano. */
+  @Public()
+  @Throttle(LIMITE_OLVIDO)
+  @HttpCode(202)
+  @Post('password/olvido')
+  solicitarRestablecimiento(
+    @Body() dto: OlvidoPasswordDto,
+    @Req() req: Request,
+  ) {
+    this.recuperacion.solicitar(dto.correo, contextoPeticion(req));
+    return RESPUESTA_OLVIDO;
+  }
+
+  @Public()
+  @Throttle(LIMITE_RESTABLECER)
+  @HttpCode(204)
+  @Post('password/restablecer')
+  async restablecerPassword(
+    @Body() dto: RestablecerPasswordDto,
+    @Req() req: Request,
+  ) {
+    await this.recuperacion.restablecer(
+      dto.token,
+      dto.nuevaPassword,
+      contextoPeticion(req),
+    );
   }
 
   @Roles(...ROLES_PERSONAL)

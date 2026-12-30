@@ -9,6 +9,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AUDIENCIA_API, EMISOR, REFRESCO_ACTIVIDAD_MS } from './auth.constants';
 import { UsuarioAutenticado } from './auth.tipos';
 import { generarTokenOpaco, sha256Hex } from './cripto';
+import { revocarDispositivosDeUsuario } from './dispositivos-confianza.service';
 
 export type MotivoRevocacion =
   | 'LOGOUT'
@@ -20,7 +21,21 @@ export type MotivoRevocacion =
   | 'DESACTIVACION'
   | 'MFA_RESET'
   | 'NUEVO_LOGIN_DISPOSITIVO'
-  | 'PASSWORD_TEMPORAL';
+  | 'PASSWORD_TEMPORAL'
+  | 'RESTABLECIMIENTO';
+
+/**
+ * Motivos que además revocan los dispositivos de confianza (el siguiente login vuelve a pedir MFA).
+ * «Cerrar todas las sesiones» también los revoca; un logout normal o un cambio de rol, no.
+ */
+const REVOCAN_DISPOSITIVOS: ReadonlySet<MotivoRevocacion> = new Set([
+  'LOGOUT_TODAS',
+  'PASSWORD',
+  'RESTABLECIMIENTO',
+  'PASSWORD_TEMPORAL',
+  'MFA_RESET',
+  'DESACTIVACION',
+]);
 
 export interface ContextoPeticion {
   ip?: string | null;
@@ -418,13 +433,20 @@ export class SesionesService {
     });
   }
 
-  /** Efecto inmediato: el guard consulta la sesión, así que los JWT vigentes dejan de servir. */
+  /**
+   * Efecto inmediato: el guard consulta la sesión, así que los JWT vigentes dejan de servir. Con los
+   * motivos de `REVOCAN_DISPOSITIVOS` revoca también TODOS los dispositivos de confianza (también el
+   * de la sesión exceptuada), en la misma transacción.
+   */
   async revocarDeUsuario(
     clinicaId: string,
     usuarioId: string,
     motivo: MotivoRevocacion,
     exceptoSesionId?: string,
-    cliente: Pick<PrismaService, 'sesion'> = this.prisma,
+    cliente: Pick<
+      PrismaService,
+      'sesion' | 'dispositivoConfianza' | 'auditoria'
+    > = this.prisma,
   ): Promise<void> {
     await cliente.sesion.updateMany({
       where: {
@@ -435,6 +457,15 @@ export class SesionesService {
       },
       data: { revocadaEn: new Date(), motivoRevocacion: motivo },
     });
+    if (REVOCAN_DISPOSITIVOS.has(motivo)) {
+      await revocarDispositivosDeUsuario(
+        cliente,
+        this.auditoria,
+        clinicaId,
+        usuarioId,
+        motivo,
+      );
+    }
   }
 
   async listar(clinicaId: string, usuarioId: string, sesionActualId: string) {

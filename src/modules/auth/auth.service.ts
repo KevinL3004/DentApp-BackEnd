@@ -17,6 +17,7 @@ import {
   normalizarCodigoRecuperacion,
   sha256Hex,
 } from './cripto';
+import { DispositivosConfianzaService } from './dispositivos-confianza.service';
 import { validarPassword } from './password-politica';
 import { PasswordService } from './password.service';
 import { ContextoPeticion, SesionesService } from './sesiones.service';
@@ -41,7 +42,14 @@ export interface ResultadoSesion {
   refreshToken: string;
   cliente: Cliente;
   sesionExpiraEn: Date;
+  /** Token de dispositivo de confianza recién emitido (WEB: cookie; MOVIL: cuerpo). */
+  dispositivoConfianza?: { token: string; expiraEn: Date };
 }
+
+/** Login: o hay que pasar por el MFA, o un dispositivo de confianza lo saltó y ya hay sesión. */
+export type ResultadoLogin =
+  | { mfaToken: string; siguientePaso: Etapa }
+  | { siguientePaso: 'COMPLETADO'; resultado: ResultadoSesion };
 
 interface PayloadMfa {
   sub?: unknown;
@@ -72,14 +80,20 @@ export class AuthService {
     private readonly passwords: PasswordService,
     private readonly sesiones: SesionesService,
     private readonly auditoria: AuditoriaService,
+    private readonly dispositivos: DispositivosConfianzaService,
   ) {}
 
   // ---------- Login, paso 1 ----------
 
   async login(
-    dto: { correo: string; password: string; dispositivoId: string },
+    dto: {
+      correo: string;
+      password: string;
+      dispositivoId: string;
+      dispositivoConfianza?: string;
+    },
     ctx: ContextoCliente,
-  ) {
+  ): Promise<ResultadoLogin> {
     const usuario = await this.prisma.usuario.findUnique({
       where: { correo: dto.correo },
     });
@@ -125,6 +139,31 @@ export class AuthService {
     const u = usuario!;
     const etapa: Etapa =
       u.mfaActivo && u.mfaSecretoCifrado ? 'VERIFICAR' : 'CONFIGURAR';
+    // Dispositivo de confianza: solo salta la VERIFICACIÓN del MFA ya configurado y nunca con una
+    // contraseña temporal pendiente. Si el token no vale, se sigue el flujo normal sin decir por qué.
+    if (
+      etapa === 'VERIFICAR' &&
+      !u.debeCambiarPassword &&
+      dto.dispositivoConfianza &&
+      (await this.dispositivos.usar(
+        dto.dispositivoConfianza,
+        {
+          usuarioId: u.id,
+          cliente: ctx.cliente,
+          dispositivoId: dto.dispositivoId,
+        },
+        ctx,
+      ))
+    ) {
+      const resultado = await this.completarLogin(
+        u,
+        ctx.cliente,
+        dto.dispositivoId,
+        ctx,
+        false,
+      );
+      return { siguientePaso: 'COMPLETADO', resultado };
+    }
     const mfaToken = await this.jwt.signAsync(
       {
         sub: u.id,
@@ -167,7 +206,12 @@ export class AuthService {
     };
   }
 
-  async activarMfa(mfaToken: string, codigo: string, ctx: ContextoPeticion) {
+  async activarMfa(
+    mfaToken: string,
+    codigo: string,
+    ctx: ContextoPeticion,
+    recordarDispositivo = true,
+  ) {
     const { usuario, cliente, dispositivoId } = await this.leerMfaToken(
       mfaToken,
       'CONFIGURAR',
@@ -182,7 +226,7 @@ export class AuthService {
       throw codigoInvalido();
     }
     const { visibles, hashes } = generarCodigosRecuperacion();
-    const { sesion, refreshToken } = await this.prisma.$transaction(
+    const { sesion, refreshToken, confianza } = await this.prisma.$transaction(
       async (tx) => {
         const ahora = new Date();
         await tx.usuario.update({
@@ -225,15 +269,35 @@ export class AuthService {
           tx,
         );
         await this.registrarLoginExitoso(usuario, contexto, tx);
-        return creada;
+        return {
+          ...creada,
+          confianza: await this.emitirConfianza(
+            usuario,
+            cliente,
+            dispositivoId,
+            ctx,
+            recordarDispositivo,
+            tx,
+          ),
+        };
       },
     );
-    const resultado = await this.armarResultado(usuario, sesion, refreshToken);
+    const resultado = await this.armarResultado(
+      usuario,
+      sesion,
+      refreshToken,
+      confianza,
+    );
     return { resultado, codigosRecuperacion: visibles };
   }
 
   async verificarMfa(
-    dto: { mfaToken: string; codigo?: string; codigoRecuperacion?: string },
+    dto: {
+      mfaToken: string;
+      codigo?: string;
+      codigoRecuperacion?: string;
+      recordarDispositivo?: boolean;
+    },
     ctx: ContextoPeticion,
   ): Promise<ResultadoSesion> {
     if (Boolean(dto.codigo) === Boolean(dto.codigoRecuperacion)) {
@@ -272,8 +336,28 @@ export class AuthService {
       await this.fallarSegundoFactor(usuario, contexto, motivoFallo);
       throw codigoInvalido();
     }
+    return this.completarLogin(
+      usuario,
+      cliente,
+      dispositivoId,
+      ctx,
+      dto.recordarDispositivo !== false,
+    );
+  }
 
-    const { sesion, refreshToken } = await this.prisma.$transaction(
+  /**
+   * Segundo factor superado (TOTP, código de recuperación o dispositivo de confianza): reinicia el
+   * contador, crea la sesión y, si se pide, emite el token de dispositivo de confianza.
+   */
+  private async completarLogin(
+    usuario: Usuario,
+    cliente: Cliente,
+    dispositivoId: string,
+    ctx: ContextoPeticion,
+    recordarDispositivo: boolean,
+  ): Promise<ResultadoSesion> {
+    const contexto = { ...ctx, cliente };
+    const { sesion, refreshToken, confianza } = await this.prisma.$transaction(
       async (tx) => {
         await tx.usuario.update({
           where: { id: usuario.id, clinicaId: usuario.clinicaId },
@@ -291,10 +375,49 @@ export class AuthService {
           tx,
         );
         await this.registrarLoginExitoso(usuario, contexto, tx);
-        return creada;
+        return {
+          ...creada,
+          confianza: await this.emitirConfianza(
+            usuario,
+            cliente,
+            dispositivoId,
+            ctx,
+            recordarDispositivo,
+            tx,
+          ),
+        };
       },
     );
-    return this.armarResultado(usuario, sesion, refreshToken);
+    return this.armarResultado(usuario, sesion, refreshToken, confianza);
+  }
+
+  /**
+   * Token de dispositivo de confianza tras un MFA correcto. No se emite si el usuario no lo pidió
+   * (equipo compartido) ni con una contraseña temporal pendiente: cambiarla revoca todos los
+   * dispositivos, así que el token nacería muerto.
+   */
+  private emitirConfianza(
+    usuario: Usuario,
+    cliente: Cliente,
+    dispositivoId: string,
+    ctx: ContextoPeticion,
+    recordarDispositivo: boolean,
+    tx: Prisma.TransactionClient,
+  ) {
+    if (!recordarDispositivo || usuario.debeCambiarPassword) {
+      return Promise.resolve(undefined);
+    }
+    return this.dispositivos.crear(
+      {
+        usuarioId: usuario.id,
+        clinicaId: usuario.clinicaId,
+        cliente,
+        dispositivoId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+      },
+      tx,
+    );
   }
 
   // ---------- Refresh y logout ----------
@@ -624,9 +747,11 @@ export class AuthService {
     >,
     sesion: { id: string; cliente: string; expiraEn: Date },
     refreshToken: string,
+    dispositivoConfianza?: { token: string; expiraEn: Date },
   ): Promise<ResultadoSesion> {
     const acceso = await this.sesiones.emitirAccessToken(sesion.id, usuario.id);
     return {
+      ...(dispositivoConfianza ? { dispositivoConfianza } : {}),
       ...acceso,
       usuario: {
         id: usuario.id,
