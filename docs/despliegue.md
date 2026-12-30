@@ -32,7 +32,7 @@ GitHub Actions (diario, environment "respaldos"): pg_dump (rol de solo lectura) 
 
 ## 1. Neon (PostgreSQL)
 ### 1.1 Proyecto
-1. Cuenta en neon.com (MFA activado) → *New project*: nombre `dentapp`, **Postgres 16** (igual que CI y local), región **AWS US East 2 (Ohio)** (antes se planeaba US East 1 (N. Virginia)**: la más cercana a Guatemala que coincide con la región `virginia` de Render. Si no está disponible, `us-east-2` + región `ohio` en Render (ambas deben coincidir; la región de Render no se puede cambiar después).
+1. Cuenta en neon.com (MFA activado) → *New project*: nombre `dentapp`, **Postgres 16** (igual que CI y local), región **AWS US East 2 (Ohio)** (`us-east-2`, elegida el 2026-12-30), que coincide con la región `ohio` de Render (ambas deben coincidir; la región de Render no se puede cambiar después).
 2. Ramas (*branches*): `production` (rama por defecto) y `dev` (creada desde producción cuando haya datos, o vacía). Cada rama tiene su propia cadena de conexión; **la API de producción solo usa las de `production`**. `dev` sirve para ensayar migraciones antes de tocar producción.
 3. Ajustes → *Restore window* (historial para PITR): **7 días** (Launch). Es el tiempo hacia atrás al que se puede restaurar.
 4. Plan Launch: deja desactivado el *scale to zero* de la rama `production` (Ajustes del *compute*), para evitar el arranque en frío de la base en la primera petición del día.
