@@ -55,17 +55,19 @@ model Clinica {
   version                    Int       @default(1)
   borradoEn                  DateTime?
 
-  usuarios          Usuario[]
-  auditoria         Auditoria[]
-  sesiones          Sesion[]
-  syncContador      SyncContador?
-  pacientes         Paciente[]
-  citas             Cita[]
-  archivos          Archivo[]
-  logo              Archivo?           @relation("ClinicaLogo", fields: [logoArchivoId], references: [id])
-  solicitudesPortal SolicitudPortal[]
-  googleConexion    GoogleConexion?
-  googleImportacion GoogleImportacion?
+  usuarios                  Usuario[]
+  auditoria                 Auditoria[]
+  sesiones                  Sesion[]
+  syncContador              SyncContador?
+  pacientes                 Paciente[]
+  citas                     Cita[]
+  archivos                  Archivo[]
+  logo                      Archivo?                   @relation("ClinicaLogo", fields: [logoArchivoId], references: [id])
+  solicitudesPortal         SolicitudPortal[]
+  googleConexion            GoogleConexion?
+  googleImportacion         GoogleImportacion?
+  dispositivosConfianza     DispositivoConfianza[]
+  restablecimientosPassword RestablecimientoPassword[]
 
   @@map("clinicas")
 }
@@ -96,19 +98,21 @@ model Usuario {
   /// Cursor de sincronización (lo asigna un trigger solo si cambian nombre, rol o borradoEn).
   cambioSeq                Int       @default(0)
 
-  clinica             Clinica                  @relation(fields: [clinicaId], references: [id])
-  firma               Archivo?                 @relation("UsuarioFirma", fields: [firmaArchivoId, clinicaId], references: [id, clinicaId])
-  sesiones            Sesion[]
-  codigosRecuperacion CodigoRecuperacion[]
-  citasDoctor         Cita[]                   @relation("CitaDoctor")
-  bloqueosDoctor      Bloqueo[]                @relation("BloqueoDoctor")
-  bloqueosCreados     Bloqueo[]                @relation("BloqueoCreador")
-  horariosDoctor      HorarioAtencion[]
-  notasEvolucion      NotaEvolucion[]          @relation("NotaAutor")
-  planesTratamiento   PlanTratamiento[]        @relation("PlanDoctor")
-  googleConexiones    GoogleConexion[]
-  googleCalendarios   GoogleCalendarioDoctor[]
-  googleImportaciones GoogleImportacion[]
+  clinica                   Clinica                    @relation(fields: [clinicaId], references: [id])
+  firma                     Archivo?                   @relation("UsuarioFirma", fields: [firmaArchivoId, clinicaId], references: [id, clinicaId])
+  sesiones                  Sesion[]
+  codigosRecuperacion       CodigoRecuperacion[]
+  citasDoctor               Cita[]                     @relation("CitaDoctor")
+  bloqueosDoctor            Bloqueo[]                  @relation("BloqueoDoctor")
+  bloqueosCreados           Bloqueo[]                  @relation("BloqueoCreador")
+  horariosDoctor            HorarioAtencion[]
+  notasEvolucion            NotaEvolucion[]            @relation("NotaAutor")
+  planesTratamiento         PlanTratamiento[]          @relation("PlanDoctor")
+  googleConexiones          GoogleConexion[]
+  googleCalendarios         GoogleCalendarioDoctor[]
+  googleImportaciones       GoogleImportacion[]
+  dispositivosConfianza     DispositivoConfianza[]
+  restablecimientosPassword RestablecimientoPassword[]
 
   @@unique([correo])
   @@unique([id, clinicaId])
@@ -158,6 +162,55 @@ model RefreshToken {
 
   @@index([sesionId])
   @@map("refresh_tokens")
+}
+
+/// Dispositivo de confianza del personal: con su token, el login salta el MFA hasta `expiraEn`
+/// (creación + 90 días, FIJO: el uso no lo extiende). Solo se guarda el SHA-256 del token.
+model DispositivoConfianza {
+  id               String    @id @default(uuid()) @db.Uuid
+  clinicaId        String    @db.Uuid
+  usuarioId        String    @db.Uuid
+  tokenHash        String    @unique @db.Char(64) // SHA-256 hex de 32 bytes aleatorios
+  cliente          Cliente
+  /// El `dispositivoId` del login que lo creó: el token solo vale con ese mismo id.
+  dispositivoId    String    @db.Uuid
+  /// User-Agent resumido ("Chrome en Windows"); nunca la IP.
+  descripcion      String?   @db.VarChar(100)
+  ultimoUsoEn      DateTime?
+  expiraEn         DateTime
+  revocadoEn       DateTime?
+  motivoRevocacion String?   @db.VarChar(40)
+  creadoEn         DateTime  @default(now())
+  actualizadoEn    DateTime  @updatedAt
+  version          Int       @default(1)
+  borradoEn        DateTime?
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id])
+  clinica Clinica @relation(fields: [clinicaId], references: [id])
+
+  @@index([usuarioId, revocadoEn])
+  @@map("dispositivos_confianza")
+}
+
+/// Enlace de «olvidé mi contraseña» (solo personal): token de un solo uso, 30 minutos.
+/// `borradoEn` = invalidado por una solicitud posterior o por el restablecimiento.
+model RestablecimientoPassword {
+  id            String    @id @default(uuid()) @db.Uuid
+  clinicaId     String    @db.Uuid
+  usuarioId     String    @db.Uuid
+  tokenHash     String    @unique @db.Char(64) // SHA-256 hex de 32 bytes aleatorios
+  expiraEn      DateTime
+  usadoEn       DateTime?
+  creadoEn      DateTime  @default(now())
+  actualizadoEn DateTime  @updatedAt
+  version       Int       @default(1)
+  borradoEn     DateTime?
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id])
+  clinica Clinica @relation(fields: [clinicaId], references: [id])
+
+  @@index([usuarioId, creadoEn])
+  @@map("restablecimientos_password")
 }
 
 model CodigoRecuperacion {

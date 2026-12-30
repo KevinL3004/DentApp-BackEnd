@@ -32,6 +32,12 @@ export class LoginDto {
 
   @IsUUID()
   dispositivoId!: string;
+
+  /** Solo MOVIL: token de dispositivo de confianza (la web lo manda en la cookie `dentapp_dc`). */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{43}$/)
+  dispositivoConfianza?: string;
 }
 
 export class MfaTokenDto {
@@ -44,6 +50,11 @@ export class MfaTokenDto {
 export class MfaActivacionDto extends MfaTokenDto {
   @Matches(/^\d{6}$/)
   codigo!: string;
+
+  /** «Confiar en este dispositivo 90 días» (por defecto sí; la web lo desmarca en equipos compartidos). */
+  @IsOptional()
+  @IsBoolean()
+  recordarDispositivo?: boolean;
 }
 
 export class MfaVerificacionDto extends MfaTokenDto {
@@ -55,6 +66,11 @@ export class MfaVerificacionDto extends MfaTokenDto {
   @IsString()
   @MaxLength(40)
   codigoRecuperacion?: string;
+
+  /** «Confiar en este dispositivo 90 días» (por defecto sí). */
+  @IsOptional()
+  @IsBoolean()
+  recordarDispositivo?: boolean;
 }
 
 export class RefreshDto {
@@ -68,6 +84,25 @@ export class LogoutDto {
   @IsOptional()
   @IsBoolean()
   todas?: boolean;
+}
+
+export class OlvidoPasswordDto {
+  @Transform(normalizarCorreo)
+  @IsEmail()
+  @MaxLength(254)
+  correo!: string;
+}
+
+export class RestablecerPasswordDto {
+  /** Su forma (43 caracteres base64url) la comprueba el servicio con el error genérico. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  token!: string;
+
+  @IsString()
+  @MaxLength(128)
+  nuevaPassword!: string;
 }
 
 export class CambioPasswordDto {

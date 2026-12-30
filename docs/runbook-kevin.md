@@ -256,11 +256,29 @@ Después de crear: **Apply**. Render hará un primer despliegue automático al c
 ### 5.2 Variables opcionales (declaradas en `render.yaml` con `sync: false`)
 Dónde: se piden al crear el Blueprint (§5.1); si no las tenías entonces, añádelas después en Render → `dentapp-api` → **Environment** → *Add Environment Variable* (Render solo pide los valores `sync: false` al crear el servicio, y las sincronizaciones posteriores del Blueprint **conservan** las variables que ya existen).
 - **Archivos (R2)**: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (de §4.2). Recomendado desde el día 1 (el portal usa comprobantes de pago). Opcional `ARCHIVOS_URL_TTL_S=300` (30–900).
-- **Correo** (opcional; sin él, el adaptador nulo no envía y todo funciona): `CORREO_SMTP_URL` (`smtps://usuario:clave@host:465`) y `CORREO_REMITENTE`.
+- **Correo (Brevo)** (opcional, **las dos o ninguna**; sin ellas no se envía nada y la API funciona igual, pero «olvidé mi contraseña» no hará llegar el enlace): `BREVO_API_KEY` (secreta) y `CORREO_REMITENTE=DentApp <no-responder@estratok11.com>`. Pasos en §5.4. `URL_WEB` ya viene fija en `render.yaml` (`https://dentapp.estratok11.com`): es la base del enlace del correo.
 - **Importación de Google Calendar** (opcional; déjala para después): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://api.<DOMINIO>/api/v1/agenda/google/callback`, `GOOGLE_RETORNO_WEB=https://app.<DOMINIO>/administracion/agenda/google`, `GOOGLE_TOKEN_KEY` (`openssl rand -base64 32`, **distinta** de las demás). Es todo o nada: si pones `GOOGLE_CLIENT_ID`, el resto es obligatorio. Pasos en la consola de Google: `docs/runbook-agenda.md` §4.1.
 - **Calibración** (no necesarias): `PORTAL_TERMINOS_VERSION` y `PORTAL_PRIVACIDAD_VERSION` (por defecto `1`; si las subes, la web y el móvil deben coincidir, ver §P-6), `TAREAS_WORKER_ACTIVO` (por defecto `true`: déjalo así, es el proceso que vence solicitudes y purga archivos; usa **una sola** instancia de la API).
 
 Comprobar: Render → `dentapp-api` → **Environment** lista las 9 variables `sync: false` obligatorias, las opcionales que ya hayas cargado y las fijas; ninguna con el valor visible en el repo. Si te equivocas en una: edítala y haz **Manual Deploy → Deploy latest commit**; la API relee el entorno al arrancar.
+
+### 5.4 Correo transaccional con Brevo (API HTTPS, no SMTP)
+Para qué: el enlace de «olvidé mi contraseña» del personal (doctores y asistentes). **No se usa SMTP**: Render free bloquea los puertos 25/465/587, así que la API llama a la API HTTPS de Brevo (`POST https://api.brevo.com/v3/smtp/email`). El plan gratuito de Brevo (300 correos/día) sobra.
+
+1. **Cuenta**: crea la cuenta en brevo.com con tu correo y activa su MFA.
+2. **Dominio** (Brevo → *Senders, Domains & Dedicated IPs* → *Domains* → *Add a domain* → `estratok11.com`): Brevo muestra unos registros DNS. Cópialos **tal cual** en Cloudflare → DNS, uno por uno:
+   - el TXT `brevo-code:…` (verificación),
+   - los dos **DKIM** (CNAME `brevo1._domainkey` y `brevo2._domainkey`, o el TXT que indique Brevo),
+   - el **DMARC** (TXT `_dmarc`, p. ej. `v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com`) si aún no tienes uno,
+   - **SPF**: solo si Brevo lo pide; un dominio admite **un único** registro SPF: si ya existe `v=spf1 …`, añade `include:spf.brevo.com` dentro de ese mismo registro en vez de crear otro.
+   
+   Todos los CNAME de Brevo van con la **nube gris (DNS only)**: con el proxy de Cloudflare activado la verificación falla («no coincide»). Si un registro queda en «no coincide» y Cloudflare no te deja editarlo, bórralo y créalo de nuevo con el valor exacto de Brevo (sin el dominio repetido al final). Luego pulsa *Authenticate* en Brevo y espera a que todo quede en verde (minutos, a veces horas).
+3. **Remitente**: *Senders* → *Add a sender* → nombre `DentApp`, correo `no-responder@estratok11.com` (queda verificado por el dominio).
+4. **Seguimiento**: en Brevo desactiva el seguimiento de aperturas y clics de los correos transaccionales (*Transactional* → *Settings*): el enlace de restablecimiento no debe pasar por un redirector de terceros.
+5. **Clave API**: *SMTP & API* → pestaña **API Keys** → *Generate a new API key* (nombre `dentapp-api`). Se muestra **una vez**: guárdala en tu gestor de contraseñas. No es la «clave SMTP».
+6. **Render** → `dentapp-api` → *Environment*: `BREVO_API_KEY` = la clave y `CORREO_REMITENTE` = `DentApp <no-responder@estratok11.com>`. Guarda y redespliega.
+
+Comprobar: en `https://dentapp.estratok11.com` pulsa «Olvidé mi contraseña» con el correo de un doctor de prueba: la respuesta es siempre la misma, y en menos de un minuto llega el correo con el enlace (caduca en 30 minutos, un solo uso). En los logs de Render no debe aparecer `Fallo al enviar un correo` ni `Correo no configurado`; si aparece `(HTTP 401)` la clave está mal, `(HTTP 400)` suele ser el remitente o el dominio sin verificar. Los logs nunca muestran el destinatario.
 
 ### 5.3 Dominio de la API y deploy hook
 1. Render → `dentapp-api` → **Settings → Custom Domains → Add**: `api.<DOMINIO>`. Render muestra el destino CNAME (esperado: `dentapp-api.onrender.com`).

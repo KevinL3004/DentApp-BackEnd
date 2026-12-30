@@ -13,6 +13,7 @@ import {
   registerDecorator,
   ValidationOptions,
 } from 'class-validator';
+import { parsearRemitente } from '../common/remitente';
 
 /** Valida que el texto sea base64 y decodifique a, al menos (o exactamente), `bytes` bytes. */
 function EsBase64DeBytes(
@@ -306,16 +307,28 @@ export class EnvironmentVariables {
   @Max(900)
   ARCHIVOS_URL_TTL_S: number = 300;
 
-  /** Correo opcional (adaptador nulo si falta): `smtp(s)://usuario:clave@host:puerto`. */
+  /**
+   * Correo transaccional por la API HTTPS de Brevo (Render free bloquea los puertos SMTP). Secreta.
+   * Con `CORREO_REMITENTE`: las dos o ninguna; sin ellas no se envía ningún correo.
+   */
   @IsOptional()
   @IsString()
   @IsNotEmpty()
-  CORREO_SMTP_URL?: string;
+  BREVO_API_KEY?: string;
 
+  /** «DentApp <no-responder@estratok11.com>» (o solo el correo); dominio verificado en Brevo. */
   @IsOptional()
   @IsString()
   @IsNotEmpty()
   CORREO_REMITENTE?: string;
+
+  /**
+   * Origen de la web del personal (`https://host[:puerto]`, sin barra final): base de los enlaces de los
+   * correos (restablecer contraseña). No es secreto. En producción es obligatoria y https.
+   */
+  @IsString()
+  @IsNotEmpty()
+  URL_WEB: string = 'http://localhost:8080';
 
   /** Worker de tareas (vencimientos, avisos, purga de archivos). Desactivable en pruebas. */
   @Transform(aBooleano)
@@ -339,7 +352,7 @@ export const OPCIONALES = [
   'R2_ACCESS_KEY_ID',
   'R2_SECRET_ACCESS_KEY',
   'R2_BUCKET',
-  'CORREO_SMTP_URL',
+  'BREVO_API_KEY',
   'CORREO_REMITENTE',
   'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET',
@@ -354,6 +367,19 @@ function esOrigenHttps(valor: string): boolean {
   try {
     const url = new URL(valor);
     return url.protocol === 'https:' && url.origin === valor;
+  } catch {
+    return false;
+  }
+}
+
+/** `http(s)://host[:puerto]` exacto (fuera de producción se admite http para la web local). */
+function esOrigenHttp(valor: string): boolean {
+  try {
+    const url = new URL(valor);
+    return (
+      (url.protocol === 'https:' || url.protocol === 'http:') &&
+      url.origin === valor
+    );
   } catch {
     return false;
   }
@@ -443,6 +469,36 @@ export function validateEnv(entrada: Record<string, unknown>) {
     const otra = vistas.get(bytes);
     if (otra) propiedades.push(`${nombre} (debe ser distinta de ${otra})`);
     else vistas.set(bytes, nombre);
+  }
+  // URL_WEB: origen exacto (sin ruta). En producción, explícita y https (un enlace http en un correo
+  // de restablecimiento expondría el token).
+  if (validated.NODE_ENV === 'production') {
+    const urlWeb = config.URL_WEB;
+    if (typeof urlWeb !== 'string' || !esOrigenHttps(urlWeb.trim())) {
+      propiedades.push(
+        'URL_WEB (obligatoria en producción; https://host[:puerto], sin barra final ni ruta)',
+      );
+    }
+  } else if (!esOrigenHttp(validated.URL_WEB)) {
+    propiedades.push(
+      'URL_WEB (http(s)://host[:puerto], sin barra final ni ruta)',
+    );
+  }
+  // Correo: las dos o ninguna (sin ellas no se envía nada y la API funciona igual).
+  if (
+    Boolean(validated.BREVO_API_KEY) !== Boolean(validated.CORREO_REMITENTE)
+  ) {
+    propiedades.push(
+      'BREVO_API_KEY y CORREO_REMITENTE (definir las dos o ninguna)',
+    );
+  }
+  if (
+    validated.CORREO_REMITENTE &&
+    !parsearRemitente(validated.CORREO_REMITENTE)
+  ) {
+    propiedades.push(
+      'CORREO_REMITENTE («Nombre <correo@dominio>» o «correo@dominio»)',
+    );
   }
   const r2 = [
     validated.R2_ACCOUNT_ID,

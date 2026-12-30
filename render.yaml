@@ -34,6 +34,9 @@ services:
         value: GET,POST,PUT,PATCH,DELETE,OPTIONS
       - key: CORS_HEADERS
         value: Content-Type,Authorization,X-Dispositivo-Id
+      # Origen de la web del personal: base de los enlaces de «olvidé mi contraseña». No es secreto.
+      - key: URL_WEB
+        value: https://dentapp.estratok11.com
       # --- Dependen del dominio y de Neon (sin valor aquí) ---
       # https://app.<DOMINIO>  (un solo origen, sin barra final)
       - key: CORS_ORIGINS
@@ -72,8 +75,9 @@ services:
         sync: false
       - key: R2_BUCKET
         sync: false
-      # Correo (SMTP): sin ellas la API usa el adaptador nulo.
-      - key: CORREO_SMTP_URL
+      # Correo (API HTTPS de Brevo; Render free bloquea SMTP): las dos o ninguna; sin ellas no se envía
+      # ningún correo. CORREO_REMITENTE = "DentApp <no-responder@estratok11.com>" (runbook-kevin.md §5.4).
+      - key: BREVO_API_KEY
         sync: false
       - key: CORREO_REMITENTE
         sync: false

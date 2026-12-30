@@ -20,6 +20,79 @@ const base = () => ({
   DATOS_PERSONALES_KEY: b64(32),
 });
 
+describe('validateEnv: URL_WEB y correo', () => {
+  const prod = {
+    NODE_ENV: 'production',
+    COOKIE_SECURE: 'true',
+    TRUST_PROXY: '3',
+    ORIGEN_SECRETO: b64(32),
+    CORS_ORIGINS: 'https://web.dentapp.gt',
+  };
+
+  it('URL_WEB: en desarrollo vale por defecto la web local', () => {
+    expect(validateEnv(base()).URL_WEB).toBe('http://localhost:8080');
+  });
+
+  it('URL_WEB: en producción es obligatoria y https://host exacto', () => {
+    expect(() => validateEnv({ ...base(), ...prod })).toThrow('URL_WEB');
+    for (const malo of [
+      'http://web.dentapp.gt',
+      'https://web.dentapp.gt/',
+      'https://web.dentapp.gt/ruta',
+      'no-es-url',
+    ]) {
+      expect(() => validateEnv({ ...base(), ...prod, URL_WEB: malo })).toThrow(
+        'URL_WEB',
+      );
+    }
+    expect(
+      validateEnv({ ...base(), ...prod, URL_WEB: 'https://web.dentapp.gt' })
+        .URL_WEB,
+    ).toBe('https://web.dentapp.gt');
+  });
+
+  it('URL_WEB: fuera de producción se admite http, pero sin ruta', () => {
+    expect(() =>
+      validateEnv({ ...base(), URL_WEB: 'http://localhost:8080/x' }),
+    ).toThrow('URL_WEB');
+  });
+
+  it('BREVO_API_KEY y CORREO_REMITENTE: las dos o ninguna, y el remitente con forma de correo', () => {
+    expect(() =>
+      validateEnv({ ...base(), BREVO_API_KEY: 'xkeysib-abc' }),
+    ).toThrow('BREVO_API_KEY y CORREO_REMITENTE');
+    expect(() =>
+      validateEnv({ ...base(), CORREO_REMITENTE: 'DentApp <a@b.gt>' }),
+    ).toThrow('BREVO_API_KEY y CORREO_REMITENTE');
+    for (const malo of ['DentApp', 'DentApp <no-es-correo>', '<a@b.gt>']) {
+      expect(() =>
+        validateEnv({
+          ...base(),
+          BREVO_API_KEY: 'xkeysib-abc',
+          CORREO_REMITENTE: malo,
+        }),
+      ).toThrow('CORREO_REMITENTE (');
+    }
+    const env = validateEnv({
+      ...base(),
+      BREVO_API_KEY: 'xkeysib-abc',
+      CORREO_REMITENTE: 'DentApp <no-responder@estratok11.com>',
+    });
+    expect(env.CORREO_REMITENTE).toBe('DentApp <no-responder@estratok11.com>');
+  });
+
+  it('el mensaje de error nunca incluye el valor (la URL SMTP lleva la clave)', () => {
+    let mensaje = '';
+    try {
+      validateEnv({ ...base(), BREVO_API_KEY: 'xkeysib-clave-secreta' });
+    } catch (e) {
+      mensaje = (e as Error).message;
+    }
+    expect(mensaje).toContain('BREVO_API_KEY');
+    expect(mensaje).not.toContain('clave-secreta');
+  });
+});
+
 describe('validateEnv', () => {
   it('rechaza configuración sin DATABASE_URL', () => {
     expect(() => validateEnv({})).toThrow('DATABASE_URL');
@@ -90,6 +163,7 @@ describe('validateEnv', () => {
       validateEnv({
         ...base(),
         NODE_ENV: 'production',
+        URL_WEB: 'https://web.dentapp.gt',
         COOKIE_SECURE: 'false',
       }),
     ).toThrow(/COOKIE_SECURE/);
@@ -99,6 +173,7 @@ describe('validateEnv', () => {
     const env = validateEnv({
       ...base(),
       NODE_ENV: 'production',
+      URL_WEB: 'https://web.dentapp.gt',
       ORIGEN_SECRETO: b64(32),
       TRUST_PROXY: '2',
       CORS_ORIGINS: 'https://app.dentapp.gt',
@@ -110,6 +185,7 @@ describe('validateEnv', () => {
     const prod = {
       ...base(),
       NODE_ENV: 'production',
+      URL_WEB: 'https://web.dentapp.gt',
       ORIGEN_SECRETO: b64(32),
       CORS_ORIGINS: 'https://app.dentapp.gt',
     };
@@ -227,10 +303,10 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     }
   });
 
-  it('lanzamiento: R2 y SMTP son opcionales; R2 es todo o nada', () => {
+  it('lanzamiento: R2 y correo son opcionales; R2 es todo o nada', () => {
     const env = validateEnv(base());
     expect(env.R2_BUCKET).toBeUndefined();
-    expect(env.CORREO_SMTP_URL).toBeUndefined();
+    expect(env.BREVO_API_KEY).toBeUndefined();
     expect(() => validateEnv({ ...base(), R2_BUCKET: 'dentapp' })).toThrow(
       'R2_*',
     );
@@ -249,6 +325,7 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     const prod = {
       ...base(),
       NODE_ENV: 'production',
+      URL_WEB: 'https://web.dentapp.gt',
       TRUST_PROXY: '2',
       CORS_ORIGINS: 'https://app.dentapp.gt',
     };
@@ -268,6 +345,7 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     const prod = {
       ...base(),
       NODE_ENV: 'production',
+      URL_WEB: 'https://web.dentapp.gt',
       TRUST_PROXY: '2',
       CORS_ORIGINS: 'https://app.dentapp.gt',
     };
@@ -289,7 +367,7 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
       R2_ACCESS_KEY_ID: '  ',
       R2_SECRET_ACCESS_KEY: '',
       R2_BUCKET: ' ',
-      CORREO_SMTP_URL: '',
+      BREVO_API_KEY: '',
       CORREO_REMITENTE: '   ',
       GOOGLE_CLIENT_ID: '',
       GOOGLE_CLIENT_SECRET: '',
@@ -300,7 +378,7 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     };
     const env = validateEnv({ ...base(), ...vacias });
     expect(env.R2_BUCKET).toBeUndefined();
-    expect(env.CORREO_SMTP_URL).toBeUndefined();
+    expect(env.BREVO_API_KEY).toBeUndefined();
     expect(env.GOOGLE_TOKEN_KEY).toBeUndefined();
     expect(env.GOOGLE_TOKEN_KEY_ANTERIOR).toBeUndefined();
     // No se muta el objeto de entrada.
@@ -404,6 +482,7 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     const prod = {
       ...base(),
       NODE_ENV: 'production',
+      URL_WEB: 'https://web.dentapp.gt',
       ORIGEN_SECRETO: b64(32),
       TRUST_PROXY: '2',
     };
@@ -452,6 +531,7 @@ describe('validateEnv: SYNC_TOKEN_SECRET', () => {
     const prod = {
       ...base(),
       NODE_ENV: 'production',
+      URL_WEB: 'https://web.dentapp.gt',
       ORIGEN_SECRETO: b64(32),
       TRUST_PROXY: '2',
     };
@@ -564,6 +644,7 @@ describe('validateEnv: Google (importación)', () => {
         ...base(),
         ...google(),
         NODE_ENV: 'production',
+        URL_WEB: 'https://web.dentapp.gt',
         COOKIE_SECURE: 'true',
         GOOGLE_REDIRECT_URI: 'http://localhost:3001/cb',
       }),

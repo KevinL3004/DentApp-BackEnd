@@ -18,7 +18,7 @@ un token del portal en una ruta del personal (o al revés) responde 403 `ACCESO_
 2. La **clínica** cancela una cita con `RESERVA` pagada → el pago queda como saldo a favor (`aplicadoComoAbonoEn`); sin pagar → `ANULADO`. El `ANTICIPO` no se toca (sigue `PENDIENTE`/`PAGADO`, sin `aplicadoComoAbonoEn`, y sirve para la siguiente cita).
 3. El autor cambia la visibilidad de su nota después de 24 h (a `EQUIPO`/`SOLO_DOCTORES`; auditado). `COMPARTIDA` solo con el comando explícito.
 4. Tope de pago Q 20,000 **por pago** (`PAGO_MONTO_MAXIMO`); cargos `TRATAMIENTO` tope propio `CARGO_TRATAMIENTO_MAXIMO` (Q 150,000).
-5. Correo opcional con adaptador nulo (`CORREO_SMTP_URL` vacío); nada depende de él.
+5. Correo opcional con adaptador nulo (`BREVO_API_KEY` vacía; desde 2026-12-30 por la API HTTPS de Brevo, no SMTP); nada depende de él.
 6. `JWT_PORTAL_SECRET` obligatoria y distinta de `JWT_SECRET`. MP-1…MP-11 aprobadas.
 7. Sin SMS/WhatsApp: **toda cuenta de paciente la aprueba el personal G**; `metodoVerificacion` ∈ `LLAMADA_NUMERO_FICHA | PRESENCIAL_DPI`.
    Aprobar, denegar, reactivar enlaces y emitir contraseña temporal: solo G (la ASISTENTE ve la bandeja).
@@ -165,7 +165,7 @@ Si una pasada supera el `timeout` de 10 min de su transacción, el candado se li
 
 **Decisiones de B5 (no implementado a propósito)**:
 1. **Solicitud vencida sin aviso al paciente**: al pasar a `VENCIDA` a los 30 días no se crea notificación (el enum `TipoNotificacionPaciente` es cerrado y no tiene ese tipo); la persona lo ve en `GET /portal/cuenta` y puede volver a registrarse.
-2. **Correo con adaptador nulo**: no hay proveedor SMTP ni `nodemailer`; con `CORREO_SMTP_URL` vacío no se envía ningún correo (PP-41/MP-5 quedan pendientes, nada depende de ellos).
+2. **Correo con adaptador nulo**: no hay SMTP ni `nodemailer` (desde 2026-12-30 `CorreoService` envía por la API HTTPS de Brevo, solo para el restablecimiento de contraseña del personal); con `BREVO_API_KEY` vacía no se envía ningún correo (PP-41/MP-5 quedan pendientes, nada depende de ellos).
 3. **Sin purga de archivos (diseño §4.4)**: no existen filas `PENDIENTE` que purgar, y borrar archivos `LISTO` sin referencia eliminaría comprobantes reemplazados que se conservan como evidencia.
 
 ## 8. Portal — paciente (`/portal`, `@Portal`) — B3/B4/B5
@@ -205,7 +205,7 @@ Públicas (sin token): `GET /portal/clinicas/:slug`, `POST /portal/registro`, `P
 
 ## 10. Variables de entorno nuevas
 
-Obligatorias: `JWT_PORTAL_SECRET` (≠ `JWT_SECRET`), `DPI_HMAC_KEY`, `DATOS_PERSONALES_KEY` (AES-256: 32 bytes exactos). Con defecto: `CARGO_TRATAMIENTO_MAXIMO=150000`, `PORTAL_TERMINOS_VERSION`, `PORTAL_PRIVACIDAD_VERSION`, `PORTAL_WEB_INACTIVIDAD_MIN=30`, `PORTAL_WEB_SESION_MAX_H=12`, `PORTAL_MOVIL_INACTIVIDAD_MIN=30`, `PORTAL_MOVIL_REFRESH_DIAS=30`, `PORTAL_MOVIL_TOPE_DIAS=90`, `ARGON2_MAX_CONCURRENTES=3`, `TAREAS_WORKER_ACTIVO`, `TAREAS_INTERVALO_MS`, `ARCHIVOS_URL_TTL_S=300`. Opcionales: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (todas o ninguna), `CORREO_SMTP_URL`, `CORREO_REMITENTE`.
+Obligatorias: `JWT_PORTAL_SECRET` (≠ `JWT_SECRET`), `DPI_HMAC_KEY`, `DATOS_PERSONALES_KEY` (AES-256: 32 bytes exactos). Con defecto: `CARGO_TRATAMIENTO_MAXIMO=150000`, `PORTAL_TERMINOS_VERSION`, `PORTAL_PRIVACIDAD_VERSION`, `PORTAL_WEB_INACTIVIDAD_MIN=30`, `PORTAL_WEB_SESION_MAX_H=12`, `PORTAL_MOVIL_INACTIVIDAD_MIN=30`, `PORTAL_MOVIL_REFRESH_DIAS=30`, `PORTAL_MOVIL_TOPE_DIAS=90`, `ARGON2_MAX_CONCURRENTES=3`, `TAREAS_WORKER_ACTIVO`, `TAREAS_INTERVALO_MS`, `ARCHIVOS_URL_TTL_S=300`. Opcionales: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (todas o ninguna), `BREVO_API_KEY`, `CORREO_REMITENTE`.
 
 ## 11. Cambios que afectan a la agenda móvil existente
 
