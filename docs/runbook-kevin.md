@@ -135,7 +135,7 @@ Si falla: «Branch not protected» = falta el paso 3. Si algún día el repo pas
 
 ### 3.1 Crear el proyecto
 Dónde: console.neon.tech → **New project**.
-- Nombre: `dentapp`. **Postgres version: 16**. **Region: AWS US East 1 (N. Virginia)** (`aws-us-east-1`): coincide con la región `virginia` de Render (`render.yaml`). Si no la ofrece, usa US East 2 (Ohio) y avisa al equipo: Render tendría que usar `ohio` y **la región de Render no se puede cambiar después**.
+- Nombre: `dentapp`. **Postgres version: 16**. **Region: AWS US East 2 (Ohio)** (`aws-us-east-2`, la elegida el 2026-12-30): coincide con la región `ohio` de Render (`render.yaml`). Si no la ofrece, usa US East 2 (Ohio) y avisa al equipo: Render tendría que usar `ohio` y **la región de Render no se puede cambiar después**.
 - Plan **Launch** (en *Billing*).
 
 Comprobar: en el panel del proyecto, la región y la versión 16 aparecen en *Project settings / Overview*. Si falla: borra el proyecto vacío y créalo de nuevo (todavía no hay datos).
@@ -227,7 +227,7 @@ Comprobar: el bucket aparece en la lista con acceso público **desactivado**. La
 
 ### 5.1 Crear el servicio desde `render.yaml`
 Dónde: dashboard.render.com → **New +** → **Blueprint** → elige el repo `DentApp-BackEnd`, rama `main` (el `render.yaml` ya está en `main`).
-Render lee el archivo y propone el servicio **`dentapp-api`**: Docker, región `virginia`, plan `starter`, `healthCheckPath: /api/v1/health`, **despliegue automático desactivado** (`autoDeployTrigger: off`: Render no despliega ni migra por su cuenta; lo hace el workflow de GitHub, §6).
+Render lee el archivo y propone el servicio **`dentapp-api`**: Docker, región `ohio`, plan `starter`, `healthCheckPath: /api/v1/health`, **despliegue automático desactivado** (`autoDeployTrigger: off`: Render no despliega ni migra por su cuenta; lo hace el workflow de GitHub, §6).
 
 Render te pedirá los valores de las variables marcadas `sync: false`. Pégalos desde el gestor (**nunca** desde un chat):
 
