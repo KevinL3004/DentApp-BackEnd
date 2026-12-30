@@ -1,6 +1,6 @@
 # Blueprint de Render para la API de DentApp. Guía completa: docs/despliegue.md
 # Nada de secretos aquí: las variables con `sync: false` se piden en el Dashboard al crear el Blueprint.
-# <DOMINIO> = el dominio que Kevin elija (la API vivirá en api.<DOMINIO> y la web en app.<DOMINIO>).
+# Dominio: estratok11.com (API en api.estratok11.com, web en app.estratok11.com).
 services:
   - type: web
     name: dentapp-api
@@ -19,18 +19,17 @@ services:
     # en Render. Sin preDeployCommand a propósito.
     autoDeployTrigger: "off"
     branch: main
-    # Cuando exista el dominio propio (api.<DOMINIO> verificado en Render), descomentar para que
-    # api...onrender.com responda 404 y nadie salte el proxy de Cloudflare (ver docs/despliegue.md §5).
-    # renderSubdomainPolicy: disabled
+    # api.estratok11.com verificado (2026-12-30): *.onrender.com responde 404 y nadie salta el proxy de Cloudflare.
+    renderSubdomainPolicy: disabled
     envVars:
       - key: NODE_ENV
         value: production
       - key: COOKIE_SECURE
         value: "true"
-      # Saltos de proxy de confianza para req.ip: Cloudflare + balanceador de Render.
-      # Valor inicial; DEBE verificarse tras el primer despliegue (docs/despliegue.md §5.2).
+      # Saltos de proxy de confianza para req.ip. Verificado en producción el 2026-12-30 (runbook §9):
+      # con 2 se guardaba la IP de Cloudflare; con 3 se guarda la IP real y X-Forwarded-For falsificado se ignora.
       - key: TRUST_PROXY
-        value: "2"
+        value: "3"
       - key: CORS_METHODS
         value: GET,POST,PUT,PATCH,DELETE,OPTIONS
       - key: CORS_HEADERS

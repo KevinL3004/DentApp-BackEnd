@@ -365,7 +365,7 @@ El nombre real de tu servicio puede ser distinto (`dentapp-api-xxxx.onrender.com
 
 ---
 
-## 9. `TRUST_PROXY=2`: comprobar que la API ve la IP real
+## 9. `TRUST_PROXY`: comprobar que la API ve la IP real (resultado: `3`)
 
 **Por qué importa.** La API limita intentos por IP (anti fuerza bruta) y guarda la IP en la bitácora. Detrás de Cloudflare y Render, la conexión llega «desde» el balanceador de Render; la IP del cliente viaja en la cabecera `X-Forwarded-For`, que cada proxy va ampliando por la derecha. `TRUST_PROXY=N` le dice a la API (Express) cuántos saltos desde la derecha son de confianza.
 
@@ -577,7 +577,7 @@ Detectadas al contrastar `render.yaml`, `.env.example`, `validateEnv` y los repo
 - **P-8 `CORS_ORIGINS` obligatorio en producción — RESUELTO (código).** Con `NODE_ENV=production`, `validateEnv` exige `CORS_ORIGINS` y que cada origen empiece por `https://` (sin comodín); pruebas en `env.validation.spec.ts`. En desarrollo no cambia.
 - **P-9 `<DOMINIO>` escrito a mano** en `DentApp-FrontEnd/render.yaml` (`API_URL` y `connect-src` de la CSP). Un olvido en la CSP bloquea la API en el navegador sin que falle el build. Parametrizar en el build o añadir una comprobación en el CI.
 - **P-10 `sslmode=require` y `pg` 8.23 — RESUELTO (documentación).** §3.4 y `docs/despliegue.md` §1.2 indican `sslmode=verify-full` para la API y quitar `channel_binding=require`; las cadenas de migraciones y respaldos siguen en `require` hasta probar `verify-full` con `prisma migrate deploy`. El código no fuerza ningún `sslmode`. No verificado contra un Neon real.
-- **P-11 `TRUST_PROXY=2` sin confirmar con Render real.** Correcto según Express para cliente → Cloudflare → balanceador de Render → app; no se pudo confirmar si Render añade un salto extra (la documentación de Render consultada no lo describe). Sigue la prueba de §9; el valor final debe quedar en `render.yaml` y `CLAUDE.md`.
+- **P-11 `TRUST_PROXY` — RESUELTO (2026-12-30).** En producción (Cloudflare → Render) con `2` la bitácora guardaba IPs de Cloudflare (162.158.x.x); con **`3`** guarda la IP real del cliente y un `X-Forwarded-For` falsificado se ignora. `render.yaml` ya fija `3`. El balanceador de Render añade un salto propio.
 - **P-12 Primer despliegue sin tablas — RESUELTO (verificado en local).** Con una base vacía y `TAREAS_WORKER_ACTIVO=true` la API arranca, `/health` responde 200 y el worker solo registra `ERROR [TareasWorker] tick: PrismaClientKnownRequestError` en cada ciclo; no tumba el proceso. Documentado en §5.1.
 - **P-13 Nombre de repo móvil — RESUELTO.** La documentación usa `DentApp-Mobil` (nombre del repo) y aclara una vez (§0.2) que la carpeta local de Kevin es `DentApp-Mobile`.
 - **P-14 Flujo para repos privados — RESUELTO / ya no aplica** (Kevin decidió repos públicos el 2026-12-27). Solo queda como referencia si algún día se pasa a privado: quitar `workflow_run` y `environment:` de `migrar-y-desplegar.yml` y `respaldo.yml` y aplicar las migraciones a mano (§0.5).
