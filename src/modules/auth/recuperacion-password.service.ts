@@ -24,7 +24,16 @@ const enlaceInvalido = () =>
     'El enlace no es válido o ya expiró. Solicita uno nuevo.',
   );
 
-type Resultado = 'ENVIADO' | 'NO_ENVIADO' | 'LIMITE' | 'NO_APLICA';
+type Resultado =
+  | 'ENVIADO'
+  | 'NO_ENVIADO'
+  | 'VIGENTE'
+  | 'LIMITE'
+  | 'LIMITE_GLOBAL'
+  | 'NO_APLICA';
+
+/** Candado asesor (de transacción) que serializa todas las solicitudes: los topes no se pasan. */
+const CANDADO_SOLICITUDES = 'dentapp:restablecimiento-password';
 
 /**
  * «Olvidé mi contraseña» del personal (el portal tiene su propio flujo). Sin enumeración: la
@@ -75,26 +84,41 @@ export class RecuperacionPasswordService implements OnModuleDestroy {
     if (!usuario) return;
 
     let resultado: Resultado;
-    let token: string | null = null;
     if (usuario.borradoEn || !ROLES_PERSONAL.includes(usuario.rol)) {
       resultado = 'NO_APLICA';
     } else {
-      token = await this.prisma.$transaction(async (tx) => {
-        // Serializa las solicitudes del mismo usuario para que el tope no se pase con concurrencia.
-        await tx.$queryRaw`SELECT id FROM usuarios WHERE id = ${usuario.id}::uuid FOR NO KEY UPDATE`;
+      const r = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CANDADO_SOLICITUDES}))`;
         const ahora = new Date();
-        const recientes = await tx.restablecimientoPassword.count({
+        const haceUnaHora = new Date(ahora.getTime() - 3_600_000);
+        // Con un enlace vigente no se anula ni se envía otro: un tercero que conozca el correo no
+        // puede invalidar el enlace que la víctima acaba de recibir. Sigue valiendo el vigente.
+        const vigente = await tx.restablecimientoPassword.findFirst({
           where: {
             usuarioId: usuario.id,
-            creadoEn: { gte: new Date(ahora.getTime() - 3_600_000) },
+            usadoEn: null,
+            borradoEn: null,
+            expiraEn: { gt: ahora },
           },
+          select: { id: true },
         });
-        if (recientes >= MAX_SOLICITUDES_HORA) return null;
-        // Solo vale el último enlace.
-        await tx.restablecimientoPassword.updateMany({
-          where: { usuarioId: usuario.id, usadoEn: null, borradoEn: null },
-          data: { borradoEn: ahora },
+        if (vigente) return { resultado: 'VIGENTE' as const };
+        const recientes = await tx.restablecimientoPassword.count({
+          where: { usuarioId: usuario.id, creadoEn: { gte: haceUnaHora } },
         });
+        if (recientes >= MAX_SOLICITUDES_HORA) {
+          return { resultado: 'LIMITE' as const };
+        }
+        // Tope global (protege la cuota del proveedor de correo ante un abuso con muchos correos).
+        const globales = await tx.restablecimientoPassword.count({
+          where: { creadoEn: { gte: haceUnaHora } },
+        });
+        if (
+          globales >=
+          this.config.getOrThrow<number>('RESTABLECIMIENTO_MAX_POR_HORA')
+        ) {
+          return { resultado: 'LIMITE_GLOBAL' as const };
+        }
         const nuevo = generarTokenOpaco();
         await tx.restablecimientoPassword.create({
           data: {
@@ -104,11 +128,18 @@ export class RecuperacionPasswordService implements OnModuleDestroy {
             expiraEn: new Date(ahora.getTime() + MINUTOS_ENLACE * 60_000),
           },
         });
-        return nuevo;
+        return { resultado: 'CREADO' as const, token: nuevo };
       });
-      if (!token) {
-        resultado = 'LIMITE';
+      if (r.resultado === 'LIMITE_GLOBAL') {
+        // Alerta operativa sin datos personales.
+        this.log.warn(
+          'Tope global de enlaces de restablecimiento alcanzado (RESTABLECIMIENTO_MAX_POR_HORA)',
+        );
+      }
+      if (r.resultado !== 'CREADO') {
+        resultado = r.resultado;
       } else {
+        const token = r.token;
         // Fragmento (#t=): el navegador no lo envía al servidor ni en el Referer.
         const enlace = `${this.config.getOrThrow<string>('URL_WEB')}/restablecer-password#t=${token}`;
         const plantilla = correoRestablecimiento(enlace, MINUTOS_ENLACE);
@@ -127,7 +158,8 @@ export class RecuperacionPasswordService implements OnModuleDestroy {
       entidadId: usuario.id,
       cambio: { resultado },
       ip: ctx.ip,
-      cliente: 'WEB',
+      // El cliente que pide el enlace no se conoce (web o app): no se inventa.
+      cliente: null,
       userAgent: ctx.userAgent,
     });
   }

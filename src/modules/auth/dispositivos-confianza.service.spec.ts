@@ -196,6 +196,22 @@ describe('DispositivosConfianzaService.usar (saltar el MFA)', () => {
     expect(prisma.dispositivoConfianza.updateMany).not.toHaveBeenCalled();
   });
 
+  it('el uso y la auditoría van en la misma transacción: si la bitácora falla, falla todo', async () => {
+    const { prisma, auditoria, servicio } = montar();
+    prisma.dispositivoConfianza.findFirst.mockResolvedValue({
+      id: 'dc-1',
+      clinicaId: 'cli-1',
+    });
+    prisma.dispositivoConfianza.updateMany.mockResolvedValue({ count: 1 });
+    await servicio.usar(token, condiciones, {});
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(argLlamada(auditoria.registrar, 0, 1)).toBe(prisma);
+    auditoria.registrar.mockRejectedValue(new Error('bitácora'));
+    await expect(servicio.usar(token, condiciones, {})).rejects.toThrow(
+      'bitácora',
+    );
+  });
+
   it('si otra petición lo revoca entre la lectura y la escritura: false', async () => {
     const { prisma, auditoria, servicio } = montar();
     prisma.dispositivoConfianza.findFirst.mockResolvedValue({

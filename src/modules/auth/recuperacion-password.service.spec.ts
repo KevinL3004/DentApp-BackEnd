@@ -1,4 +1,4 @@
-import { HttpException } from '@nestjs/common';
+import { HttpException, Logger } from '@nestjs/common';
 import { argLlamada, contiene } from '../../../test/helpers/llamadas';
 import { sha256Hex } from './cripto';
 import {
@@ -37,8 +37,9 @@ function montar() {
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       create: jest.fn().mockResolvedValue({ id: 'rp-1' }),
       findUnique: jest.fn().mockResolvedValue(null),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
-    $queryRaw: jest.fn().mockResolvedValue([]),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest.fn(),
   };
   prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
@@ -46,7 +47,10 @@ function montar() {
   );
   const config = {
     getOrThrow: (k: string) =>
-      ({ URL_WEB: 'https://dentapp.estratok11.com' })[k],
+      ({
+        URL_WEB: 'https://dentapp.estratok11.com',
+        RESTABLECIMIENTO_MAX_POR_HORA: 30,
+      })[k],
   };
   const passwords = {
     verificar: jest.fn().mockResolvedValue(false),
@@ -116,14 +120,20 @@ describe('RecuperacionPasswordService.solicitar (sin enumeración)', () => {
     },
   );
 
-  it('personal activo: invalida los anteriores, guarda solo el hash, vence a los 30 min y envía el enlace con fragmento', async () => {
+  it('personal activo sin enlace vigente: guarda solo el hash, vence a los 30 min y envía el enlace con fragmento', async () => {
     const m = montar();
     m.prisma.usuario.findUnique.mockResolvedValue(usuarioBase());
     await olvido(m);
-    expect(m.prisma.restablecimientoPassword.updateMany).toHaveBeenCalledWith({
-      where: { usuarioId: 'usu-1', usadoEn: null, borradoEn: null },
-      data: { borradoEn: AHORA },
-    });
+    expect(m.prisma.restablecimientoPassword.findFirst).toHaveBeenCalledWith(
+      contiene({
+        where: {
+          usuarioId: 'usu-1',
+          usadoEn: null,
+          borradoEn: null,
+          expiraEn: { gt: AHORA },
+        },
+      }),
+    );
     const token = tokenDelCorreo(m);
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const { data } = argLlamada<{ data: Record<string, unknown> }>(
@@ -151,6 +161,58 @@ describe('RecuperacionPasswordService.solicitar (sin enumeración)', () => {
       cambio: { resultado: 'ENVIADO' },
     });
     expect(JSON.stringify(evento)).not.toContain(token);
+    // El cliente que lo pide no se conoce: no se registra uno inventado.
+    expect(evento.cliente).toBeNull();
+  });
+
+  it('con un enlace vigente no lo anula ni crea ni envía otro (un tercero no puede invalidar el de la víctima)', async () => {
+    const m = montar();
+    m.prisma.usuario.findUnique.mockResolvedValue(usuarioBase());
+    m.prisma.restablecimientoPassword.findFirst.mockResolvedValue({
+      id: 'rp-vigente',
+    });
+    await olvido(m);
+    expect(m.prisma.restablecimientoPassword.updateMany).not.toHaveBeenCalled();
+    expect(m.prisma.restablecimientoPassword.create).not.toHaveBeenCalled();
+    expect(m.correo.enviar).not.toHaveBeenCalled();
+    expect(argLlamada(m.auditoria.registrar)).toMatchObject({
+      cambio: { resultado: 'VIGENTE' },
+    });
+  });
+
+  it('tope global por hora (RESTABLECIMIENTO_MAX_POR_HORA): no crea ni envía y avisa en el log sin datos personales', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const m = montar();
+    m.prisma.usuario.findUnique.mockResolvedValue(usuarioBase());
+    // 1.ª cuenta: las del usuario (0); 2.ª: todas las de la última hora (= tope).
+    m.prisma.restablecimientoPassword.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(30);
+    await olvido(m);
+    expect(m.prisma.restablecimientoPassword.count).toHaveBeenLastCalledWith({
+      where: { creadoEn: { gte: new Date(AHORA.getTime() - 3_600_000) } },
+    });
+    expect(m.prisma.restablecimientoPassword.create).not.toHaveBeenCalled();
+    expect(m.correo.enviar).not.toHaveBeenCalled();
+    expect(argLlamada(m.auditoria.registrar)).toMatchObject({
+      cambio: { resultado: 'LIMITE_GLOBAL' },
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('ana@clinica.gt');
+    warn.mockRestore();
+  });
+
+  it('por debajo del tope global sí crea y envía', async () => {
+    const m = montar();
+    m.prisma.usuario.findUnique.mockResolvedValue(usuarioBase());
+    m.prisma.restablecimientoPassword.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(29);
+    await olvido(m);
+    expect(m.prisma.restablecimientoPassword.create).toHaveBeenCalled();
+    expect(m.correo.enviar).toHaveBeenCalled();
   });
 
   it(`límite por correo: con ${MAX_SOLICITUDES_HORA} solicitudes en la última hora no crea otra ni envía`, async () => {
@@ -173,15 +235,15 @@ describe('RecuperacionPasswordService.solicitar (sin enumeración)', () => {
     });
   });
 
-  it('serializa las solicitudes del mismo usuario (candado de fila antes de contar)', async () => {
+  it('serializa todas las solicitudes (candado asesor antes de mirar el vigente y contar)', async () => {
     const m = montar();
     m.prisma.usuario.findUnique.mockResolvedValue(usuarioBase());
     await olvido(m);
-    expect(m.prisma.$queryRaw).toHaveBeenCalled();
-    const ordenCandado = m.prisma.$queryRaw.mock.invocationCallOrder[0];
-    const ordenConteo =
-      m.prisma.restablecimientoPassword.count.mock.invocationCallOrder[0];
-    expect(ordenCandado).toBeLessThan(ordenConteo);
+    expect(m.prisma.$executeRaw).toHaveBeenCalled();
+    const ordenCandado = m.prisma.$executeRaw.mock.invocationCallOrder[0];
+    const ordenVigente =
+      m.prisma.restablecimientoPassword.findFirst.mock.invocationCallOrder[0];
+    expect(ordenCandado).toBeLessThan(ordenVigente);
   });
 
   it('sin correo configurado: el token se crea igual, no lanza y se audita NO_ENVIADO', async () => {

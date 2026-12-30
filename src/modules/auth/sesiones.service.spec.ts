@@ -627,6 +627,7 @@ describe('SesionesService: revocaciones y gestión', () => {
   });
 
   it.each([
+    'LOGOUT_TODAS',
     'PASSWORD',
     'RESTABLECIMIENTO',
     'PASSWORD_TEMPORAL',
@@ -644,7 +645,7 @@ describe('SesionesService: revocaciones y gestión', () => {
     },
   );
 
-  it.each(['LOGOUT_TODAS', 'ROL'] as const)(
+  it.each(['LOGOUT', 'ROL', 'INACTIVIDAD'] as const)(
     'revocarDeUsuario con %s NO toca los dispositivos de confianza',
     async (motivo) => {
       const { prisma, servicio } = montar();

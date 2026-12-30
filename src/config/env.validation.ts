@@ -148,6 +148,12 @@ export class EnvironmentVariables {
   @Max(120)
   REFRESH_GRACIA_S: number = 30;
 
+  /** Tope global de enlaces de «olvidé mi contraseña» por hora (todas las cuentas, contado en la BD). */
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  RESTABLECIMIENTO_MAX_POR_HORA: number = 30;
+
   /** Horas de vigencia de una contraseña temporal (alta, asistida o CLI). */
   @IsInt()
   @Min(1)

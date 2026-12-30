@@ -26,9 +26,10 @@ export type MotivoRevocacion =
 
 /**
  * Motivos que además revocan los dispositivos de confianza (el siguiente login vuelve a pedir MFA).
- * Un logout (aunque sea de todas) o un cambio de rol no los revoca.
+ * «Cerrar todas las sesiones» también los revoca; un logout normal o un cambio de rol, no.
  */
 const REVOCAN_DISPOSITIVOS: ReadonlySet<MotivoRevocacion> = new Set([
+  'LOGOUT_TODAS',
   'PASSWORD',
   'RESTABLECIMIENTO',
   'PASSWORD_TEMPORAL',

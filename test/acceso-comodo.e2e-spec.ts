@@ -51,6 +51,8 @@ describe('Acceso cómodo del personal (e2e): dispositivo de confianza y «olvid�
       cli: Rol.ASISTENTE,
       olvido: Rol.DOCTOR,
       limite: Rol.ASISTENTE,
+      vigente: Rol.ASISTENTE,
+      todas: Rol.ASISTENTE,
       paciente: Rol.PACIENTE,
       inactivo: Rol.ASISTENTE,
     });
@@ -348,6 +350,26 @@ describe('Acceso cómodo del personal (e2e): dispositivo de confianza y «olvid�
   });
 
   describe('revocaciones', () => {
+    it('«cerrar todas las sesiones» revoca también los dispositivos de confianza', async () => {
+      const dispositivo = randomUUID();
+      const r = await conMfa(a.usuarios.todas, { dispositivoId: dispositivo });
+      const token = valorCookie(cookieDe(r, 'dentapp_dc')!);
+      await ctx
+        .http()
+        .post('/api/v1/auth/logout')
+        .set(
+          'Authorization',
+          `Bearer ${json<{ accessToken: string }>(r).accessToken}`,
+        )
+        .send({ todas: true })
+        .expect(204);
+      const l = await login(a.usuarios.todas, {
+        dispositivoId: dispositivo,
+        cookieConfianza: token,
+      }).expect(200);
+      expect(json(l).siguientePaso).toBe('VERIFICAR');
+    });
+
     it('cambiar la contraseña revoca los dispositivos de confianza (también el actual)', async () => {
       const dispositivo = randomUUID();
       const r = await conMfa(a.usuarios.cambio, { dispositivoId: dispositivo });
@@ -398,6 +420,11 @@ describe('Acceso cómodo del personal (e2e): dispositivo de confianza y «olvid�
         .post('/api/v1/auth/password/olvido')
         .set('X-Forwarded-For', ipNueva())
         .send({ correo });
+    const vencerEnlaces = (usuarioId: string) =>
+      ctx.prisma.restablecimientoPassword.updateMany({
+        where: { usuarioId, usadoEn: null },
+        data: { expiraEn: new Date(Date.now() - 1000) },
+      });
     const tokenDe = (m: Mensaje) => /#t=([A-Za-z0-9_-]+)/.exec(m.texto)![1];
 
     it('misma respuesta 202 exista o no la cuenta; solo el personal activo recibe correo', async () => {
@@ -440,6 +467,8 @@ describe('Acceso cómodo del personal (e2e): dispositivo de confianza y «olvid�
         data: { bloqueadoHasta: new Date(Date.now() + 600_000) },
       });
 
+      // El enlace de la prueba anterior sigue vigente: se da por vencido para pedir otro.
+      await vencerEnlaces(u.id);
       buzon.length = 0;
       await olvido(u.correo).expect(202);
       await recuperacion().esperarPendientes();
@@ -485,6 +514,24 @@ describe('Acceso cómodo del personal (e2e): dispositivo de confianza y «olvid�
       ).toBe(1);
     });
 
+    it('con un enlace vigente, otra solicitud no envía nada ni lo anula: el primero sigue valiendo', async () => {
+      const u = a.usuarios.vigente;
+      buzon.length = 0;
+      await olvido(u.correo).expect(202);
+      await recuperacion().esperarPendientes();
+      const primero = tokenDe(buzon.find((m) => m.para === u.correo)!);
+      const segunda = await olvido(u.correo).expect(202);
+      await recuperacion().esperarPendientes();
+      expect(json(segunda).mensaje).toBeDefined();
+      expect(buzon.filter((m) => m.para === u.correo)).toHaveLength(1);
+      await ctx
+        .http()
+        .post('/api/v1/auth/password/restablecer')
+        .set('X-Forwarded-For', ipNueva())
+        .send({ token: primero, nuevaPassword: 'nogal-tinta-faro-velero-12' })
+        .expect(204);
+    });
+
     it('token inexistente o vencido: mismo 400 genérico', async () => {
       const malo = await ctx
         .http()
@@ -515,11 +562,14 @@ describe('Acceso cómodo del personal (e2e): dispositivo de confianza y «olvid�
     });
 
     it('máximo 3 solicitudes por hora y usuario (contadas en la BD); la respuesta no cambia', async () => {
-      // `limite` ya hizo 1 en la prueba anterior.
+      // `limite` ya hizo 1 en la prueba anterior. Se vence el vigente antes de cada una para que
+      // cuente el tope por usuario y no la regla del enlace vigente.
       buzon.length = 0;
-      for (let i = 0; i < 3; i++)
+      for (let i = 0; i < 3; i++) {
+        await vencerEnlaces(a.usuarios.limite.id);
         await olvido(a.usuarios.limite.correo).expect(202);
-      await recuperacion().esperarPendientes();
+        await recuperacion().esperarPendientes();
+      }
       expect(
         buzon.filter((m) => m.para === a.usuarios.limite.correo),
       ).toHaveLength(2);

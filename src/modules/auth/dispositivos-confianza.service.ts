@@ -190,23 +190,29 @@ export class DispositivosConfianzaService {
       select: { id: true, clinicaId: true },
     });
     if (!dispositivo) return false;
-    // Condicionado de nuevo: si otra petición lo revocó entre la lectura y la escritura, no vale.
-    const r = await this.prisma.dispositivoConfianza.updateMany({
-      where: { id: dispositivo.id, ...where },
-      data: { ultimoUsoEn: ahora },
+    // Uso y bitácora en la misma transacción: si la auditoría falla, el uso tampoco cuenta.
+    return this.prisma.$transaction(async (tx) => {
+      // Condicionado de nuevo: si otra petición lo revocó entre la lectura y la escritura, no vale.
+      const r = await tx.dispositivoConfianza.updateMany({
+        where: { id: dispositivo.id, ...where },
+        data: { ultimoUsoEn: ahora },
+      });
+      if (r.count !== 1) return false;
+      await this.auditoria.registrar(
+        {
+          clinicaId: dispositivo.clinicaId,
+          usuarioId: condiciones.usuarioId,
+          accion: 'DISPOSITIVO_CONFIANZA_USADO',
+          entidad: 'DispositivoConfianza',
+          entidadId: dispositivo.id,
+          ip: ctx.ip,
+          cliente: condiciones.cliente,
+          userAgent: ctx.userAgent,
+        },
+        tx,
+      );
+      return true;
     });
-    if (r.count !== 1) return false;
-    await this.auditoria.registrar({
-      clinicaId: dispositivo.clinicaId,
-      usuarioId: condiciones.usuarioId,
-      accion: 'DISPOSITIVO_CONFIANZA_USADO',
-      entidad: 'DispositivoConfianza',
-      entidadId: dispositivo.id,
-      ip: ctx.ip,
-      cliente: condiciones.cliente,
-      userAgent: ctx.userAgent,
-    });
-    return true;
   }
 
   /** Dispositivos activos del propio usuario; `actual` = el del dispositivo de esta sesión. */
