@@ -14,7 +14,7 @@ Navegador / app móvil
  Render Static Site        Render Web Service (Docker, NestJS)
  (web Angular)                  │ pooled, rol dentapp_app
                                 ▼
-                         Neon PostgreSQL 16 (AWS us-east-1)
+                         Neon PostgreSQL 16 (AWS us-east-2, Ohio)
 
 GitHub Actions (environment "production", aprobación manual):
   CI verde en main → prisma migrate deploy (URL directa, rol propietario) → deploy hook de Render
@@ -32,7 +32,7 @@ GitHub Actions (diario, environment "respaldos"): pg_dump (rol de solo lectura) 
 
 ## 1. Neon (PostgreSQL)
 ### 1.1 Proyecto
-1. Cuenta en neon.com (MFA activado) → *New project*: nombre `dentapp`, **Postgres 16** (igual que CI y local), región **AWS US East 1 (N. Virginia)**: la más cercana a Guatemala que coincide con la región `virginia` de Render. Si no está disponible, `us-east-2` + región `ohio` en Render (ambas deben coincidir; la región de Render no se puede cambiar después).
+1. Cuenta en neon.com (MFA activado) → *New project*: nombre `dentapp`, **Postgres 16** (igual que CI y local), región **AWS US East 2 (Ohio)** (antes se planeaba US East 1 (N. Virginia)**: la más cercana a Guatemala que coincide con la región `virginia` de Render. Si no está disponible, `us-east-2` + región `ohio` en Render (ambas deben coincidir; la región de Render no se puede cambiar después).
 2. Ramas (*branches*): `production` (rama por defecto) y `dev` (creada desde producción cuando haya datos, o vacía). Cada rama tiene su propia cadena de conexión; **la API de producción solo usa las de `production`**. `dev` sirve para ensayar migraciones antes de tocar producción.
 3. Ajustes → *Restore window* (historial para PITR): **7 días** (Launch). Es el tiempo hacia atrás al que se puede restaurar.
 4. Plan Launch: deja desactivado el *scale to zero* de la rama `production` (Ajustes del *compute*), para evitar el arranque en frío de la base en la primera petición del día.
@@ -256,7 +256,7 @@ Neon Free ($0, 6 h de historial, *scale to zero* obligatorio) no se recomienda p
 - [ ] MFA activado en GitHub, Neon, Render y Cloudflare; accesos mínimos.
 - [ ] GitHub: environments `production` (revisores requeridos) y `respaldos`, ambos **restringidos a la rama `main`**, con sus secretos y variables (§2.1). Los repositorios son **públicos** (decisión de Kevin, 2026-12-27): no hay secretos ni datos de pacientes en el repo, los *logs* de Actions son públicos (ningún paso imprime datos), el respaldo no usa artefactos de Actions y `main` exige PR con CI requerido.
 - [ ] Decisiones aceptadas por Kevin: respaldos cifrados en un bucket privado de R2 (no en GitHub), terceros que procesan datos de salud (Neon, Render, Cloudflare), repos públicos, RPO/RTO.
-- [ ] Neon: proyecto PG 16 en us-east-1, ramas `production`/`dev`, ventana de restauración 7 días, *scale to zero* desactivado en producción.
+- [ ] Neon: proyecto PG 16 en us-east-2 (Ohio), ramas `production`/`dev`, ventana de restauración 7 días, *scale to zero* desactivado en producción.
 - [ ] Roles: `dentapp_app` y `dentapp_respaldo` creados con SQL y `DEFAULT PRIVILEGES` antes de la primera migración; `REVOKE` sobre `auditoria` y `_prisma_migrations` y consulta de comprobación sin permisos de más (§1.3).
 - [ ] Secretos generados y guardados (copia de `MFA_ENCRYPTION_KEY` y de la clave privada de respaldos fuera de Render/GitHub); ninguno en git; el rol propietario **no** está en Render.
 - [ ] Render API creada con el Blueprint (`autoDeployTrigger: off`); deploy hook guardado; primer *Run workflow* de *Migrar y desplegar* en verde; `/api/v1/health` responde `ok`.

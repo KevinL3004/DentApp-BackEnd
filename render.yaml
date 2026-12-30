@@ -6,9 +6,9 @@ services:
     name: dentapp-api
     runtime: docker
     dockerfilePath: ./Dockerfile
-    # Más cerca de Guatemala entre las regiones de Render; no se puede cambiar después de crear el servicio.
-    # Neon debe estar en AWS us-east-1 (N. Virginia) para minimizar la latencia API <-> base.
-    region: virginia
+    # No se puede cambiar después de crear el servicio.
+    # Neon está en AWS us-east-2 (Ohio): Render en la misma región para minimizar la latencia API <-> base.
+    region: ohio
     plan: starter # el plan gratuito se duerme y no ofrece Shell
     healthCheckPath: /api/v1/health
     # El despliegue lo dispara el workflow `migrar-y-desplegar` (GitHub Actions, environment
